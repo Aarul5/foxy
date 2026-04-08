@@ -1,4 +1,4 @@
-/* ─── Transparent root ─── */
+/* ─── Root ─── */
 html,
 body,
 #notch-root {
@@ -7,9 +7,10 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: transparent;
+  background: #1a1a2e;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   user-select: none;
+  border-radius: 16px;
 }
 
 /* ─── Mascot app container ─── */
