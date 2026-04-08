@@ -41,6 +41,19 @@ class AssetCache {
       if (node.assets) {
         node.assets = await this.cacheAssetGroup(node.assets, collectionDir);
       }
+      // Also cache transparentThumbnailUrl (Masko native format)
+      if (
+        node.transparentThumbnailUrl &&
+        !node.transparentThumbnailUrl.startsWith("file://")
+      ) {
+        const local = await this.downloadToDir(
+          node.transparentThumbnailUrl,
+          collectionDir,
+        );
+        if (local) {
+          node.transparentThumbnailUrl = this.toFileUrl(local);
+        }
+      }
     }
 
     // Cache edge assets

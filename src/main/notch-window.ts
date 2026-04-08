@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, ipcMain } from "electron";
+import { BrowserWindow, screen, ipcMain, app } from "electron";
 import * as path from "path";
 import { IPC } from "../shared/ipc-channels";
 import { settingsManager } from "./settings-manager";
@@ -14,15 +14,29 @@ export class NotchWindow {
   create(): BrowserWindow {
     const savedPos = settingsManager.get("mascotPosition");
     const display = screen.getPrimaryDisplay();
+    const workArea = display.workArea;
 
     // Default: bottom-right corner
-    const defaultX =
-      display.workArea.x + display.workArea.width - MASCOT_WIDTH - 20;
-    const defaultY =
-      display.workArea.y + display.workArea.height - MASCOT_HEIGHT - 20;
+    const defaultX = workArea.x + workArea.width - MASCOT_WIDTH - 20;
+    const defaultY = workArea.y + workArea.height - MASCOT_HEIGHT - 20;
 
-    const x = savedPos?.x ?? defaultX;
-    const y = savedPos?.y ?? defaultY;
+    // Validate saved position is on-screen
+    let x = defaultX;
+    let y = defaultY;
+    if (savedPos?.x != null && savedPos?.y != null) {
+      const isOnScreen =
+        savedPos.x >= workArea.x - MASCOT_WIDTH / 2 &&
+        savedPos.x <= workArea.x + workArea.width - MASCOT_WIDTH / 2 &&
+        savedPos.y >= workArea.y - MASCOT_HEIGHT / 2 &&
+        savedPos.y <= workArea.y + workArea.height - MASCOT_HEIGHT / 2;
+      if (isOnScreen) {
+        x = savedPos.x;
+        y = savedPos.y;
+      } else {
+        console.log("[NotchWindow] Saved position off-screen, using default");
+      }
+    }
+    console.log(`[NotchWindow] Creating window at (${x}, ${y})`);
 
     this.window = new BrowserWindow({
       width: MASCOT_WIDTH,
@@ -30,25 +44,34 @@ export class NotchWindow {
       x,
       y,
       frame: false,
-      transparent: false,
-      backgroundColor: "#1a1a2e",
+      transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
       focusable: true,
-      hasShadow: true,
-      roundedCorners: true,
+      hasShadow: false,
+      roundedCorners: false,
       webPreferences: {
         preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
+        // Allow file:// URLs for cached mascot assets when loading from localhost in dev
+        webSecurity: false,
       },
     });
 
     // Don't steal focus from other apps on click-through areas
     this.window.setAlwaysOnTop(true, "floating");
 
+    // Prevent close — hide instead (keeps tray alive)
+    this.window.on("close", (e) => {
+      if (this.window && !this.window.isDestroyed()) {
+        e.preventDefault();
+        this.window.hide();
+        console.log("[NotchWindow] Window hidden (close prevented)");
+      }
+    });
     this.window.on("closed", () => {
       this.window = null;
     });
@@ -57,6 +80,27 @@ export class NotchWindow {
     this.window.on("moved", () => {
       this.debounceSavePosition();
     });
+
+    // Log renderer load events
+    this.window.webContents.on("did-finish-load", () => {
+      console.log("[NotchWindow] Renderer loaded successfully");
+      // Log window bounds for debugging
+      if (this.window) {
+        const bounds = this.window.getBounds();
+        console.log(
+          `[NotchWindow] Window bounds: x=${bounds.x} y=${bounds.y} w=${bounds.width} h=${bounds.height}`,
+        );
+        console.log(`[NotchWindow] Window visible: ${this.window.isVisible()}`);
+      }
+    });
+    this.window.webContents.on(
+      "did-fail-load",
+      (_e, errorCode, errorDescription, validatedURL) => {
+        console.error(
+          `[NotchWindow] Load FAILED: ${errorCode} ${errorDescription} url=${validatedURL}`,
+        );
+      },
+    );
 
     // IPC: click from renderer
     ipcMain.on(IPC.NOTCH_CLICK, () => {

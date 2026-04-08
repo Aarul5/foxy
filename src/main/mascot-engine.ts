@@ -27,8 +27,10 @@ class MascotEngine {
 
     // Initialize default input values
     this.inputs = {};
-    for (const input of config.inputs) {
-      this.inputs[input.name] = input.default;
+    if (config.inputs) {
+      for (const input of config.inputs) {
+        this.inputs[input.name] = input.default;
+      }
     }
 
     // System inputs — both prefixes for Masko compatibility
@@ -53,7 +55,8 @@ class MascotEngine {
   start(): void {
     if (this.tickInterval) return;
     this.isPlaying = true;
-    this.tickInterval = setInterval(() => this.tick(), 100);
+    // 50ms tick for faster hook response (was 100ms)
+    this.tickInterval = setInterval(() => this.tick(), 50);
   }
 
   stop(): void {
@@ -97,6 +100,8 @@ class MascotEngine {
       this.inputs["agent::sessionCount"] = state.sessionCount;
       this.inputs["claudeCode::sessionCount"] = state.sessionCount;
     }
+    // Immediately evaluate transitions instead of waiting for next tick
+    this.tick();
   }
 
   triggerEvent(eventName: string): void {
@@ -255,9 +260,11 @@ class MascotEngine {
 
   private resetTriggers(): void {
     if (!this.config) return;
-    for (const input of this.config.inputs) {
-      if (input.type === "trigger") {
-        this.inputs[input.name] = false;
+    if (this.config.inputs) {
+      for (const input of this.config.inputs) {
+        if (input.type === "trigger") {
+          this.inputs[input.name] = false;
+        }
       }
     }
     // Reset event triggers

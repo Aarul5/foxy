@@ -105,6 +105,20 @@ class PermissionManager {
     return true;
   }
 
+  /** Clear all pending permissions (user acted in terminal) */
+  clearAll(): void {
+    for (const p of this.queue) {
+      const resolve = resolvers.get(p.id);
+      if (resolve) {
+        resolve(true); // Resolve as approved (doesn't matter — not connected to Claude Code)
+        resolvers.delete(p.id);
+      }
+    }
+    this.queue = [];
+    this.selectedIndex = 0;
+    this.emit();
+  }
+
   defer(id: string): boolean {
     const idx = this.queue.findIndex((p) => p.id === id);
     if (idx < 0) return false;

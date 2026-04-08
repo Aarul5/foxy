@@ -1,34 +1,34 @@
 export enum TerminalStatus {
-  Idle = 'idle',
-  Working = 'working',
-  WaitingForInput = 'waiting',
-  Interrupted = 'interrupted',
-  TaskCompleted = 'completed',
+  Idle = "idle",
+  Working = "working",
+  WaitingForInput = "waiting",
+  Interrupted = "interrupted",
+  TaskCompleted = "completed",
 }
 
 // ─── Hook Event Types ─────────────────────────────────────────────
 export enum HookEventType {
-  SessionStart = 'SessionStart',
-  SessionEnd = 'SessionEnd',
-  UserPromptSubmit = 'UserPromptSubmit',
-  AssistantResponse = 'AssistantResponse',
-  PreToolUse = 'PreToolUse',
-  PostToolUse = 'PostToolUse',
-  PostToolUseFailure = 'PostToolUseFailure',
-  PermissionRequest = 'PermissionRequest',
-  Notification = 'Notification',
-  SubagentStart = 'SubagentStart',
-  SubagentStop = 'SubagentStop',
-  TaskCompleted = 'TaskCompleted',
-  Stop = 'Stop',
-  StopFailure = 'StopFailure',
-  PreCompact = 'PreCompact',
-  PostCompact = 'PostCompact',
-  ConfigChange = 'ConfigChange',
-  WorktreeCreate = 'WorktreeCreate',
-  WorktreeRemove = 'WorktreeRemove',
-  ExitPlanMode = 'ExitPlanMode',
-  AskUserQuestion = 'AskUserQuestion',
+  SessionStart = "SessionStart",
+  SessionEnd = "SessionEnd",
+  UserPromptSubmit = "UserPromptSubmit",
+  AssistantResponse = "AssistantResponse",
+  PreToolUse = "PreToolUse",
+  PostToolUse = "PostToolUse",
+  PostToolUseFailure = "PostToolUseFailure",
+  PermissionRequest = "PermissionRequest",
+  Notification = "Notification",
+  SubagentStart = "SubagentStart",
+  SubagentStop = "SubagentStop",
+  TaskCompleted = "TaskCompleted",
+  Stop = "Stop",
+  StopFailure = "StopFailure",
+  PreCompact = "PreCompact",
+  PostCompact = "PostCompact",
+  ConfigChange = "ConfigChange",
+  WorktreeCreate = "WorktreeCreate",
+  WorktreeRemove = "WorktreeRemove",
+  ExitPlanMode = "ExitPlanMode",
+  AskUserQuestion = "AskUserQuestion",
 }
 
 export interface HookEvent {
@@ -51,8 +51,8 @@ export interface HookEvent {
 }
 
 export interface PermissionSuggestion {
-  type: 'addRules' | 'setMode';
-  destination?: 'session' | 'localSettings';
+  type: "addRules" | "setMode";
+  destination?: "session" | "localSettings";
   behavior?: string;
   rules?: Array<{ toolName: string; ruleContent: string }>;
   mode?: string;
@@ -60,9 +60,9 @@ export interface PermissionSuggestion {
 }
 
 export enum PermissionAction {
-  Approve = 'approve',
-  Deny = 'deny',
-  Defer = 'defer',
+  Approve = "approve",
+  Deny = "deny",
+  Defer = "defer",
 }
 
 export interface PendingPermission {
@@ -87,7 +87,7 @@ export interface ApprovalRecord {
 }
 
 // ─── Notification Types ───────────────────────────────────────────
-export type NotificationPriority = 'high' | 'normal' | 'low';
+export type NotificationPriority = "high" | "normal" | "low";
 
 export interface NotificationItem {
   id: string;
@@ -99,7 +99,7 @@ export interface NotificationItem {
   read: boolean;
   color: string;
   sessionId?: string;
-  resolution?: 'pending' | 'allowed' | 'denied' | 'expired';
+  resolution?: "pending" | "allowed" | "denied" | "expired";
 }
 
 // ─── Mascot Types ─────────────────────────────────────────────────
@@ -126,7 +126,7 @@ export interface MascotAssets {
 
 export interface MascotCondition {
   input: string;
-  op: '==' | '!=' | '>' | '<' | '>=' | '<=';
+  op: "==" | "!=" | ">" | "<" | ">=" | "<=";
   value: boolean | number | string;
 }
 
@@ -153,7 +153,7 @@ export interface MascotNode {
 
 export interface MascotInput {
   name: string;
-  type: 'boolean' | 'number' | 'trigger';
+  type: "boolean" | "number" | "trigger";
   default: boolean | number;
   system: boolean;
 }
@@ -165,9 +165,9 @@ export interface MascotConfig {
   autoPlay: boolean;
   nodes: MascotNode[];
   edges: MascotEdge[];
-  inputs: MascotInput[];
+  inputs?: MascotInput[];
   /** Source format: 'notchy' (native) or 'masko' (imported from masko.ai) */
-  sourceFormat?: 'notchy' | 'masko';
+  sourceFormat?: "notchy" | "masko";
   /** Original Masko JSON (preserved for re-export) */
   rawMaskoJson?: any;
 }
@@ -214,7 +214,7 @@ export interface SessionSwitcherEntry {
   isActive: boolean;
 }
 
-export type OverlaySize = 'S' | 'M' | 'L' | 'XL';
+export type OverlaySize = "S" | "M" | "L" | "XL";
 
 export interface TerminalSession {
   id: string;
@@ -255,6 +255,9 @@ export interface AppSettings {
   permissionRules: Array<{ toolName: string; pattern: string }>;
   // Mascot position persistence
   mascotPosition: { x: number; y: number } | null;
+  // Auto-approve permissions after countdown (seconds, 0 = disabled)
+  autoApproveEnabled: boolean;
+  autoApproveDelay: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -262,17 +265,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundsEnabled: true,
   vscodeIntegration: true,
   claudeIntegration: true,
-  globalHotkey: '`',
+  globalHotkey: "`",
   autoHideDelay: 2000,
   panelOpacity: 0.95,
   hookInstalled: false,
   httpPort: 49152,
-  overlaySize: 'M',
-  activeMascot: 'default',
+  overlaySize: "M",
+  activeMascot: "default",
   notificationSoundsEnabled: true,
   snoozedUntil: null,
   permissionRules: [],
   mascotPosition: null,
+  autoApproveEnabled: false,
+  autoApproveDelay: 10,
 };
 
 export interface CheckpointInfo {

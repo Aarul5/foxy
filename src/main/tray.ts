@@ -144,7 +144,39 @@ function updateTrayMenu(): void {
                 dialog.showErrorBox("Import Failed", "Clipboard is empty");
                 return;
               }
+              // Quick sanity check — must look like JSON
+              const trimmed = json.trim();
+              if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                dialog.showErrorBox(
+                  "Import Failed",
+                  `Clipboard does not contain JSON. Found: "${trimmed.substring(0, 50)}..."`,
+                );
+                return;
+              }
               const config = await mascotStore.importFromJson(json);
+              mascotEngine.loadConfig(config);
+              dialog.showMessageBox({
+                message: `Imported: ${config.name}`,
+                type: "info",
+              });
+            } catch (err: any) {
+              dialog.showErrorBox("Import Failed", err.message);
+            }
+          },
+        },
+        {
+          label: "Import from file...",
+          click: async () => {
+            try {
+              const result = await dialog.showOpenDialog({
+                title: "Import Mascot JSON",
+                filters: [{ name: "JSON", extensions: ["json"] }],
+                properties: ["openFile"],
+              });
+              if (result.canceled || !result.filePaths.length) return;
+              const config = await mascotStore.importFromFile(
+                result.filePaths[0],
+              );
               mascotEngine.loadConfig(config);
               dialog.showMessageBox({
                 message: `Imported: ${config.name}`,
@@ -217,6 +249,15 @@ function updateTrayMenu(): void {
               "notificationSoundsEnabled",
               !settingsManager.get("notificationSoundsEnabled"),
             );
+          },
+        },
+        { type: "separator" as const },
+        {
+          label: "Auto-approve permissions (10s)",
+          type: "checkbox" as const,
+          checked: settingsManager.get("autoApproveEnabled"),
+          click: (menuItem: Electron.MenuItem) => {
+            settingsManager.set("autoApproveEnabled", menuItem.checked);
           },
         },
       ],

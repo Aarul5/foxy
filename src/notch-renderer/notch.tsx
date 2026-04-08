@@ -39,6 +39,7 @@ const NODE_COLORS: Record<string, string> = {
   working: "#f59e0b",
   thinking: "#f59e0b",
   "needs-attention": "#ef4444",
+  "needs attention": "#ef4444",
   alert: "#ef4444",
   compacting: "#6b7280",
 };
@@ -48,6 +49,7 @@ const EMOJI_FALLBACK: Record<string, string> = {
   working: "\u{1F4BB}",
   thinking: "\u{1F914}",
   "needs-attention": "\u{1F440}",
+  "needs attention": "\u{1F440}",
   alert: "\u{1F440}",
   compacting: "\u{23F3}",
 };
@@ -55,7 +57,10 @@ const EMOJI_FALLBACK: Record<string, string> = {
 function MascotApp() {
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [permissions, setPermissions] = useState<PendingPermission[]>([]);
-  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [imgError, setImgError] = useState(false);
+  const [autoApprove, setAutoApprove] = useState(false);
+  const [autoApproveDelay, setAutoApproveDelay] = useState(10);
   const videoRef = useRef<HTMLVideoElement>(null);
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
@@ -63,6 +68,16 @@ function MascotApp() {
   // Init
   useEffect(() => {
     if (!window.notchy) return;
+
+    // Load auto-approve setting
+    window.notchy.getSettings().then((s: any) => {
+      setAutoApprove(s?.autoApproveEnabled ?? false);
+      setAutoApproveDelay(s?.autoApproveDelay ?? 10);
+    });
+    const unsubSettings = window.notchy.onSettingsChanged((s: any) => {
+      setAutoApprove(s?.autoApproveEnabled ?? false);
+      setAutoApproveDelay(s?.autoApproveDelay ?? 10);
+    });
 
     window.notchy.getMascotState().then((s: MascotState) => setMascotState(s));
     window.notchy
@@ -79,6 +94,7 @@ function MascotApp() {
     return () => {
       unsubMascot();
       unsubPerm();
+      unsubSettings();
     };
   }, []);
 
@@ -94,17 +110,22 @@ function MascotApp() {
       edgeAssets?.video;
 
     if (url && videoRef.current) {
-      // Check if this is a loop edge (source === target means loop)
-      const isLoop =
-        mascotState.edgeAssets?.transparentVideoWebm?.includes(
-          mascotState.currentNodeId,
-        ) || false;
-      videoRef.current.loop = true; // Always loop — Masko videos are short clips
+      videoRef.current.loop = true;
       videoRef.current.src = url;
-      videoRef.current.play().catch(() => {});
-      setIsTransitioning(true);
+      videoRef.current
+        .play()
+        .then(() => setVideoPlaying(true))
+        .catch(() => setVideoPlaying(false));
+    } else {
+      if (videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.removeAttribute("src");
+      }
+      setVideoPlaying(false);
     }
 
+    // Reset image error state on node change
+    setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;
   }, [mascotState?.activeEdgeId]);
 
@@ -132,14 +153,14 @@ function MascotApp() {
     document.addEventListener("mouseup", handleMouseUp);
   }, []);
 
-  const handleVideoEnd = () => setIsTransitioning(false);
+  const handleVideoEnd = () => setVideoPlaying(false);
 
   if (!mascotState) {
     return (
       <div className="mascot-app">
         <div
           className="mascot-character"
-          style={{ background: "rgba(108,99,255,0.2)", borderRadius: "50%" }}
+          style={{ background: "rgba(108,99,255,0.3)", borderRadius: "50%" }}
         >
           <span className="mascot-emoji">{"\u{23F3}"}</span>
         </div>
@@ -147,9 +168,17 @@ function MascotApp() {
     );
   }
 
-  const color = NODE_COLORS[mascotState.currentNodeId] || "#6c63ff";
-  const isWorking = mascotState.inputs["agent::isWorking"] === true;
-  const isAlert = mascotState.inputs["agent::isAlert"] === true;
+  // Use node name (lowercase) for color/emoji lookup — works with both UUID and simple IDs
+  const nodeLookup = (
+    mascotState.currentNodeName || mascotState.currentNodeId
+  ).toLowerCase();
+  const color = NODE_COLORS[nodeLookup] || "#6c63ff";
+  const isWorking =
+    mascotState.inputs["agent::isWorking"] === true ||
+    mascotState.inputs["claudeCode::isWorking"] === true;
+  const isAlert =
+    mascotState.inputs["agent::isAlert"] === true ||
+    mascotState.inputs["claudeCode::isAlert"] === true;
   const hasAssets = !!(
     mascotState.nodeAssets?.localPath ||
     mascotState.nodeAssets?.transparentImage ||
@@ -163,11 +192,29 @@ function MascotApp() {
 
   return (
     <div className="mascot-app">
+      {/* Speech bubble — above mascot */}
+      {topPerm && (
+        <SpeechBubble
+          permission={topPerm}
+          queueSize={permissions.length}
+          autoApprove={autoApprove}
+          autoApproveDelay={autoApproveDelay}
+          onAllow={(id) => window.notchy.permissionAction(id, "approve")}
+          onDeny={(id) => window.notchy.permissionAction(id, "deny")}
+          onDismiss={(id) => window.notchy.permissionAction(id, "defer")}
+        />
+      )}
+
+      {/* State badge */}
+      <div className="mascot-state-badge" style={{ background: color }}>
+        {mascotState.currentNodeName}
+      </div>
+
       {/* Mascot character */}
       <div
-        className={`mascot-character ${hasAssets ? "has-assets" : ""}`}
+        className={`mascot-character ${hasAssets && !imgError ? "has-assets" : ""}`}
         style={
-          !hasAssets
+          !hasAssets || imgError
             ? {
                 background: `radial-gradient(circle at 30% 30%, ${color}40, ${color}15)`,
                 border: `2px solid ${color}50`,
@@ -182,50 +229,41 @@ function MascotApp() {
         onMouseDown={handleMouseDown}
         onClick={() => window.notchy?.mascotClicked()}
       >
-        {/* Transition video */}
+        {/* Video — always in DOM, visibility controlled by opacity */}
         <video
           ref={videoRef}
           className="mascot-video"
           onEnded={handleVideoEnd}
-          style={{ display: isTransitioning ? "block" : "none" }}
+          onPlay={() => setVideoPlaying(true)}
+          onError={() => setVideoPlaying(false)}
+          style={{ opacity: videoPlaying ? 1 : 0 }}
           muted
           playsInline
         />
 
-        {/* Static image or emoji */}
-        {!isTransitioning &&
-          (hasAssets && imageUrl ? (
-            <img
-              className="mascot-image"
-              src={imageUrl}
-              alt={mascotState.currentNodeName}
-              draggable={false}
-            />
-          ) : (
-            <span className="mascot-emoji">
-              {EMOJI_FALLBACK[mascotState.currentNodeId] || "\u{1F60A}"}
-            </span>
-          ))}
+        {/* Static image — shown when video not playing */}
+        {!videoPlaying && hasAssets && imageUrl && !imgError && (
+          <img
+            className="mascot-image"
+            src={imageUrl}
+            alt={mascotState.currentNodeName}
+            draggable={false}
+            onError={() => setImgError(true)}
+          />
+        )}
+
+        {/* Emoji fallback — shown when no assets or assets failed */}
+        {!videoPlaying && (!hasAssets || imgError) && (
+          <span className="mascot-emoji">
+            {EMOJI_FALLBACK[nodeLookup] || "\u{1F60A}"}
+          </span>
+        )}
 
         {/* Alert ring */}
-        {isAlert && !hasAssets && <div className="mascot-alert-ring" />}
+        {isAlert && (!hasAssets || imgError) && (
+          <div className="mascot-alert-ring" />
+        )}
       </div>
-
-      {/* State badge */}
-      <div className="mascot-state-badge" style={{ background: color }}>
-        {mascotState.currentNodeName}
-      </div>
-
-      {/* Speech bubble for permissions */}
-      {topPerm && (
-        <SpeechBubble
-          permission={topPerm}
-          queueSize={permissions.length}
-          onAllow={(id) => window.notchy.permissionAction(id, "approve")}
-          onDeny={(id) => window.notchy.permissionAction(id, "deny")}
-          onLater={(id) => window.notchy.permissionAction(id, "defer")}
-        />
-      )}
     </div>
   );
 }
@@ -233,38 +271,115 @@ function MascotApp() {
 function SpeechBubble({
   permission,
   queueSize,
+  autoApprove,
+  autoApproveDelay,
   onAllow,
   onDeny,
-  onLater,
+  onDismiss,
 }: {
   permission: PendingPermission;
   queueSize: number;
+  autoApprove: boolean;
+  autoApproveDelay: number;
   onAllow: (id: string) => void;
   onDeny: (id: string) => void;
-  onLater: (id: string) => void;
+  onDismiss: (id: string) => void;
 }) {
+  const [countdown, setCountdown] = useState(autoApproveDelay);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Countdown timer for auto-approve
+  useEffect(() => {
+    if (!autoApprove) return;
+    setCountdown(autoApproveDelay);
+
+    timerRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          // Auto-approve
+          if (timerRef.current) clearInterval(timerRef.current);
+          onAllow(permission.id);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [autoApprove, autoApproveDelay, permission.id]);
+
+  const handleAllow = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    onAllow(permission.id);
+  };
+
+  const handleDeny = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    onDeny(permission.id);
+  };
+
   return (
     <div className="speech-bubble">
-      <div className="bubble-tool">
-        <span>{permission.toolName}</span>
+      {/* Top row: tool badge + close */}
+      <div className="bubble-top">
+        <span className="bubble-tool-badge">{permission.toolName}</span>
+        <div className="bubble-top-actions">
+          <button
+            className="bubble-icon-btn"
+            onClick={() => {
+              if (timerRef.current) clearInterval(timerRef.current);
+              onDismiss(permission.id);
+            }}
+            title="Dismiss"
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <div className="bubble-preview" title={permission.inputPreview}>
-        {permission.inputPreview}
-      </div>
+
+      {/* Command preview */}
+      {permission.inputPreview && permission.inputPreview !== "{}" && (
+        <div className="bubble-preview" title={permission.inputPreview}>
+          {permission.inputPreview}
+        </div>
+      )}
+
+      {/* Action buttons */}
       <div className="bubble-actions">
-        <button className="btn-allow" onClick={() => onAllow(permission.id)}>
-          Allow
+        <button className="btn-allow" onClick={handleAllow}>
+          {autoApprove ? (
+            <>
+              Allow
+              <span className="btn-countdown">({countdown}s)</span>
+            </>
+          ) : (
+            "Allow"
+          )}
         </button>
-        <button className="btn-deny" onClick={() => onDeny(permission.id)}>
+        <button className="btn-deny" onClick={handleDeny}>
           Deny
         </button>
-        <button className="btn-later" onClick={() => onLater(permission.id)}>
-          Later
-        </button>
       </div>
-      {queueSize > 1 && (
-        <div className="bubble-queue">1 of {queueSize} pending</div>
-      )}
+
+      {/* Always allow option */}
+      <button className="btn-always" onClick={handleAllow}>
+        Always allow in this project
+      </button>
+
+      {queueSize > 1 && <div className="bubble-queue">{queueSize} pending</div>}
     </div>
   );
 }

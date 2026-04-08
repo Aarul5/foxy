@@ -1,4 +1,4 @@
-/* ─── Root ─── */
+/* ─── Root — fully transparent for floating mascot ─── */
 html,
 body,
 #notch-root {
@@ -7,10 +7,9 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #1a1a2e;
+  background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   user-select: none;
-  border-radius: 16px;
 }
 
 /* ─── Mascot app container ─── */
@@ -18,6 +17,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-end;
   width: 100%;
   height: 100%;
 }
@@ -44,6 +44,8 @@ body,
 .mascot-character.has-assets {
   border-radius: 0;
   background: transparent;
+  width: 200px;
+  height: 200px;
 }
 
 .mascot-character .mascot-emoji {
@@ -66,19 +68,22 @@ body,
   height: 100%;
   object-fit: contain;
   pointer-events: none;
+  transition: opacity 0.15s ease;
 }
 
 /* ─── State label badge ─── */
 .mascot-state-badge {
   font-size: 9px;
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: 10px;
   color: #fff;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  margin-top: 4px;
-  opacity: 0.9;
+  margin-top: 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 /* ─── Alert pulse ring ─── */
@@ -91,55 +96,96 @@ body,
   pointer-events: none;
 }
 
-/* ─── Speech bubble ─── */
+/* ─── Speech bubble — White card (Masko style) ─── */
 .speech-bubble {
-  margin-top: 8px;
-  background: #1e1e2e;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  padding: 10px 14px;
-  max-width: 200px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
-  animation: bubbleIn 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  margin-bottom: 8px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 14px;
+  min-width: 200px;
+  max-width: 230px;
+  box-shadow:
+    0 8px 30px rgba(0, 0, 0, 0.25),
+    0 2px 8px rgba(0, 0, 0, 0.1);
+  animation: bubbleIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   position: relative;
 }
 
-/* Arrow pointing up to mascot */
+/* Arrow pointing down to mascot */
 .speech-bubble::before {
   content: "";
   position: absolute;
-  top: -6px;
+  bottom: -7px;
   left: 50%;
   transform: translateX(-50%);
-  width: 12px;
-  height: 6px;
-  background: #1e1e2e;
-  clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
+  width: 14px;
+  height: 7px;
+  background: #fff;
+  clip-path: polygon(0% 0%, 100% 0%, 50% 100%);
 }
 
-.speech-bubble .bubble-tool {
-  font-size: 11px;
-  font-weight: 600;
-  color: #f59e0b;
-  margin-bottom: 4px;
+/* Top row: tool badge + close button */
+.speech-bubble .bubble-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: 10px;
 }
 
+.speech-bubble .bubble-tool-badge {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: #f97316;
+  padding: 3px 12px;
+  border-radius: 20px;
+}
+
+.speech-bubble .bubble-top-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.speech-bubble .bubble-icon-btn {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: #aaa;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.15s;
+  padding: 0;
+}
+.speech-bubble .bubble-icon-btn:hover {
+  background: #f3f4f6;
+  color: #555;
+}
+
+/* Command preview */
 .speech-bubble .bubble-preview {
-  font-size: 10px;
-  color: #999;
-  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 13px;
+  color: #1a1a2e;
+  font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+  padding: 0;
+  background: none;
+  border: none;
+  font-weight: 500;
 }
 
+/* Action buttons row */
 .speech-bubble .bubble-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .speech-bubble .btn-allow {
@@ -147,50 +193,70 @@ body,
   background: #22c55e;
   color: #fff;
   border: none;
-  border-radius: 6px;
-  padding: 5px 0;
-  font-size: 11px;
-  font-weight: 600;
+  border-radius: 10px;
+  padding: 8px 0;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: all 0.15s ease;
 }
 .speech-bubble .btn-allow:hover {
   background: #16a34a;
+  box-shadow: 0 2px 8px rgba(34, 197, 94, 0.3);
+}
+.speech-bubble .btn-allow:active {
+  transform: scale(0.96);
+}
+
+.speech-bubble .btn-allow .btn-countdown {
+  font-weight: 400;
+  font-size: 11px;
+  margin-left: 4px;
+  opacity: 0.85;
 }
 
 .speech-bubble .btn-deny {
   flex: 1;
-  background: #ef4444;
-  color: #fff;
-  border: none;
-  border-radius: 6px;
-  padding: 5px 0;
-  font-size: 11px;
+  background: #fff;
+  color: #374151;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 8px 0;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: all 0.15s ease;
 }
 .speech-bubble .btn-deny:hover {
-  background: #dc2626;
+  background: #f9fafb;
+  border-color: #d1d5db;
+}
+.speech-bubble .btn-deny:active {
+  transform: scale(0.96);
 }
 
-.speech-bubble .btn-later {
-  background: transparent;
-  color: #888;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 10px;
+/* Always allow link */
+.speech-bubble .btn-always {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  color: #9ca3af;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
+  padding: 4px 0 0;
+  text-align: center;
+  transition: color 0.15s;
 }
-.speech-bubble .btn-later:hover {
-  color: #ccc;
-  border-color: rgba(255, 255, 255, 0.2);
+.speech-bubble .btn-always:hover {
+  color: #6b7280;
+  text-decoration: underline;
 }
 
 .speech-bubble .bubble-queue {
   font-size: 9px;
-  color: #666;
+  color: #9ca3af;
   text-align: center;
   margin-top: 6px;
 }
