@@ -82,23 +82,29 @@ function MascotApp() {
     };
   }, []);
 
-  // Play transition video when edge changes
+  // Play video when edge changes (loop or transition)
   useEffect(() => {
-    if (!mascotState) return;
-    if (
-      mascotState.activeEdgeId &&
-      mascotState.activeEdgeId !== prevEdgeId.current
-    ) {
-      const url =
-        mascotState.edgeAssets?.localVideoPath ||
-        mascotState.edgeAssets?.transparentVideoWebm ||
-        mascotState.edgeAssets?.video;
-      if (url && videoRef.current) {
-        videoRef.current.src = url;
-        videoRef.current.play().catch(() => {});
-        setIsTransitioning(true);
-      }
+    if (!mascotState?.activeEdgeId) return;
+    if (mascotState.activeEdgeId === prevEdgeId.current) return;
+
+    const edgeAssets = mascotState.edgeAssets;
+    const url =
+      edgeAssets?.localVideoPath ||
+      edgeAssets?.transparentVideoWebm ||
+      edgeAssets?.video;
+
+    if (url && videoRef.current) {
+      // Check if this is a loop edge (source === target means loop)
+      const isLoop =
+        mascotState.edgeAssets?.transparentVideoWebm?.includes(
+          mascotState.currentNodeId,
+        ) || false;
+      videoRef.current.loop = true; // Always loop — Masko videos are short clips
+      videoRef.current.src = url;
+      videoRef.current.play().catch(() => {});
+      setIsTransitioning(true);
     }
+
     prevEdgeId.current = mascotState.activeEdgeId;
   }, [mascotState?.activeEdgeId]);
 

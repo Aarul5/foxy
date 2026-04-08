@@ -31,12 +31,17 @@ class MascotEngine {
       this.inputs[input.name] = input.default;
     }
 
-    // System inputs
+    // System inputs — both prefixes for Masko compatibility
     this.inputs["agent::isWorking"] = false;
     this.inputs["agent::isIdle"] = true;
     this.inputs["agent::isAlert"] = false;
     this.inputs["agent::isCompacting"] = false;
     this.inputs["agent::sessionCount"] = 0;
+    this.inputs["claudeCode::isWorking"] = false;
+    this.inputs["claudeCode::isIdle"] = true;
+    this.inputs["claudeCode::isAlert"] = false;
+    this.inputs["claudeCode::isCompacting"] = false;
+    this.inputs["claudeCode::sessionCount"] = 0;
 
     if (config.autoPlay) {
       this.start();
@@ -71,15 +76,27 @@ class MascotEngine {
     isCompacting?: boolean;
     sessionCount?: number;
   }): void {
-    if (state.isWorking !== undefined)
+    // Set both agent:: and claudeCode:: prefixes for Masko compatibility
+    if (state.isWorking !== undefined) {
       this.inputs["agent::isWorking"] = state.isWorking;
-    if (state.isIdle !== undefined) this.inputs["agent::isIdle"] = state.isIdle;
-    if (state.isAlert !== undefined)
+      this.inputs["claudeCode::isWorking"] = state.isWorking;
+    }
+    if (state.isIdle !== undefined) {
+      this.inputs["agent::isIdle"] = state.isIdle;
+      this.inputs["claudeCode::isIdle"] = state.isIdle;
+    }
+    if (state.isAlert !== undefined) {
       this.inputs["agent::isAlert"] = state.isAlert;
-    if (state.isCompacting !== undefined)
+      this.inputs["claudeCode::isAlert"] = state.isAlert;
+    }
+    if (state.isCompacting !== undefined) {
       this.inputs["agent::isCompacting"] = state.isCompacting;
-    if (state.sessionCount !== undefined)
+      this.inputs["claudeCode::isCompacting"] = state.isCompacting;
+    }
+    if (state.sessionCount !== undefined) {
       this.inputs["agent::sessionCount"] = state.sessionCount;
+      this.inputs["claudeCode::sessionCount"] = state.sessionCount;
+    }
   }
 
   triggerEvent(eventName: string): void {
@@ -105,14 +122,34 @@ class MascotEngine {
     const activeEdge = this.activeEdgeId
       ? this.config?.edges.find((e) => e.id === this.activeEdgeId)
       : null;
+    // Merge edge.assets with edge.videos for Masko compatibility
+    let edgeAssets = activeEdge?.assets || undefined;
+    if (activeEdge?.videos) {
+      edgeAssets = {
+        ...edgeAssets,
+        transparentVideoWebm:
+          activeEdge.videos.webm || edgeAssets?.transparentVideoWebm,
+        video: activeEdge.videos.hevc || edgeAssets?.video,
+      };
+    }
+
+    // Node thumbnail as fallback image
+    let nodeAssets = node?.assets || undefined;
+    if (node?.transparentThumbnailUrl && !nodeAssets?.transparentImage) {
+      nodeAssets = {
+        ...nodeAssets,
+        transparentImage: node.transparentThumbnailUrl,
+      };
+    }
+
     return {
       currentNodeId: this.currentNodeId,
       currentNodeName: node?.name || "",
       inputs: { ...this.inputs },
       activeEdgeId: this.activeEdgeId,
       isPlaying: this.isPlaying,
-      nodeAssets: node?.assets,
-      edgeAssets: activeEdge?.assets,
+      nodeAssets,
+      edgeAssets,
     };
   }
 
@@ -142,19 +179,21 @@ class MascotEngine {
       .filter((e) => e.source === this.currentNodeId)
       .sort((a, b) => (b.priority || 0) - (a.priority || 0));
 
-    // Any-state edges take precedence
+    // Any-state edges take precedence (non-loop transitions first)
     let matchedEdge: MascotEdge | null = null;
-    for (const edge of anyStateEdges) {
-      if (this.evaluateConditions(edge.conditions)) {
+
+    // First: check non-loop transitions (state changes)
+    for (const edge of [...anyStateEdges, ...nodeEdges]) {
+      if (!edge.isLoop && this.evaluateConditions(edge.conditions, false)) {
         matchedEdge = edge;
         break;
       }
     }
 
-    // Then node-specific edges
+    // Then: check loop edges (idle animations for current node)
     if (!matchedEdge) {
       for (const edge of nodeEdges) {
-        if (this.evaluateConditions(edge.conditions)) {
+        if (edge.isLoop && this.evaluateConditions(edge.conditions, true)) {
           matchedEdge = edge;
           break;
         }
@@ -183,8 +222,12 @@ class MascotEngine {
     this.resetTriggers();
   }
 
-  private evaluateConditions(conditions: MascotCondition[]): boolean {
-    if (conditions.length === 0) return false;
+  private evaluateConditions(
+    conditions: MascotCondition[],
+    isLoop: boolean,
+  ): boolean {
+    // Loop edges with no conditions = always match (default idle animation)
+    if (conditions.length === 0) return isLoop;
 
     // AND logic: all conditions must be true
     return conditions.every((cond) => {
