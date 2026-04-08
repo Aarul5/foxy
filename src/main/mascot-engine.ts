@@ -1,0 +1,261 @@
+import {
+  MascotConfig,
+  MascotState,
+  MascotEdge,
+  MascotCondition,
+} from "../shared/types";
+
+type MascotStateListener = (state: MascotState) => void;
+
+class MascotEngine {
+  private config: MascotConfig | null = null;
+  private currentNodeId = "";
+  private inputs: Record<string, boolean | number> = {};
+  private activeEdgeId: string | null = null;
+  private isPlaying = false;
+  private tickInterval: ReturnType<typeof setInterval> | null = null;
+  private nodeEntryTime = 0;
+  private loopCount = 0;
+  private listeners: MascotStateListener[] = [];
+
+  loadConfig(config: MascotConfig): void {
+    this.config = config;
+    this.currentNodeId = config.initialNode;
+    this.activeEdgeId = null;
+    this.nodeEntryTime = Date.now();
+    this.loopCount = 0;
+
+    // Initialize default input values
+    this.inputs = {};
+    for (const input of config.inputs) {
+      this.inputs[input.name] = input.default;
+    }
+
+    // System inputs
+    this.inputs["agent::isWorking"] = false;
+    this.inputs["agent::isIdle"] = true;
+    this.inputs["agent::isAlert"] = false;
+    this.inputs["agent::isCompacting"] = false;
+    this.inputs["agent::sessionCount"] = 0;
+
+    if (config.autoPlay) {
+      this.start();
+    }
+
+    this.emitState();
+  }
+
+  start(): void {
+    if (this.tickInterval) return;
+    this.isPlaying = true;
+    this.tickInterval = setInterval(() => this.tick(), 100);
+  }
+
+  stop(): void {
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    this.isPlaying = false;
+    this.emitState();
+  }
+
+  setInput(name: string, value: boolean | number): void {
+    this.inputs[name] = value;
+  }
+
+  setSystemInputs(state: {
+    isWorking?: boolean;
+    isIdle?: boolean;
+    isAlert?: boolean;
+    isCompacting?: boolean;
+    sessionCount?: number;
+  }): void {
+    if (state.isWorking !== undefined)
+      this.inputs["agent::isWorking"] = state.isWorking;
+    if (state.isIdle !== undefined) this.inputs["agent::isIdle"] = state.isIdle;
+    if (state.isAlert !== undefined)
+      this.inputs["agent::isAlert"] = state.isAlert;
+    if (state.isCompacting !== undefined)
+      this.inputs["agent::isCompacting"] = state.isCompacting;
+    if (state.sessionCount !== undefined)
+      this.inputs["agent::sessionCount"] = state.sessionCount;
+  }
+
+  triggerEvent(eventName: string): void {
+    // Set trigger input to true, will be auto-reset after tick evaluation
+    this.inputs[`agent::${eventName}`] = true;
+  }
+
+  setClicked(): void {
+    this.inputs["clicked"] = true;
+  }
+
+  setMouseOver(over: boolean): void {
+    this.inputs["mouseOver"] = over;
+  }
+
+  incrementLoopCount(): void {
+    this.loopCount++;
+    this.inputs["loopCount"] = this.loopCount;
+  }
+
+  getState(): MascotState {
+    const node = this.config?.nodes.find((n) => n.id === this.currentNodeId);
+    return {
+      currentNodeId: this.currentNodeId,
+      currentNodeName: node?.name || "",
+      inputs: { ...this.inputs },
+      activeEdgeId: this.activeEdgeId,
+      isPlaying: this.isPlaying,
+    };
+  }
+
+  getConfig(): MascotConfig | null {
+    return this.config;
+  }
+
+  onChange(fn: MascotStateListener): () => void {
+    this.listeners.push(fn);
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== fn);
+    };
+  }
+
+  private tick(): void {
+    if (!this.config) return;
+
+    // Update node-local time input
+    this.inputs["nodeTime"] = (Date.now() - this.nodeEntryTime) / 1000;
+
+    // Evaluate edges: any-state edges first (sorted by priority), then node-specific
+    const anyStateEdges = this.config.edges
+      .filter((e) => e.source === "*")
+      .sort((a, b) => (b.priority || 0) - (a.priority || 0));
+
+    const nodeEdges = this.config.edges
+      .filter((e) => e.source === this.currentNodeId)
+      .sort((a, b) => (b.priority || 0) - (a.priority || 0));
+
+    // Any-state edges take precedence
+    let matchedEdge: MascotEdge | null = null;
+    for (const edge of anyStateEdges) {
+      if (this.evaluateConditions(edge.conditions)) {
+        matchedEdge = edge;
+        break;
+      }
+    }
+
+    // Then node-specific edges
+    if (!matchedEdge) {
+      for (const edge of nodeEdges) {
+        if (this.evaluateConditions(edge.conditions)) {
+          matchedEdge = edge;
+          break;
+        }
+      }
+    }
+
+    if (matchedEdge && matchedEdge.id !== this.activeEdgeId) {
+      this.activeEdgeId = matchedEdge.id;
+
+      if (!matchedEdge.isLoop) {
+        // Transition to new node
+        this.currentNodeId = matchedEdge.target;
+        this.nodeEntryTime = Date.now();
+        this.loopCount = 0;
+        // Reset node-local inputs
+        this.inputs["clicked"] = false;
+        this.inputs["mouseOver"] = false;
+        this.inputs["loopCount"] = 0;
+        this.inputs["nodeTime"] = 0;
+      }
+
+      this.emitState();
+    }
+
+    // Auto-reset trigger inputs
+    this.resetTriggers();
+  }
+
+  private evaluateConditions(conditions: MascotCondition[]): boolean {
+    if (conditions.length === 0) return false;
+
+    // AND logic: all conditions must be true
+    return conditions.every((cond) => {
+      const actual = this.inputs[cond.input];
+      if (actual === undefined) return false;
+
+      switch (cond.op) {
+        case "==":
+          return actual === cond.value;
+        case "!=":
+          return actual !== cond.value;
+        case ">":
+          return (actual as number) > (cond.value as number);
+        case "<":
+          return (actual as number) < (cond.value as number);
+        case ">=":
+          return (actual as number) >= (cond.value as number);
+        case "<=":
+          return (actual as number) <= (cond.value as number);
+        default:
+          return actual === cond.value;
+      }
+    });
+  }
+
+  private resetTriggers(): void {
+    if (!this.config) return;
+    for (const input of this.config.inputs) {
+      if (input.type === "trigger") {
+        this.inputs[input.name] = false;
+      }
+    }
+    // Reset event triggers
+    for (const key of Object.keys(this.inputs)) {
+      if (
+        key.startsWith("agent::") &&
+        key !== "agent::isWorking" &&
+        key !== "agent::isIdle" &&
+        key !== "agent::isAlert" &&
+        key !== "agent::isCompacting" &&
+        key !== "agent::sessionCount"
+      ) {
+        // Only reset if it's a known event trigger (not a persistent system input)
+        if (
+          typeof this.inputs[key] === "boolean" &&
+          this.inputs[key] === true
+        ) {
+          // Check if it's an event name (not a persistent state)
+          const eventNames = [
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "SessionStart",
+            "SessionEnd",
+            "Notification",
+            "SubagentStart",
+            "SubagentStop",
+            "TaskCompleted",
+            "Stop",
+          ];
+          if (eventNames.some((e) => key === `agent::${e}`)) {
+            this.inputs[key] = false;
+          }
+        }
+      }
+    }
+    // Reset clicked after one tick
+    if (this.inputs["clicked"] === true) {
+      this.inputs["clicked"] = false;
+    }
+  }
+
+  private emitState(): void {
+    const state = this.getState();
+    this.listeners.forEach((fn) => fn(state));
+  }
+}
+
+export const mascotEngine = new MascotEngine();

@@ -1,0 +1,15 @@
+appId: com.notchy.app
+productName: Notchy
+directories:
+  output: release
+files:
+  - dist/**/*
+  - assets/**/*
+win:
+  target:
+    - nsis
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico

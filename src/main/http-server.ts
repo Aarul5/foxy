@@ -1,0 +1,189 @@
+import * as http from 'http';
+import { EventEmitter } from 'events';
+import { HookEvent, HookEventType } from '../shared/types';
+
+const MIN_PORT = 49152;
+const MAX_PORT = 49161;
+
+export interface HookHttpServerEvents {
+  hookEvent: (event: HookEvent) => void;
+  permissionRequest: (event: HookEvent, resolve: (approved: boolean, output?: any) => void) => void;
+  mascotInput: (name: string, value: boolean | number) => void;
+  mascotInstall: (config: any) => void;
+}
+
+class HookHttpServer extends EventEmitter {
+  private server: http.Server | null = null;
+  private port = MIN_PORT;
+  private running = false;
+
+  async start(): Promise<number> {
+    for (let port = MIN_PORT; port <= MAX_PORT; port++) {
+      try {
+        await this.tryListen(port);
+        this.port = port;
+        this.running = true;
+        console.log(`[HookServer] Listening on http://127.0.0.1:${port}`);
+        return port;
+      } catch {
+        // Port busy, try next
+      }
+    }
+    throw new Error(`[HookServer] Could not bind to any port in ${MIN_PORT}-${MAX_PORT}`);
+  }
+
+  stop(): void {
+    if (this.server) {
+      this.server.close();
+      this.server = null;
+      this.running = false;
+      console.log('[HookServer] Stopped');
+    }
+  }
+
+  getPort(): number {
+    return this.port;
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  private tryListen(port: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => this.handleRequest(req, res));
+      server.on('error', reject);
+      server.listen({ port, host: '127.0.0.1', exclusive: false }, () => {
+        this.server = server;
+        resolve();
+      });
+    });
+  }
+
+  private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const url = req.url || '/';
+    const method = req.method || 'GET';
+
+    // CORS headers for masko.ai web exports
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (method === 'GET' && url === '/health') {
+      this.handleHealth(res);
+    } else if (method === 'POST' && url === '/hook') {
+      this.handleHook(req, res);
+    } else if (method === 'POST' && url === '/input') {
+      this.handleInput(req, res);
+    } else if (method === 'POST' && url === '/install') {
+      this.handleInstall(req, res);
+    } else {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Not found' }));
+    }
+  }
+
+  private handleHealth(res: http.ServerResponse): void {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', port: this.port, app: 'notchy' }));
+  }
+
+  private handleHook(req: http.IncomingMessage, res: http.ServerResponse): void {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      try {
+        const event: HookEvent = JSON.parse(body);
+        event.timestamp = event.timestamp || Date.now();
+
+        if (event.hook_event_name === HookEventType.PermissionRequest) {
+          // Keep connection open — wait for user decision
+          this.emit('permissionRequest', event, (approved: boolean, output?: any) => {
+            const response: any = {};
+            if (output) {
+              response.hookSpecificOutput = output;
+            }
+            if (approved) {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              response.hookSpecificOutput = response.hookSpecificOutput || {};
+              response.hookSpecificOutput.hookEventName = 'PermissionRequest';
+              response.hookSpecificOutput.decision = { behavior: 'allow' };
+            } else {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              response.hookSpecificOutput = response.hookSpecificOutput || {};
+              response.hookSpecificOutput.hookEventName = 'PermissionRequest';
+              response.hookSpecificOutput.decision = { behavior: 'deny' };
+            }
+            res.end(JSON.stringify(response));
+          });
+
+          // Timeout after 120s — fail-open
+          const timeout = setTimeout(() => {
+            if (!res.writableEnded) {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({
+                hookSpecificOutput: {
+                  hookEventName: 'PermissionRequest',
+                  decision: { behavior: 'allow' },
+                },
+              }));
+            }
+          }, 120000);
+
+          res.on('close', () => clearTimeout(timeout));
+        } else {
+          // Fire-and-forget for all other events
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'received' }));
+        }
+
+        // Emit for all event types
+        this.emit('hookEvent', event);
+      } catch (err) {
+        console.error('[HookServer] Failed to parse hook event:', err);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
+  }
+
+  private handleInput(req: http.IncomingMessage, res: http.ServerResponse): void {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      try {
+        const { name, value } = JSON.parse(body);
+        this.emit('mascotInput', name, value);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok' }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
+  }
+
+  private handleInstall(req: http.IncomingMessage, res: http.ServerResponse): void {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      try {
+        const config = JSON.parse(body);
+        this.emit('mascotInstall', config);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'installed' }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+      }
+    });
+  }
+}
+
+export const hookHttpServer = new HookHttpServer();
