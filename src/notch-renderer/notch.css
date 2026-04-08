@@ -24,8 +24,8 @@ body,
 
 /* ─── Mascot character ─── */
 .mascot-character {
-  width: 120px;
-  height: 120px;
+  width: 60%;
+  aspect-ratio: 1;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -34,6 +34,7 @@ body,
   position: relative;
   transition: transform 0.2s ease;
   -webkit-app-region: no-drag;
+  flex-shrink: 0;
 }
 
 .mascot-character:active {
@@ -44,8 +45,7 @@ body,
 .mascot-character.has-assets {
   border-radius: 0;
   background: transparent;
-  width: 200px;
-  height: 200px;
+  width: 85%;
 }
 
 .mascot-character .mascot-emoji {

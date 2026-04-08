@@ -223,21 +223,25 @@ function updateTrayMenu(): void {
       label: "Settings",
       submenu: [
         {
-          label: settingsManager.get("showNotch")
-            ? "\u2713 Show Mascot"
-            : "  Show Mascot",
-          click: () => {
-            const current = settingsManager.get("showNotch");
-            settingsManager.set("showNotch", !current);
-            if (!current) notchWindow.show();
+          label: "Show Mascot",
+          type: "checkbox" as const,
+          checked: settingsManager.get("showNotch"),
+          click: (menuItem: Electron.MenuItem) => {
+            settingsManager.set("showNotch", menuItem.checked);
+            if (menuItem.checked) notchWindow.show();
             else notchWindow.hide();
           },
         },
         {
           label: "Overlay Size",
           submenu: (["S", "M", "L", "XL"] as const).map((size) => ({
-            label: `${settingsManager.get("overlaySize") === size ? "\u2713 " : "  "}${size}`,
-            click: () => settingsManager.set("overlaySize", size),
+            label: size,
+            type: "radio" as const,
+            checked: settingsManager.get("overlaySize") === size,
+            click: () => {
+              settingsManager.set("overlaySize", size);
+              notchWindow.resize(size);
+            },
           })),
         },
         {
