@@ -257,10 +257,22 @@ async function initHookSystem(): Promise<void> {
     );
 
     // ─── Mascot install from web ─────────────────────────────
-    hookHttpServer.on("mascotInstall", (config: any) => {
-      mascotStore.importMascot(config);
-      mascotEngine.loadConfig(config);
-      console.log("[Main] Mascot installed from web:", config.name);
+    hookHttpServer.on("mascotInstall", async (raw: any) => {
+      try {
+        let config;
+        if (raw.collection && Array.isArray(raw.items)) {
+          // Masko.ai format — import with asset caching
+          config = await mascotStore.importMaskoCollection(raw);
+        } else {
+          // Notchy native format
+          mascotStore.importMascot(raw);
+          config = raw;
+        }
+        mascotEngine.loadConfig(config);
+        console.log("[Main] Mascot installed from web:", config.name);
+      } catch (err) {
+        console.error("[Main] Failed to install mascot from web:", err);
+      }
     });
 
     console.log(`[Main] Hook system initialized on port ${port}`);

@@ -233,6 +233,35 @@ export function registerIpcHandlers(): void {
     mascotEngine.setMouseOver(isOver);
   });
 
+  ipcMain.handle(IPC.MASCOT_IMPORT_JSON, async (_e, jsonString: string) => {
+    try {
+      const config = await mascotStore.importFromJson(jsonString);
+      mascotEngine.loadConfig(config);
+      return { success: true, name: config.name };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle(IPC.MASCOT_IMPORT_FILE, async (_e, filePath: string) => {
+    try {
+      const config = await mascotStore.importFromFile(filePath);
+      mascotEngine.loadConfig(config);
+      return { success: true, name: config.name };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle(IPC.MASCOT_REMOVE, (_e, name: string) => {
+    const removed = mascotStore.removeMascot(name);
+    if (removed) {
+      const active = mascotStore.getActiveMascot();
+      mascotEngine.loadConfig(active);
+    }
+    return { success: removed };
+  });
+
   // --- Session Switcher ---
   ipcMain.on(IPC.SESSION_SWITCHER_SELECT, (_e, sessionId: string) => {
     sessionStore.setActive(sessionId);

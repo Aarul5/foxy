@@ -103,6 +103,27 @@ export interface NotificationItem {
 }
 
 // ─── Mascot Types ─────────────────────────────────────────────────
+
+/** Asset URLs for a mascot state or transition */
+export interface MascotAssets {
+  /** Static image (opaque background) */
+  image?: string;
+  /** Static image (transparent background) */
+  transparentImage?: string;
+  /** Transition video (opaque background, mp4) */
+  video?: string;
+  /** Transition video (transparent, webm) */
+  transparentVideoWebm?: string;
+  /** Transition video (transparent, mov/hevc) */
+  transparentVideoMov?: string;
+  /** Transition video (Android-compatible mp4) */
+  transparentVideoAndroid?: string;
+  /** Local cached path (set by asset cache after download) */
+  localPath?: string;
+  /** Local cached video path */
+  localVideoPath?: string;
+}
+
 export interface MascotCondition {
   input: string;
   op: '==' | '!=' | '>' | '<' | '>=' | '<=';
@@ -117,6 +138,7 @@ export interface MascotEdge {
   duration?: number;
   conditions: MascotCondition[];
   videos?: { webm?: string; hevc?: string };
+  assets?: MascotAssets;
   priority: number;
   speed?: number;
   sound?: { url: string; loop: boolean; volume: number };
@@ -126,6 +148,7 @@ export interface MascotNode {
   id: string;
   name: string;
   transparentThumbnailUrl?: string;
+  assets?: MascotAssets;
 }
 
 export interface MascotInput {
@@ -143,6 +166,10 @@ export interface MascotConfig {
   nodes: MascotNode[];
   edges: MascotEdge[];
   inputs: MascotInput[];
+  /** Source format: 'notchy' (native) or 'masko' (imported from masko.ai) */
+  sourceFormat?: 'notchy' | 'masko';
+  /** Original Masko JSON (preserved for re-export) */
+  rawMaskoJson?: any;
 }
 
 export interface MascotState {
@@ -151,6 +178,30 @@ export interface MascotState {
   inputs: Record<string, boolean | number>;
   activeEdgeId: string | null;
   isPlaying: boolean;
+  /** Current node's assets for renderer */
+  nodeAssets?: MascotAssets;
+  /** Active edge's transition assets for renderer */
+  edgeAssets?: MascotAssets;
+}
+
+/** Masko.ai export format types */
+export interface MaskoAnimation {
+  video?: string;
+  transparent_video_webm?: string;
+  transparent_video_mov?: string;
+  transparent_video_android?: string;
+}
+
+export interface MaskoItem {
+  name: string;
+  image?: string;
+  transparent_image?: string;
+  animations?: MaskoAnimation[];
+}
+
+export interface MaskoCollection {
+  collection: string;
+  items: MaskoItem[];
 }
 
 // ─── Session Switcher ─────────────────────────────────────────────

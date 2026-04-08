@@ -132,6 +132,11 @@ contextBridge.exposeInMainWorld("notchy", {
     ipcRenderer.on(IPC.MASCOT_STATE, handler);
     return () => ipcRenderer.removeListener(IPC.MASCOT_STATE, handler);
   },
+  importMascotJson: (jsonString: string) =>
+    ipcRenderer.invoke(IPC.MASCOT_IMPORT_JSON, jsonString),
+  importMascotFile: (filePath: string) =>
+    ipcRenderer.invoke(IPC.MASCOT_IMPORT_FILE, filePath),
+  removeMascot: (name: string) => ipcRenderer.invoke(IPC.MASCOT_REMOVE, name),
 
   // ─── Session Switcher ─────────────────────────────────────
   onSessionSwitcherOpen: (fn: (data: any) => void) => {

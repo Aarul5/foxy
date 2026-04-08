@@ -102,12 +102,17 @@ class MascotEngine {
 
   getState(): MascotState {
     const node = this.config?.nodes.find((n) => n.id === this.currentNodeId);
+    const activeEdge = this.activeEdgeId
+      ? this.config?.edges.find((e) => e.id === this.activeEdgeId)
+      : null;
     return {
       currentNodeId: this.currentNodeId,
       currentNodeName: node?.name || "",
       inputs: { ...this.inputs },
       activeEdgeId: this.activeEdgeId,
       isPlaying: this.isPlaying,
+      nodeAssets: node?.assets,
+      edgeAssets: activeEdge?.assets,
     };
   }
 
