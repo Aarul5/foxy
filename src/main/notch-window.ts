@@ -63,8 +63,7 @@ export class NotchWindow {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
-        // Allow file:// URLs for cached mascot assets when loading from localhost in dev
-        webSecurity: false,
+        webSecurity: app.isPackaged,
       },
     });
 
@@ -88,23 +87,11 @@ export class NotchWindow {
       this.debounceSavePosition();
     });
 
-    // Log renderer load events
-    this.window.webContents.on("did-finish-load", () => {
-      console.log("[NotchWindow] Renderer loaded successfully");
-      // Log window bounds for debugging
-      if (this.window) {
-        const bounds = this.window.getBounds();
-        console.log(
-          `[NotchWindow] Window bounds: x=${bounds.x} y=${bounds.y} w=${bounds.width} h=${bounds.height}`,
-        );
-        console.log(`[NotchWindow] Window visible: ${this.window.isVisible()}`);
-      }
-    });
     this.window.webContents.on(
       "did-fail-load",
       (_e, errorCode, errorDescription, validatedURL) => {
         console.error(
-          `[NotchWindow] Load FAILED: ${errorCode} ${errorDescription} url=${validatedURL}`,
+          `[NotchWindow] Load failed: ${errorCode} ${errorDescription} url=${validatedURL}`,
         );
       },
     );

@@ -81,9 +81,14 @@ app.whenReady().then(() => {
   });
 
   // Load active mascot config — auto-import bundled Stitch if no custom mascots
-  loadMascotWithBundledFallback().then(() => {
-    console.log("[Main] Mascot loaded:", mascotStore.getActiveMascotName());
-  });
+  loadMascotWithBundledFallback()
+    .then(() =>
+      console.log("[Main] Mascot loaded:", mascotStore.getActiveMascotName()),
+    )
+    .catch((err) => console.error("[Main] Mascot load failed:", err));
+
+  // Periodic cleanup of stale permission resolvers (handles Claude Code disconnect)
+  setInterval(() => permissionManager.cleanupExpired(), 30_000);
 
   // Mascot state → renderer
   mascotEngine.onChange((state) => {
@@ -106,9 +111,14 @@ app.whenReady().then(() => {
     notchWindow.safeSend(IPC.PERMISSION_CHANGED, queue);
   });
 
-  // Notification changes → renderer (for potential future use)
+  // Notification changes → renderer
   notificationStore.onChange((items, unreadCount) => {
     notchWindow.safeSend(IPC.NOTIFICATION_CHANGED, { items, unreadCount });
+  });
+
+  // Settings changes → renderer
+  settingsManager.onChange((settings) => {
+    notchWindow.safeSend(IPC.SETTINGS_CHANGED, settings);
   });
 
   // Hook system
@@ -287,13 +297,7 @@ async function initHookSystem(): Promise<void> {
   }
 }
 
-app.on("before-quit", () => {
-  console.log("[Main] before-quit fired");
-  console.trace("[Main] Quit stack trace:");
-});
-
 app.on("will-quit", () => {
-  console.log("[Main] will-quit fired");
   unregisterGlobalShortcuts();
   hookHttpServer.stop();
   mascotEngine.stop();
@@ -301,11 +305,9 @@ app.on("will-quit", () => {
 });
 
 app.on("window-all-closed", () => {
-  console.log("[Main] window-all-closed fired — staying alive for tray");
   // Don't quit — we live in the tray
 });
 
-// Catch uncaught exceptions
 process.on("uncaughtException", (err) => {
   console.error("[Main] UNCAUGHT EXCEPTION:", err);
 });
