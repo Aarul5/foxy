@@ -198,9 +198,15 @@ class PermissionManager {
   }
 
   private extractPreview(toolName: string, input: Record<string, any>): string {
-    const maxLen = 200;
+    const maxLen = 60;
     const truncate = (s: string) =>
       s.length > maxLen ? s.slice(0, maxLen) + "..." : s;
+
+    // For file paths, show just the filename
+    const shortenPath = (p: string) => {
+      const parts = p.replace(/\\/g, "/").split("/");
+      return parts.length > 2 ? ".../" + parts.slice(-2).join("/") : p;
+    };
 
     switch (toolName) {
       case "Bash":
@@ -208,7 +214,7 @@ class PermissionManager {
       case "Edit":
       case "Write":
       case "Read":
-        return truncate(input.file_path || "");
+        return truncate(shortenPath(input.file_path || ""));
       case "AskUserQuestion":
         if (Array.isArray(input.questions) && input.questions.length > 0) {
           return truncate(input.questions[0].question || "");

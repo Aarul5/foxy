@@ -100,10 +100,9 @@ body,
 .speech-bubble {
   margin-bottom: 8px;
   background: #fff;
-  border-radius: 16px;
-  padding: 14px;
-  min-width: 200px;
-  max-width: 230px;
+  border-radius: 14px;
+  padding: 12px;
+  width: 190px;
   box-shadow:
     0 8px 30px rgba(0, 0, 0, 0.25),
     0 2px 8px rgba(0, 0, 0, 0.1);
@@ -129,16 +128,16 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .speech-bubble .bubble-tool-badge {
   display: inline-block;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   color: #fff;
   background: #f97316;
-  padding: 3px 12px;
+  padding: 2px 10px;
   border-radius: 20px;
 }
 
@@ -168,24 +167,24 @@ body,
 
 /* Command preview */
 .speech-bubble .bubble-preview {
-  font-size: 13px;
-  color: #1a1a2e;
+  font-size: 11px;
+  color: #374151;
   font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-bottom: 12px;
-  padding: 0;
-  background: none;
-  border: none;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  background: #f3f4f6;
+  border-radius: 8px;
   font-weight: 500;
 }
 
 /* Action buttons row */
 .speech-bubble .bubble-actions {
   display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .speech-bubble .btn-allow {
@@ -193,9 +192,9 @@ body,
   background: #22c55e;
   color: #fff;
   border: none;
-  border-radius: 10px;
-  padding: 8px 0;
-  font-size: 13px;
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -220,9 +219,9 @@ body,
   background: #fff;
   color: #374151;
   border: 1.5px solid #e5e7eb;
-  border-radius: 10px;
-  padding: 8px 0;
-  font-size: 13px;
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
