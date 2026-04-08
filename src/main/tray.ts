@@ -1,12 +1,17 @@
-import { Tray, Menu, nativeImage, app } from "electron";
+import { Tray, Menu, nativeImage, app, clipboard, dialog } from "electron";
 import * as path from "path";
 import { sessionStore } from "./session-store";
-import { panelWindow } from "./panel-window";
+import { notchWindow } from "./notch-window";
+import { notificationStore } from "./notification-store";
+import { permissionManager } from "./permission-manager";
+import { mascotStore } from "./mascot-store";
+import { mascotEngine } from "./mascot-engine";
+import { hookInstaller } from "./hook-installer";
+import { settingsManager } from "./settings-manager";
 
 let tray: Tray | null = null;
 
 export function createTray(): Tray {
-  // Create a simple 16x16 icon programmatically if asset doesn't exist
   const iconPath = path.join(
     __dirname,
     "..",
@@ -20,16 +25,20 @@ export function createTray(): Tray {
     icon = nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) throw new Error("empty");
   } catch {
-    // Create a simple circle icon as fallback
     icon = nativeImage.createFromBuffer(createFallbackIcon());
     icon = icon.resize({ width: 16, height: 16 });
   }
 
   tray = new Tray(icon);
-  tray.setToolTip("Notchy — Claude Code Terminal");
+  tray.setToolTip("Notchy — Claude Code Mascot");
 
   tray.on("click", () => {
-    panelWindow.toggle();
+    const win = notchWindow.getWindow();
+    if (win?.isVisible()) {
+      notchWindow.hide();
+    } else {
+      notchWindow.show();
+    }
   });
 
   tray.on("right-click", () => {
@@ -44,94 +53,175 @@ function updateTrayMenu(): void {
   if (!tray) return;
 
   const sessions = sessionStore.getSessions();
-  const activeId = sessionStore.getActiveSessionId();
+  const aggregate = sessionStore.getAggregateStatus();
+  const notifications = notificationStore.getAll().slice(0, 10);
+  const pendingPerms = permissionManager.getQueue();
+  const mascots = mascotStore.listMascots();
+  const hookStatus = hookInstaller.getStatus();
 
-  const sessionItems: Electron.MenuItemConstructorOptions[] = sessions.map(
-    (s) => ({
-      label: `${s.id === activeId ? "● " : "  "}${s.projectName}`,
-      click: () => {
-        sessionStore.setActive(s.id);
-        panelWindow.show();
-      },
-    }),
-  );
+  // Status label
+  const statusLabels: Record<string, string> = {
+    idle: "Idle",
+    working: "Working...",
+    waiting: "Waiting for input",
+    completed: "Completed",
+    interrupted: "Interrupted",
+  };
 
   const template: Electron.MenuItemConstructorOptions[] = [
-    ...sessionItems,
-    ...(sessionItems.length > 0 ? [{ type: "separator" as const }] : []),
+    // Status
     {
-      label: "New Session",
-      click: () => {
-        sessionStore.addSession();
-        panelWindow.show();
-      },
+      label: `Claude: ${statusLabels[aggregate] || "Idle"}`,
+      enabled: false,
     },
     { type: "separator" },
+
+    // Activity feed
     {
-      label: "Snooze Overlay",
+      label: `Activity (${notificationStore.getUnreadCount()} unread)`,
+      submenu:
+        notifications.length > 0
+          ? [
+              ...notifications.map((n) => ({
+                label:
+                  `${n.read ? "  " : "\u25CF "}${n.title} — ${n.body}`.slice(
+                    0,
+                    60,
+                  ),
+                enabled: false,
+              })),
+              { type: "separator" as const },
+              {
+                label: "Clear all",
+                click: () => notificationStore.clearAll(),
+              },
+            ]
+          : [{ label: "No activity yet", enabled: false }],
+    },
+
+    // Pending permissions
+    ...(pendingPerms.length > 0
+      ? [
+          {
+            label: `Permissions (${pendingPerms.length} pending)`,
+            submenu: pendingPerms.map((p, i) => ({
+              label: `${p.toolName}: ${p.inputPreview.slice(0, 40)}`,
+              submenu: [
+                {
+                  label: "Allow",
+                  click: () => permissionManager.approve(p.id),
+                },
+                {
+                  label: "Deny",
+                  click: () => permissionManager.deny(p.id),
+                },
+              ],
+            })),
+          } as Electron.MenuItemConstructorOptions,
+        ]
+      : []),
+
+    { type: "separator" },
+
+    // Mascot selection
+    {
+      label: "Mascot",
       submenu: [
-        {
-          label: "15 minutes",
+        ...mascots.map((m) => ({
+          label: `${m.isActive ? "\u2713 " : "  "}${m.name}`,
           click: () => {
-            const { settingsManager } = require("./settings-manager");
-            settingsManager.set("snoozedUntil", Date.now() + 15 * 60 * 1000);
+            mascotStore.setActiveMascot(m.name);
+            mascotEngine.loadConfig(mascotStore.getActiveMascot());
           },
-        },
+        })),
+        { type: "separator" as const },
         {
-          label: "1 hour",
-          click: () => {
-            const { settingsManager } = require("./settings-manager");
-            settingsManager.set("snoozedUntil", Date.now() + 60 * 60 * 1000);
-          },
-        },
-        {
-          label: "Indefinite",
-          click: () => {
-            const { settingsManager } = require("./settings-manager");
-            settingsManager.set("snoozedUntil", -1);
-          },
-        },
-        { type: "separator" },
-        {
-          label: "Unsnooze",
-          click: () => {
-            const { settingsManager } = require("./settings-manager");
-            settingsManager.set("snoozedUntil", null);
+          label: "Import Masko JSON from clipboard",
+          click: async () => {
+            try {
+              const json = clipboard.readText();
+              if (!json.trim()) {
+                dialog.showErrorBox("Import Failed", "Clipboard is empty");
+                return;
+              }
+              const config = await mascotStore.importFromJson(json);
+              mascotEngine.loadConfig(config);
+              dialog.showMessageBox({
+                message: `Imported: ${config.name}`,
+                type: "info",
+              });
+            } catch (err: any) {
+              dialog.showErrorBox("Import Failed", err.message);
+            }
           },
         },
       ],
     },
+
+    // Hook system
     {
       label: "Hook System",
       submenu: [
         {
+          label: hookStatus.installed
+            ? "\u2713 Hooks installed"
+            : "Hooks not installed",
+          enabled: false,
+        },
+        {
           label: "Install Hooks",
           click: () => {
-            const { hookInstaller } = require("./hook-installer");
-            const { settingsManager } = require("./settings-manager");
             const port = settingsManager.get("httpPort");
-            const success = hookInstaller.install(port);
-            settingsManager.set("hookInstalled", success);
+            const ok = hookInstaller.install(port);
+            settingsManager.set("hookInstalled", ok);
           },
         },
         {
           label: "Uninstall Hooks",
           click: () => {
-            const { hookInstaller } = require("./hook-installer");
-            const { settingsManager } = require("./settings-manager");
             hookInstaller.uninstall();
             settingsManager.set("hookInstalled", false);
           },
         },
       ],
     },
-    { type: "separator" },
+
+    // Settings
     {
       label: "Settings",
-      click: () => {
-        panelWindow.show();
-      },
+      submenu: [
+        {
+          label: settingsManager.get("showNotch")
+            ? "\u2713 Show Mascot"
+            : "  Show Mascot",
+          click: () => {
+            const current = settingsManager.get("showNotch");
+            settingsManager.set("showNotch", !current);
+            if (!current) notchWindow.show();
+            else notchWindow.hide();
+          },
+        },
+        {
+          label: "Overlay Size",
+          submenu: (["S", "M", "L", "XL"] as const).map((size) => ({
+            label: `${settingsManager.get("overlaySize") === size ? "\u2713 " : "  "}${size}`,
+            click: () => settingsManager.set("overlaySize", size),
+          })),
+        },
+        {
+          label: settingsManager.get("notificationSoundsEnabled")
+            ? "\u2713 Notification Sounds"
+            : "  Notification Sounds",
+          click: () => {
+            settingsManager.set(
+              "notificationSoundsEnabled",
+              !settingsManager.get("notificationSoundsEnabled"),
+            );
+          },
+        },
+      ],
     },
+
     { type: "separator" },
     {
       label: "Quit Notchy",
@@ -143,24 +233,10 @@ function updateTrayMenu(): void {
 }
 
 function createFallbackIcon(): Buffer {
-  // Create a minimal 16x16 PNG with a circle
-  // This is a pre-generated 16x16 purple circle PNG as a Buffer
-  const pngHeader = Buffer.from([
-    0x89,
-    0x50,
-    0x4e,
-    0x47,
-    0x0d,
-    0x0a,
-    0x1a,
-    0x0a, // PNG signature
-  ]);
-  // For simplicity, create a 1x1 purple pixel PNG
-  const data = Buffer.from(
+  return Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJ0lEQVQ4y2N4wMDwn4EIwMSABxClmRhNFBhAX8P+MzAwMFDFAADnhQQB8efnFgAAAABJRU5ErkJggg==",
     "base64",
   );
-  return data;
 }
 
 export { tray };

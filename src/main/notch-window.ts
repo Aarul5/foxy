@@ -1,38 +1,41 @@
 import { BrowserWindow, screen, ipcMain } from "electron";
 import * as path from "path";
-import { TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
+import { settingsManager } from "./settings-manager";
 
-const NOTCH_WIDTH = 400;
-const NOTCH_HEIGHT = 40;
-const NOTCH_HOVER_HEIGHT = 400;
+const MASCOT_WIDTH = 220;
+const MASCOT_HEIGHT = 320;
 
 export class NotchWindow {
   private window: BrowserWindow | null = null;
-  private isHovering = false;
-  private mouseTracker: ReturnType<typeof setInterval> | null = null;
   private onClickCallback: (() => void) | null = null;
+  private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   create(): BrowserWindow {
+    const savedPos = settingsManager.get("mascotPosition");
     const display = screen.getPrimaryDisplay();
-    const x = Math.round(
-      display.bounds.x + (display.bounds.width - NOTCH_WIDTH) / 2,
-    );
-    const y = display.bounds.y;
+
+    // Default: bottom-right corner
+    const defaultX =
+      display.workArea.x + display.workArea.width - MASCOT_WIDTH - 20;
+    const defaultY =
+      display.workArea.y + display.workArea.height - MASCOT_HEIGHT - 20;
+
+    const x = savedPos?.x ?? defaultX;
+    const y = savedPos?.y ?? defaultY;
 
     this.window = new BrowserWindow({
-      width: NOTCH_WIDTH,
-      height: NOTCH_HOVER_HEIGHT,
+      width: MASCOT_WIDTH,
+      height: MASCOT_HEIGHT,
       x,
       y,
       frame: false,
-      transparent: false,
-      backgroundColor: "#0a0a1a",
+      transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
-      focusable: false,
-      hasShadow: true,
+      focusable: true,
+      hasShadow: false,
       webPreferences: {
         preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
@@ -41,22 +44,30 @@ export class NotchWindow {
       },
     });
 
-    // Start as click-through so it doesn't steal focus
-    this.window.setIgnoreMouseEvents(true, { forward: true });
+    // Don't steal focus from other apps on click-through areas
+    this.window.setAlwaysOnTop(true, "floating");
 
     this.window.on("closed", () => {
-      this.stopMouseTracking();
       this.window = null;
     });
 
-    // Listen for click IPC from the notch renderer
-    ipcMain.on(IPC.NOTCH_CLICK, () => {
-      if (this.onClickCallback) {
-        this.onClickCallback();
-      }
+    // Persist position when window is moved (debounced)
+    this.window.on("moved", () => {
+      this.debounceSavePosition();
     });
 
-    this.startMouseTracking();
+    // IPC: click from renderer
+    ipcMain.on(IPC.NOTCH_CLICK, () => {
+      if (this.onClickCallback) this.onClickCallback();
+    });
+
+    // IPC: drag move from renderer
+    ipcMain.on(IPC.MASCOT_DRAG_MOVE, (_e, deltaX: number, deltaY: number) => {
+      if (!this.window || this.window.isDestroyed()) return;
+      const [cx, cy] = this.window.getPosition();
+      this.window.setPosition(cx + deltaX, cy + deltaY);
+    });
+
     return this.window;
   }
 
@@ -64,11 +75,22 @@ export class NotchWindow {
     return this.window;
   }
 
-  getBounds(): { x: number; y: number; width: number; height: number } | null {
-    return this.window?.getBounds() || null;
+  safeSend(channel: string, ...args: any[]): void {
+    try {
+      if (
+        this.window &&
+        !this.window.isDestroyed() &&
+        this.window.webContents &&
+        !this.window.webContents.isDestroyed()
+      ) {
+        this.window.webContents.send(channel, ...args);
+      }
+    } catch {
+      // Swallow EPIPE errors
+    }
   }
 
-  updateStatus(status: TerminalStatus): void {
+  updateStatus(status: string): void {
     this.safeSend(IPC.NOTCH_STATUS, status);
   }
 
@@ -84,62 +106,13 @@ export class NotchWindow {
     this.window?.hide();
   }
 
-  private safeSend(channel: string, ...args: any[]): void {
-    try {
-      if (
-        this.window &&
-        !this.window.isDestroyed() &&
-        this.window.webContents &&
-        !this.window.webContents.isDestroyed()
-      ) {
-        this.window.webContents.send(channel, ...args);
-      }
-    } catch {
-      // Swallow EPIPE and other send errors silently
-    }
-  }
-
-  private startMouseTracking(): void {
-    this.mouseTracker = setInterval(() => {
+  private debounceSavePosition(): void {
+    if (this.positionSaveTimer) clearTimeout(this.positionSaveTimer);
+    this.positionSaveTimer = setTimeout(() => {
       if (!this.window || this.window.isDestroyed()) return;
-
-      const mousePos = screen.getCursorScreenPoint();
-      const bounds = this.window.getBounds();
-
-      // Hit area: the top portion where the notch pill is
-      const hitPadding = 10;
-      const hitHeight = NOTCH_HEIGHT + hitPadding;
-      const isInBounds =
-        mousePos.x >= bounds.x - hitPadding &&
-        mousePos.x <= bounds.x + bounds.width + hitPadding &&
-        mousePos.y >= bounds.y &&
-        mousePos.y <= bounds.y + hitHeight;
-
-      if (isInBounds && !this.isHovering) {
-        this.isHovering = true;
-        try {
-          this.window.setIgnoreMouseEvents(false);
-        } catch {
-          /* window may be destroyed */
-        }
-        this.safeSend(IPC.NOTCH_HOVER);
-      } else if (!isInBounds && this.isHovering) {
-        this.isHovering = false;
-        try {
-          this.window.setIgnoreMouseEvents(true, { forward: true });
-        } catch {
-          /* window may be destroyed */
-        }
-        this.safeSend(IPC.NOTCH_HOVER_END);
-      }
-    }, 50); // ~20fps polling (was 30ms/33fps, reduced to avoid EPIPE)
-  }
-
-  private stopMouseTracking(): void {
-    if (this.mouseTracker) {
-      clearInterval(this.mouseTracker);
-      this.mouseTracker = null;
-    }
+      const [x, y] = this.window.getPosition();
+      settingsManager.set("mascotPosition", { x, y });
+    }, 500);
   }
 }
 

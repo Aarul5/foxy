@@ -1,129 +1,241 @@
-/* Notch pill shape */
-.notch-pill {
+/* ─── Transparent root ─── */
+html,
+body,
+#notch-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  user-select: none;
+}
+
+/* ─── Mascot app container ─── */
+.mascot-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* ─── Mascot character ─── */
+.mascot-character {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  position: relative;
+  transition: transform 0.2s ease;
+  -webkit-app-region: no-drag;
+}
+
+.mascot-character:active {
+  cursor: grabbing;
+  transform: scale(0.95);
+}
+
+.mascot-character.has-assets {
+  border-radius: 0;
+  background: transparent;
+}
+
+.mascot-character .mascot-emoji {
+  font-size: 52px;
+  line-height: 1;
+}
+
+.mascot-character .mascot-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.mascot-character .mascot-video {
   position: absolute;
-  top: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* ─── State label badge ─── */
+.mascot-state-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 10px;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 4px;
+  opacity: 0.9;
+}
+
+/* ─── Alert pulse ring ─── */
+.mascot-alert-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid #ef4444;
+  animation: ping 1s cubic-bezier(0, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+/* ─── Speech bubble ─── */
+.speech-bubble {
+  margin-top: 8px;
+  background: #1e1e2e;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 10px 14px;
+  max-width: 200px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+  animation: bubbleIn 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  position: relative;
+}
+
+/* Arrow pointing up to mascot */
+.speech-bubble::before {
+  content: "";
+  position: absolute;
+  top: -6px;
   left: 50%;
   transform: translateX(-50%);
-  width: 180px;
-  height: 30px;
-  background: #0a0a1a;
-  border-radius: 0 0 16px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-  overflow: visible;
+  width: 12px;
+  height: 6px;
+  background: #1e1e2e;
+  clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
 }
 
-.notch-pill:hover,
-.notch-hover {
-  height: 40px;
-  width: 220px;
-  border-radius: 0 0 20px 20px;
-  box-shadow: 0 4px 16px rgba(108, 99, 255, 0.3);
-}
-
-/* Ears - decorative curved extensions */
-.notch-ear {
-  position: absolute;
-  top: 0;
-  width: 14px;
-  height: 14px;
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.notch-ear-left {
-  right: 100%;
-  background: radial-gradient(circle at 100% 0%, transparent 14px, #0a0a1a 14px);
-  opacity: 0;
-}
-
-.notch-ear-right {
-  left: 100%;
-  background: radial-gradient(circle at 0% 0%, transparent 14px, #0a0a1a 14px);
-  opacity: 0;
-}
-
-.notch-hover .notch-ear-left,
-.notch-hover .notch-ear-right {
-  opacity: 1;
-}
-
-/* Content */
-.notch-content {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #e0e0e0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+.speech-bubble .bubble-tool {
   font-size: 11px;
-  font-weight: 500;
-}
-
-.notch-label {
-  opacity: 0;
-  animation: fadeIn 0.2s 0.1s forwards;
-}
-
-@keyframes fadeIn {
-  to { opacity: 1; }
-}
-
-/* Status dots */
-.notch-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  transition: all 0.3s;
-}
-
-.notch-dot-idle {
-  background: #4a4a6a;
-}
-
-.notch-dot-waiting {
-  background: #f59e0b;
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-.notch-dot-complete {
-  background: #10b981;
-  animation: pulseOnce 0.5s ease-out;
-}
-
-.notch-dot-error {
-  background: #ef4444;
-}
-
-/* Spinner */
-.notch-spinner {
+  font-weight: 600;
+  color: #f59e0b;
+  margin-bottom: 4px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
 }
 
-/* Status-based glow */
-.notch-working {
-  box-shadow: 0 2px 12px rgba(108, 99, 255, 0.4);
+.speech-bubble .bubble-preview {
+  font-size: 10px;
+  color: #999;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 8px;
 }
 
-.notch-waiting {
-  box-shadow: 0 2px 12px rgba(245, 158, 11, 0.3);
+.speech-bubble .bubble-actions {
+  display: flex;
+  gap: 6px;
 }
 
-.notch-completed {
-  box-shadow: 0 2px 12px rgba(16, 185, 129, 0.3);
+.speech-bubble .btn-allow {
+  flex: 1;
+  background: #22c55e;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.speech-bubble .btn-allow:hover {
+  background: #16a34a;
 }
 
-/* Animations */
+.speech-bubble .btn-deny {
+  flex: 1;
+  background: #ef4444;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.speech-bubble .btn-deny:hover {
+  background: #dc2626;
+}
+
+.speech-bubble .btn-later {
+  background: transparent;
+  color: #888;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.speech-bubble .btn-later:hover {
+  color: #ccc;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.speech-bubble .bubble-queue {
+  font-size: 9px;
+  color: #666;
+  text-align: center;
+  margin-top: 6px;
+}
+
+/* ─── Animations ─── */
+@keyframes ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+@keyframes bubbleIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(0.85); }
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
 }
 
-@keyframes pulseOnce {
-  0% { transform: scale(1.5); opacity: 0.5; }
-  100% { transform: scale(1); opacity: 1; }
+@keyframes shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-4deg);
+  }
+  75% {
+    transform: rotate(4deg);
+  }
 }

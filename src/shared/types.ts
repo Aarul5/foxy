@@ -253,6 +253,8 @@ export interface AppSettings {
   snoozedUntil: number | null;
   // Permission rules
   permissionRules: Array<{ toolName: string; pattern: string }>;
+  // Mascot position persistence
+  mascotPosition: { x: number; y: number } | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -270,6 +272,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notificationSoundsEnabled: true,
   snoozedUntil: null,
   permissionRules: [],
+  mascotPosition: null,
 };
 
 export interface CheckpointInfo {

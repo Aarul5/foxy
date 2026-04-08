@@ -1,6 +1,4 @@
 import { exec } from "child_process";
-import { sessionStore } from "./session-store";
-import { panelWindow } from "./panel-window";
 
 class TerminalFocus {
   // PID tracking from hook events
@@ -14,16 +12,7 @@ class TerminalFocus {
   }
 
   async focusTerminal(sessionId: string): Promise<boolean> {
-    // First check if this is a Notchy-managed terminal
-    const session = sessionStore.getSessions().find((s) => s.id === sessionId);
-    if (session?.hasStarted) {
-      // It's a Notchy terminal — just show the panel and switch tab
-      panelWindow.show();
-      sessionStore.setActive(sessionId);
-      return true;
-    }
-
-    // Otherwise, try to find and activate the external terminal window
+    // Try to find and activate the external terminal window
     const pids = this.sessionPids.get(sessionId);
     if (!pids?.terminalPid && !pids?.shellPid) {
       return false;

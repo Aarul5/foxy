@@ -72,6 +72,7 @@ export const IPC = {
   MASCOT_INPUT: "mascot:input",
   MASCOT_CLICKED: "mascot:clicked",
   MASCOT_HOVER: "mascot:hover",
+  MASCOT_DRAG_MOVE: "mascot:drag-move",
 
   // Session Switcher
   SESSION_SWITCHER_OPEN: "session-switcher:open",
