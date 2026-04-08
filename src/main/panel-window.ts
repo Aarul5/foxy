@@ -1,5 +1,5 @@
-import { BrowserWindow, screen } from 'electron';
-import * as path from 'path';
+import { BrowserWindow, screen } from "electron";
+import * as path from "path";
 
 const COLLAPSED_HEIGHT = 44;
 const EXPANDED_HEIGHT = 500;
@@ -24,29 +24,30 @@ export class PanelWindow {
       y: workArea.y + 40,
       frame: false,
       transparent: false,
-      backgroundColor: '#1a1a2e',
+      backgroundColor: "#1a1a2e",
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: true,
       show: false,
       webPreferences: {
-        preload: path.join(__dirname, '..', '..', 'preload.js'),
+        preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: false,
       },
     });
 
-    this.window.on('blur', () => {
+    this.window.on("blur", () => {
       if (!this.isPinned && this.window?.isVisible()) {
         this.startAutoHide();
       }
     });
 
-    this.window.on('focus', () => {
+    this.window.on("focus", () => {
       this.cancelAutoHide();
     });
 
-    this.window.on('closed', () => {
+    this.window.on("closed", () => {
       this.window = null;
     });
 
@@ -83,7 +84,10 @@ export class PanelWindow {
       this.window.setSize(this.window.getSize()[0], COLLAPSED_HEIGHT);
       this.window.setResizable(false);
     } else {
-      this.window.setSize(this.window.getSize()[0], this.savedHeight || EXPANDED_HEIGHT);
+      this.window.setSize(
+        this.window.getSize()[0],
+        this.savedHeight || EXPANDED_HEIGHT,
+      );
       this.window.setResizable(true);
     }
     this.isExpanded = !this.isExpanded;
@@ -94,12 +98,17 @@ export class PanelWindow {
     if (pinned) this.cancelAutoHide();
   }
 
-  positionBelowNotch(notchBounds: { x: number; y: number; width: number; height: number }): void {
+  positionBelowNotch(notchBounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): void {
     if (!this.window) return;
     const [w] = this.window.getSize();
     this.window.setPosition(
       Math.round(notchBounds.x + (notchBounds.width - w) / 2),
-      notchBounds.y + notchBounds.height + 4
+      notchBounds.y + notchBounds.height + 4,
     );
   }
 

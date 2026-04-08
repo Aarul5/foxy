@@ -79,6 +79,7 @@ app.whenReady().then(() => {
       );
     }
     notch.show();
+
     console.log("[Notch] Window created and shown at", notch.getBounds());
 
     // Notch click → toggle panel
