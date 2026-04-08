@@ -51,6 +51,11 @@ app.whenReady().then(() => {
     panel.loadFile(path.join(__dirname, "..", "..", "renderer", "index.html"));
   }
 
+  // Show panel once loaded
+  panel.webContents.on("did-finish-load", () => {
+    panelWindow.show();
+  });
+
   // Create the notch window
   if (settingsManager.get("showNotch")) {
     const notch = notchWindow.create();

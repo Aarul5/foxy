@@ -1,7 +1,7 @@
-import { BrowserWindow, screen, ipcMain } from 'electron';
-import * as path from 'path';
-import { TerminalStatus } from '../shared/types';
-import { IPC } from '../shared/ipc-channels';
+import { BrowserWindow, screen, ipcMain } from "electron";
+import * as path from "path";
+import { TerminalStatus } from "../shared/types";
+import { IPC } from "../shared/ipc-channels";
 
 const NOTCH_WIDTH = 400;
 const NOTCH_HEIGHT = 40;
@@ -15,7 +15,9 @@ export class NotchWindow {
 
   create(): BrowserWindow {
     const display = screen.getPrimaryDisplay();
-    const x = Math.round(display.bounds.x + (display.bounds.width - NOTCH_WIDTH) / 2);
+    const x = Math.round(
+      display.bounds.x + (display.bounds.width - NOTCH_WIDTH) / 2,
+    );
     const y = display.bounds.y;
 
     this.window = new BrowserWindow({
@@ -24,14 +26,15 @@ export class NotchWindow {
       x,
       y,
       frame: false,
-      transparent: true,
+      transparent: false,
+      backgroundColor: "#0a0a1a",
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
       focusable: false,
-      hasShadow: false,
+      hasShadow: true,
       webPreferences: {
-        preload: path.join(__dirname, '..', '..', 'preload.js'),
+        preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
         nodeIntegration: false,
       },
@@ -40,7 +43,7 @@ export class NotchWindow {
     // Start as click-through so it doesn't steal focus
     this.window.setIgnoreMouseEvents(true, { forward: true });
 
-    this.window.on('closed', () => {
+    this.window.on("closed", () => {
       this.stopMouseTracking();
       this.window = null;
     });
@@ -82,7 +85,12 @@ export class NotchWindow {
 
   private safeSend(channel: string, ...args: any[]): void {
     try {
-      if (this.window && !this.window.isDestroyed() && this.window.webContents && !this.window.webContents.isDestroyed()) {
+      if (
+        this.window &&
+        !this.window.isDestroyed() &&
+        this.window.webContents &&
+        !this.window.webContents.isDestroyed()
+      ) {
         this.window.webContents.send(channel, ...args);
       }
     } catch {
@@ -110,13 +118,17 @@ export class NotchWindow {
         this.isHovering = true;
         try {
           this.window.setIgnoreMouseEvents(false);
-        } catch { /* window may be destroyed */ }
+        } catch {
+          /* window may be destroyed */
+        }
         this.safeSend(IPC.NOTCH_HOVER);
       } else if (!isInBounds && this.isHovering) {
         this.isHovering = false;
         try {
           this.window.setIgnoreMouseEvents(true, { forward: true });
-        } catch { /* window may be destroyed */ }
+        } catch {
+          /* window may be destroyed */
+        }
         this.safeSend(IPC.NOTCH_HOVER_END);
       }
     }, 50); // ~20fps polling (was 30ms/33fps, reduced to avoid EPIPE)
