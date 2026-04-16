@@ -287,11 +287,16 @@ function MascotApp() {
   if (!mascotState) {
     return (
       <div className="mascot-app">
-        <div
-          className="mascot-character"
-          style={{ background: "rgba(108,99,255,0.3)", borderRadius: "50%" }}
-        >
-          <span className="mascot-emoji">{"\u{23F3}"}</span>
+        <div className="mascot-character has-assets">
+          <video
+            className="mascot-video"
+            src="loading.mp4"
+            autoPlay
+            muted
+            loop
+            playsInline
+            style={{ opacity: 1 }}
+          />
         </div>
       </div>
     );

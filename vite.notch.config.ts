@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   root: "src/notch-renderer",
   base: "./",
+  publicDir: resolve(__dirname, "assets"),
   build: {
     outDir: "../../dist/notch-renderer",
     emptyOutDir: true,

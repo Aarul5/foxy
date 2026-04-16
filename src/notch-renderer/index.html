@@ -8,45 +8,24 @@
   </head>
   <body style="background: transparent !important">
     <div id="notch-root" style="background: transparent !important">
-      <!-- Visible fallback while React loads (replaced by React mount) -->
+      <!-- Loading video while React boots (replaced by React mount) -->
       <div
         id="loading-fallback"
         style="
           display: flex;
-          flex-direction: column;
           align-items: center;
           justify-content: center;
           height: 100%;
-          color: #fff;
-          font-family: sans-serif;
         "
       >
-        <div
-          style="
-            width: 120px;
-            height: 120px;
-            border-radius: 50%;
-            background: rgba(108, 99, 255, 0.3);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-          "
-        >
-          <span style="font-size: 52px">&#x1F9F5;</span>
-        </div>
-        <div
-          style="
-            font-size: 9px;
-            margin-top: 6px;
-            padding: 2px 8px;
-            border-radius: 10px;
-            background: rgba(108, 99, 255, 0.7);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-          "
-        >
-          Loading
-        </div>
+        <video
+          src="loading.mp4"
+          autoplay
+          muted
+          loop
+          playsinline
+          style="width: 100%; height: 100%; object-fit: contain"
+        ></video>
       </div>
     </div>
     <script type="module" src="./notch.tsx"></script>
