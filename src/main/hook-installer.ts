@@ -25,6 +25,8 @@ const HOOK_EVENTS: string[] = [
   HookEventType.SessionStart,
   HookEventType.SessionEnd,
   HookEventType.TaskCompleted,
+  HookEventType.UserPromptSubmit,
+  HookEventType.AssistantResponse,
 ];
 
 // PermissionRequest needs a longer timeout since it blocks until user decides
