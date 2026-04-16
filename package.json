@@ -4,7 +4,8 @@
   "description": "Claude Code in your screen's notch — for Windows",
   "main": "dist/main/main/main.js",
   "scripts": {
-    "dev": "concurrently \"npm run dev:mascot\" \"npm run dev:main\"",
+    "dev": "npm run dev:kill && concurrently \"npm run dev:mascot\" \"npm run dev:main\"",
+    "dev:kill": "node -e \"try{require('child_process').execSync('taskkill /F /IM electron.exe',{stdio:'ignore'})}catch{}\" && node -e \"try{const o=require('child_process').execSync('netstat -ano').toString();const m=o.match(/:5174.*LISTENING\\s+(\\d+)/);if(m)require('child_process').execSync('taskkill /F /PID '+m[1],{stdio:'ignore'})}catch{}\"",
     "dev:mascot": "vite --config vite.notch.config.ts",
     "dev:main": "tsc -p tsconfig.main.json && tsc -p tsconfig.preload.json && node -e \"setTimeout(()=>require('child_process').execSync('npx electron .', {stdio:'inherit'}), 3000)\"",
     "build:mascot": "vite build --config vite.notch.config.ts",

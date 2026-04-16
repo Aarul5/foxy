@@ -1,6 +1,5 @@
 import { ipcMain } from "electron";
 import { IPC } from "../shared/ipc-channels";
-import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { PermissionAction } from "../shared/types";
 import { hookInstaller } from "./hook-installer";
@@ -8,14 +7,17 @@ import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
 import { mascotStore } from "./mascot-store";
-import { sessionSwitcher } from "./session-switcher";
+import { notchWindow } from "./notch-window";
 
 export function registerIpcHandlers(): void {
+  // --- Window size info ---
+  ipcMain.handle(IPC.WINDOW_SIZE_INFO, () => notchWindow.getSizeInfo());
+
   // --- Settings ---
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());
 
   ipcMain.on(IPC.SETTINGS_SET, (_e, key: string, value: unknown) => {
-    settingsManager.set(key as any, value as any);
+    settingsManager.set(key as keyof typeof settingsManager extends never ? string : any, value as any);
   });
 
   // --- Hooks ---
@@ -120,21 +122,5 @@ export function registerIpcHandlers(): void {
     const removed = mascotStore.removeMascot(name);
     if (removed) mascotEngine.loadConfig(mascotStore.getActiveMascot());
     return { success: removed };
-  });
-
-  // --- Session Switcher ---
-  ipcMain.on(IPC.SESSION_SWITCHER_SELECT, (_e, sessionId: string) => {
-    sessionStore.setActive(sessionId);
-    sessionSwitcher.close();
-  });
-
-  ipcMain.on(IPC.SESSION_SWITCHER_CLOSE, () => {
-    sessionSwitcher.close();
-  });
-
-  // --- Settings changes broadcast ---
-  settingsManager.onChange((settings) => {
-    const { notchWindow } = require("./notch-window");
-    notchWindow.safeSend(IPC.SETTINGS_CHANGED, settings);
   });
 }

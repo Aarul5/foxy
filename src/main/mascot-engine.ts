@@ -4,6 +4,7 @@ import {
   MascotEdge,
   MascotCondition,
 } from "../shared/types";
+import { audit } from "./audit-logger";
 
 type MascotStateListener = (state: MascotState) => void;
 
@@ -17,13 +18,25 @@ class MascotEngine {
   private nodeEntryTime = 0;
   private loopCount = 0;
   private listeners: MascotStateListener[] = [];
+  /** After a non-loop transition, suppress loop edge evaluation until this time.
+   *  This lets the transition video play before the loop video takes over. */
+  private transitionLockUntil = 0;
 
   loadConfig(config: MascotConfig): void {
+    audit.mascot("loadConfig called", {
+      name: config.name,
+      initialNode: config.initialNode,
+      nodeCount: config.nodes?.length,
+      edgeCount: config.edges?.length,
+      inputCount: config.inputs?.length,
+      autoPlay: config.autoPlay,
+    });
     this.config = config;
     this.currentNodeId = config.initialNode;
     this.activeEdgeId = null;
     this.nodeEntryTime = Date.now();
     this.loopCount = 0;
+    this.transitionLockUntil = 0;
 
     // Initialize default input values
     this.inputs = {};
@@ -120,6 +133,8 @@ class MascotEngine {
   incrementLoopCount(): void {
     this.loopCount++;
     this.inputs["loopCount"] = this.loopCount;
+    // Clear transition lock — the transition video has ended, so let loop edges activate
+    this.transitionLockUntil = 0;
   }
 
   getState(): MascotState {
@@ -195,8 +210,12 @@ class MascotEngine {
       }
     }
 
-    // Then: check loop edges (idle animations for current node)
-    if (!matchedEdge) {
+    // Then: check loop edges — BUT only if not in a transition cooldown.
+    // After a non-loop transition, the transition video needs time to play before
+    // the loop video replaces it. Without this, the loop edge fires within ~4ms
+    // of the transition, aborting the transition video and causing visible flicker.
+    const inTransitionLock = Date.now() < this.transitionLockUntil;
+    if (!matchedEdge && !inTransitionLock) {
       for (const edge of nodeEdges) {
         if (edge.isLoop && this.evaluateConditions(edge.conditions, true)) {
           matchedEdge = edge;
@@ -206,6 +225,8 @@ class MascotEngine {
     }
 
     if (matchedEdge && matchedEdge.id !== this.activeEdgeId) {
+      const prevNodeId = this.currentNodeId;
+      const prevEdgeId = this.activeEdgeId;
       this.activeEdgeId = matchedEdge.id;
 
       if (!matchedEdge.isLoop) {
@@ -218,6 +239,34 @@ class MascotEngine {
         this.inputs["mouseOver"] = false;
         this.inputs["loopCount"] = 0;
         this.inputs["nodeTime"] = 0;
+
+        // Lock out loop edges for the transition video duration.
+        // Use the edge's duration (seconds), capped at 5s, minimum 0.5s.
+        const transitionDuration = matchedEdge.duration
+          ? Math.min(Math.max(matchedEdge.duration, 0.5), 5)
+          : 2;
+        this.transitionLockUntil = Date.now() + transitionDuration * 1000;
+
+        const targetNode = this.config?.nodes.find(
+          (n) => n.id === matchedEdge.target,
+        );
+        audit.mascot("STATE TRANSITION", {
+          from: prevNodeId,
+          to: matchedEdge.target,
+          toName: targetNode?.name,
+          edgeId: matchedEdge.id,
+          isLoop: false,
+          hasEdgeVideo: !!(
+            matchedEdge.videos?.webm || matchedEdge.assets?.transparentVideoWebm
+          ),
+          transitionLockMs: transitionDuration * 1000,
+        });
+      } else {
+        audit.mascot("LOOP EDGE activated", {
+          nodeId: this.currentNodeId,
+          edgeId: matchedEdge.id,
+          prevEdgeId,
+        });
       }
 
       this.emitState();

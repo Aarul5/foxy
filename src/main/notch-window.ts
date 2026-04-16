@@ -2,12 +2,35 @@ import { BrowserWindow, screen, ipcMain, app } from "electron";
 import * as path from "path";
 import { IPC } from "../shared/ipc-channels";
 import { settingsManager } from "./settings-manager";
+import { audit } from "./audit-logger";
 
-const SIZES: Record<string, { width: number; height: number }> = {
+let isQuitting = false;
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
+// Base mascot sizes (without bubble)
+const BASE_SIZES: Record<string, { width: number; height: number }> = {
   S: { width: 150, height: 220 },
   M: { width: 220, height: 320 },
   L: { width: 300, height: 420 },
   XL: { width: 380, height: 520 },
+};
+
+// Extra height added when speech bubble is visible
+const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
+  S: 170,
+  M: 190,
+  L: 200,
+  XL: 210,
+};
+
+// Bubble width scales with overlay size
+const BUBBLE_WIDTH: Record<string, number> = {
+  S: 160,
+  M: 200,
+  L: 240,
+  XL: 280,
 };
 
 export class NotchWindow {
@@ -15,35 +38,80 @@ export class NotchWindow {
   private onClickCallback: (() => void) | null = null;
   private positionSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private ipcRegistered = false;
+  private currentSizeKey = "M";
+  private hasBubble = false;
+  private lastLoadUrl = "";
+  private bubbleDebounce: ReturnType<typeof setTimeout> | null = null;
+  private isRecreating = false;
+
+  /**
+   * The "anchor" position — always the bottom-left of the mascot area
+   * (not the top-left of the window). This stays stable regardless of
+   * whether the bubble is showing or not.
+   */
+  private anchorPos: { x: number; y: number } | null = null;
 
   create(): BrowserWindow {
-    const savedPos = settingsManager.get("mascotPosition");
-    const sizeKey = settingsManager.get("overlaySize") || "M";
-    const { width, height } = SIZES[sizeKey] || SIZES.M;
+    this.currentSizeKey = settingsManager.get("overlaySize") || "M";
+    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const { width, height } = this.getEffectiveSize();
     const display = screen.getPrimaryDisplay();
     const workArea = display.workArea;
 
-    const defaultX = workArea.x + workArea.width - width - 20;
-    const defaultY = workArea.y + workArea.height - height - 20;
-
-    let x = defaultX;
-    let y = defaultY;
-    if (savedPos?.x != null && savedPos?.y != null) {
-      const isOnScreen =
-        savedPos.x >= workArea.x - width / 2 &&
-        savedPos.x <= workArea.x + workArea.width - width / 2 &&
-        savedPos.y >= workArea.y - height / 2 &&
-        savedPos.y <= workArea.y + workArea.height - height / 2;
-      if (isOnScreen) {
-        x = savedPos.x;
-        y = savedPos.y;
+    // Load anchor from settings if we don't have one yet
+    if (!this.anchorPos) {
+      const savedPos = settingsManager.get("mascotPosition");
+      if (savedPos?.x != null && savedPos?.y != null) {
+        this.anchorPos = { x: savedPos.x, y: savedPos.y };
       } else {
-        console.log("[NotchWindow] Saved position off-screen, using default");
+        // Default: bottom-right corner
+        this.anchorPos = {
+          x: workArea.x + workArea.width - base.width - 20,
+          y: workArea.y + workArea.height - base.height - 20,
+        };
       }
     }
-    console.log(
-      `[NotchWindow] Creating window at (${x}, ${y}) size=${sizeKey} (${width}x${height})`,
+
+    audit.window("create() called", {
+      sizeKey: this.currentSizeKey,
+      baseWidth: base.width,
+      baseHeight: base.height,
+      effectiveWidth: width,
+      effectiveHeight: height,
+      hasBubble: this.hasBubble,
+      anchorX: this.anchorPos?.x,
+      anchorY: this.anchorPos?.y,
+      workArea: `${workArea.x},${workArea.y} ${workArea.width}x${workArea.height}`,
+      displayBounds: `${display.bounds.width}x${display.bounds.height}`,
+      scaleFactor: display.scaleFactor,
+    });
+    // Clamp anchor so the mascot (base size) is always fully on screen
+    this.anchorPos.x = Math.max(
+      workArea.x,
+      Math.min(this.anchorPos.x, workArea.x + workArea.width - base.width),
     );
+    this.anchorPos.y = Math.max(
+      workArea.y,
+      Math.min(this.anchorPos.y, workArea.y + workArea.height - base.height),
+    );
+
+    // Window top-left: anchor is the mascot's top-left, but when bubble
+    // is showing the window is taller — the extra height goes ABOVE the mascot
+    const extraH = height - base.height;
+    const x = this.anchorPos.x;
+    const y = this.anchorPos.y - extraH;
+
+    audit.window("Creating BrowserWindow", {
+      anchorX: this.anchorPos.x,
+      anchorY: this.anchorPos.y,
+      windowX: x,
+      windowY: y,
+      windowWidth: width,
+      windowHeight: height,
+      sizeKey: this.currentSizeKey,
+      hasBubble: this.hasBubble,
+      extraH,
+    });
 
     this.window = new BrowserWindow({
       width,
@@ -63,53 +131,106 @@ export class NotchWindow {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
-        // Allow file:// URLs for cached mascot assets when loading from localhost in dev
-        webSecurity: false,
+        webSecurity: app.isPackaged,
       },
     });
 
-    // Don't steal focus from other apps on click-through areas
     this.window.setAlwaysOnTop(true, "floating");
 
-    // Prevent close — hide instead (keeps tray alive)
+    audit.window("BrowserWindow created successfully", {
+      id: this.window.id,
+      bounds: this.window.getBounds(),
+      isVisible: this.window.isVisible(),
+      transparent: true,
+      alwaysOnTop: true,
+    });
+
+    // Prevent close — hide instead, unless app is quitting
     this.window.on("close", (e) => {
-      if (this.window && !this.window.isDestroyed()) {
+      audit.window("Window close event", { isQuitting });
+      if (!isQuitting && this.window && !this.window.isDestroyed()) {
         e.preventDefault();
         this.window.hide();
-        console.log("[NotchWindow] Window hidden (close prevented)");
+        audit.window("Window hidden (close prevented)");
       }
     });
     this.window.on("closed", () => {
+      audit.window("Window closed (destroyed)");
       this.window = null;
     });
 
-    // Persist position when window is moved (debounced)
+    // Update anchor position when user drags the window
     this.window.on("moved", () => {
+      this.updateAnchorFromWindow();
       this.debounceSavePosition();
     });
 
-    // Log renderer load events
-    this.window.webContents.on("did-finish-load", () => {
-      console.log("[NotchWindow] Renderer loaded successfully");
-      // Log window bounds for debugging
-      if (this.window) {
-        const bounds = this.window.getBounds();
-        console.log(
-          `[NotchWindow] Window bounds: x=${bounds.x} y=${bounds.y} w=${bounds.width} h=${bounds.height}`,
-        );
-        console.log(`[NotchWindow] Window visible: ${this.window.isVisible()}`);
-      }
+    // Track visibility changes
+    this.window.on("show", () => {
+      audit.window("Window SHOWN", {
+        bounds: this.window?.getBounds(),
+        isVisible: this.window?.isVisible(),
+      });
     });
+
+    this.window.on("hide", () => {
+      audit.window("Window HIDDEN");
+    });
+
+    this.window.on("ready-to-show", () => {
+      audit.window("Window ready-to-show");
+    });
+
+    // Track content loading
+    this.window.webContents.on("did-finish-load", () => {
+      const url = this.window?.webContents.getURL();
+      audit.url("did-finish-load SUCCESS", {
+        url,
+        windowVisible: this.window?.isVisible(),
+        windowBounds: this.window?.getBounds(),
+      });
+    });
+
+    this.window.webContents.on("did-start-loading", () => {
+      audit.url("did-start-loading", {
+        url: this.window?.webContents.getURL(),
+      });
+    });
+
+    this.window.webContents.on("dom-ready", () => {
+      audit.url("dom-ready", {
+        url: this.window?.webContents.getURL(),
+        title: this.window?.webContents.getTitle(),
+      });
+    });
+
     this.window.webContents.on(
       "did-fail-load",
       (_e, errorCode, errorDescription, validatedURL) => {
-        console.error(
-          `[NotchWindow] Load FAILED: ${errorCode} ${errorDescription} url=${validatedURL}`,
-        );
+        audit.urlError("did-fail-load", {
+          errorCode,
+          errorDescription,
+          validatedURL,
+        });
       },
     );
 
-    // IPC: register only once (guard against duplicate registration on resize/recreate)
+    this.window.webContents.on("render-process-gone", (_e, details) => {
+      audit.log("WINDOW", "ERROR", "Render process gone!", {
+        reason: details.reason,
+        exitCode: details.exitCode,
+      });
+    });
+
+    this.window.webContents.on("unresponsive", () => {
+      audit.log("WINDOW", "WARN", "WebContents unresponsive");
+    });
+
+    this.window.webContents.on("responsive", () => {
+      audit.window("WebContents responsive again");
+    });
+
+    // IPC: register only once
     if (!this.ipcRegistered) {
       this.ipcRegistered = true;
       ipcMain.on(IPC.NOTCH_CLICK, () => {
@@ -138,9 +259,23 @@ export class NotchWindow {
         !this.window.webContents.isDestroyed()
       ) {
         this.window.webContents.send(channel, ...args);
+        // Only log non-spammy channels at debug level
+        if (channel !== IPC.MASCOT_STATE) {
+          audit.ipc(`safeSend → ${channel}`, {
+            windowExists: true,
+            argsCount: args.length,
+          });
+        }
+      } else {
+        audit.log("IPC", "WARN", `safeSend SKIPPED (window gone): ${channel}`, {
+          windowNull: !this.window,
+          destroyed: this.window?.isDestroyed(),
+        });
       }
-    } catch {
-      // Swallow EPIPE errors
+    } catch (err: any) {
+      audit.log("IPC", "ERROR", `safeSend ERROR: ${channel}`, {
+        error: err.message,
+      });
     }
   }
 
@@ -153,45 +288,187 @@ export class NotchWindow {
   }
 
   show(): void {
-    this.window?.show();
+    if (this.window && !this.window.isDestroyed()) {
+      audit.window("show() called", {
+        wasVisible: this.window.isVisible(),
+        bounds: this.window.getBounds(),
+      });
+      this.window.show();
+      audit.window("show() completed", {
+        isVisible: this.window.isVisible(),
+        bounds: this.window.getBounds(),
+      });
+    } else {
+      audit.log("WINDOW", "WARN", "show() called but window is null/destroyed");
+    }
   }
 
-  /** Recreate window with new size (transparent windows can't resize on Windows) */
+  hide(): void {
+    audit.window("hide() called");
+    this.window?.hide();
+  }
+
+  /**
+   * Expand window when permission bubble appears, shrink when it disappears.
+   * On Windows, transparent windows can't resize — must destroy and recreate.
+   */
+  setBubbleVisible(visible: boolean): void {
+    if (visible === this.hasBubble) {
+      audit.window("setBubbleVisible NO-OP (same state)", { visible });
+      return;
+    }
+    audit.window("setBubbleVisible CHANGED", {
+      from: this.hasBubble,
+      to: visible,
+    });
+    this.hasBubble = visible;
+
+    if (this.bubbleDebounce) clearTimeout(this.bubbleDebounce);
+    this.bubbleDebounce = setTimeout(() => {
+      this.bubbleDebounce = null;
+      audit.window("setBubbleVisible debounce fired → recreating");
+      this.recreateWithCurrentState();
+    }, 200);
+  }
+
+  /** Change overlay size — recreates window */
   resize(sizeKey: string, loadUrl?: string): void {
+    audit.window("resize() called", {
+      fromSize: this.currentSizeKey,
+      toSize: sizeKey,
+      loadUrl: loadUrl || "(none)",
+    });
+    this.currentSizeKey = sizeKey;
+    if (loadUrl) this.lastLoadUrl = loadUrl;
+    this.recreateWithCurrentState();
+  }
+
+  getBubbleWidth(): number {
+    return BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
+  }
+
+  getSizeInfo(): {
+    sizeKey: string;
+    baseWidth: number;
+    baseHeight: number;
+    bubbleWidth: number;
+    hasBubble: boolean;
+  } {
+    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    return {
+      sizeKey: this.currentSizeKey,
+      baseWidth: base.width,
+      baseHeight: base.height,
+      bubbleWidth: BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M,
+      hasBubble: this.hasBubble,
+    };
+  }
+
+  setLastLoadUrl(url: string): void {
+    this.lastLoadUrl = url;
+  }
+
+  private getEffectiveSize(): { width: number; height: number } {
+    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const extraH = this.hasBubble
+      ? BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M
+      : 0;
+    const bubbleW = BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
+    const effectiveWidth = Math.max(base.width, bubbleW + 20);
+    return {
+      width: effectiveWidth,
+      height: base.height + extraH,
+    };
+  }
+
+  /** Derive the anchor (mascot top-left) from the current window position.
+   *  Uses getBounds().height (the real OS window size) to compute extraH.
+   *  NOTE: On Windows, getSize() can return stale/wrong values for transparent
+   *  frameless windows — getBounds() is authoritative. */
+  private updateAnchorFromWindow(): void {
     if (!this.window || this.window.isDestroyed()) return;
-    const [oldX, oldY] = this.window.getPosition();
-    const currentUrl = this.window.webContents.getURL();
+    const bounds = this.window.getBounds();
+    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const extraH = Math.max(0, bounds.height - base.height);
+    this.anchorPos = { x: bounds.x, y: bounds.y + extraH };
+    audit.window("updateAnchorFromWindow", {
+      boundsY: bounds.y,
+      boundsH: bounds.height,
+      baseH: base.height,
+      extraH,
+      anchorY: this.anchorPos.y,
+    });
+  }
 
-    // Save position, destroy old window
-    settingsManager.set("mascotPosition", { x: oldX, y: oldY });
+  private recreateWithCurrentState(): void {
+    if (!this.window || this.window.isDestroyed()) {
+      audit.log("WINDOW", "WARN", "recreate skipped: window null/destroyed");
+      return;
+    }
+    if (this.isRecreating) {
+      audit.log("WINDOW", "WARN", "recreate skipped: already recreating");
+      return;
+    }
+    this.isRecreating = true;
 
-    // Remove close prevention so destroy works
+    // Update anchor from current window position before destroying
+    this.updateAnchorFromWindow();
+
+    const currentUrl = this.lastLoadUrl || this.window.webContents.getURL();
+    const oldBounds = this.window.getBounds();
+
+    audit.window("recreateWithCurrentState START", {
+      currentUrl,
+      oldBounds,
+      anchorPos: this.anchorPos,
+      hasBubble: this.hasBubble,
+      sizeKey: this.currentSizeKey,
+    });
+
+    // Destroy old window
     this.window.removeAllListeners("close");
     this.window.destroy();
     this.window = null;
 
-    // Recreate with new size
+    // Recreate — create() will use this.anchorPos and this.hasBubble
     const newWin = this.create();
-    const url = loadUrl || currentUrl;
-    if (url.startsWith("http")) {
-      newWin.loadURL(url).catch(() => {});
-    } else if (url.startsWith("file")) {
-      newWin.loadURL(url).catch(() => {});
+    if (
+      currentUrl &&
+      (currentUrl.startsWith("http") || currentUrl.startsWith("file"))
+    ) {
+      audit.url("recreate → loadURL", { url: currentUrl });
+      newWin
+        .loadURL(currentUrl)
+        .then(() => {
+          audit.url("recreate → loadURL SUCCESS", { url: currentUrl });
+        })
+        .catch((err) => {
+          audit.urlError("recreate → loadURL FAILED", {
+            url: currentUrl,
+            error: err.message,
+          });
+        });
+    } else {
+      audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
+        currentUrl,
+      });
     }
-    newWin.show();
-    console.log(`[NotchWindow] Recreated at size ${sizeKey}`);
-  }
-
-  hide(): void {
-    this.window?.hide();
+    this.isRecreating = false;
+    audit.window("recreateWithCurrentState DONE", {
+      newBounds: newWin.getBounds(),
+      isVisible: newWin.isVisible(),
+    });
   }
 
   private debounceSavePosition(): void {
     if (this.positionSaveTimer) clearTimeout(this.positionSaveTimer);
     this.positionSaveTimer = setTimeout(() => {
-      if (!this.window || this.window.isDestroyed()) return;
-      const [x, y] = this.window.getPosition();
-      settingsManager.set("mascotPosition", { x, y });
+      if (!this.anchorPos) return;
+      // Always save the anchor position (stable, never drifts)
+      settingsManager.set("mascotPosition", {
+        x: this.anchorPos.x,
+        y: this.anchorPos.y,
+      });
     }, 500);
   }
 }

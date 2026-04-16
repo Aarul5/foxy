@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
 
 contextBridge.exposeInMainWorld("notchy", {
+  // ─── Window ──────────────────────────────────────────────
+  getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
+
   // ─── Settings ─────────────────────────────────────────────
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
   setSetting: (key: string, value: unknown) =>

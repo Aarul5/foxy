@@ -72,6 +72,7 @@ export interface PendingPermission {
   toolInput: Record<string, any>;
   inputPreview: string;
   sessionId: string;
+  projectName: string;
   timestamp: number;
   canonicalHash: string;
   suggestions: PermissionSuggestion[];
@@ -204,16 +205,6 @@ export interface MaskoCollection {
   items: MaskoItem[];
 }
 
-// ─── Session Switcher ─────────────────────────────────────────────
-export interface SessionSwitcherEntry {
-  id: string;
-  projectName: string;
-  status: TerminalStatus;
-  eventCount: number;
-  lastTool?: string;
-  isActive: boolean;
-}
-
 export type OverlaySize = "S" | "M" | "L" | "XL";
 
 export interface TerminalSession {
@@ -236,38 +227,24 @@ export interface PersistedSession {
 
 export interface AppSettings {
   showNotch: boolean;
-  soundsEnabled: boolean;
-  vscodeIntegration: boolean;
   claudeIntegration: boolean;
   globalHotkey: string;
-  autoHideDelay: number;
-  panelOpacity: number;
-  // Hook integration
   hookInstalled: boolean;
   httpPort: number;
-  // Overlay & mascot
   overlaySize: OverlaySize;
   activeMascot: string;
-  // Notifications
   notificationSoundsEnabled: boolean;
   snoozedUntil: number | null;
-  // Permission rules
   permissionRules: Array<{ toolName: string; pattern: string }>;
-  // Mascot position persistence
   mascotPosition: { x: number; y: number } | null;
-  // Auto-approve permissions after countdown (seconds, 0 = disabled)
   autoApproveEnabled: boolean;
   autoApproveDelay: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   showNotch: true,
-  soundsEnabled: true,
-  vscodeIntegration: true,
   claudeIntegration: true,
   globalHotkey: "`",
-  autoHideDelay: 2000,
-  panelOpacity: 0.95,
   hookInstalled: false,
   httpPort: 49152,
   overlaySize: "M",
@@ -279,10 +256,3 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoApproveEnabled: false,
   autoApproveDelay: 10,
 };
-
-export interface CheckpointInfo {
-  id: string;
-  date: string;
-  commitHash: string;
-  formattedDate: string;
-}

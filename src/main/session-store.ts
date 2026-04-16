@@ -1,12 +1,22 @@
-import { app } from 'electron';
-import * as fs from 'fs';
-import * as path from 'path';
-import { randomUUID } from 'crypto';
-import { TerminalSession, TerminalStatus, PersistedSession } from '../shared/types';
+import { app } from "electron";
+import * as fs from "fs";
+import * as path from "path";
+import { randomUUID } from "crypto";
+import {
+  TerminalSession,
+  TerminalStatus,
+  PersistedSession,
+  HookEvent,
+  HookEventType,
+} from "../shared/types";
 
-const SESSIONS_FILE = 'notchy-sessions.json';
+const SESSIONS_FILE = "notchy-sessions.json";
+const STALE_SESSION_MS = 10 * 60 * 1000; // 10 minutes without activity = stale
 
-type SessionListener = (sessions: TerminalSession[], activeId: string | null) => void;
+type SessionListener = (
+  sessions: TerminalSession[],
+  activeId: string | null,
+) => void;
 
 class SessionStore {
   private sessions: TerminalSession[] = [];
@@ -15,14 +25,25 @@ class SessionStore {
   private dismissedProjects = new Set<string>();
   private listeners: SessionListener[] = [];
   private filePath: string;
+  /** Map Claude Code session_id → our internal session id */
+  private hookSessionMap = new Map<string, string>();
+  /** Track last activity per session for stale detection */
+  private lastActivity = new Map<string, number>();
 
   constructor() {
-    this.filePath = path.join(app.getPath('userData'), SESSIONS_FILE);
+    this.filePath = path.join(app.getPath("userData"), SESSIONS_FILE);
     this.restore();
   }
 
   getSessions(): TerminalSession[] {
     return [...this.sessions];
+  }
+
+  /** Get only active (non-ended) sessions */
+  getActiveSessions(): TerminalSession[] {
+    return this.sessions.filter(
+      (s) => s.status !== TerminalStatus.Idle || this.isRecentlyActive(s.id),
+    );
   }
 
   getActiveSessionId(): string | null {
@@ -42,12 +63,81 @@ class SessionStore {
     this.emit();
   }
 
-  addSession(opts: { projectName?: string; projectPath?: string; workingDirectory?: string } = {}): TerminalSession {
+  /**
+   * Process a hook event — auto-creates session if new session_id,
+   * updates status based on event type, tracks activity.
+   */
+  processHookEvent(event: HookEvent): TerminalSession {
+    const hookSessionId = event.session_id;
+    const eventType = event.hook_event_name;
+
+    // Find or create session for this hook session_id
+    let internalId = this.hookSessionMap.get(hookSessionId);
+    let session = internalId
+      ? this.sessions.find((s) => s.id === internalId)
+      : undefined;
+
+    if (!session) {
+      // Auto-create session from hook event
+      const projectName = this.extractProjectName(event.cwd);
+      session = this.addSession({
+        projectName,
+        projectPath: event.cwd || "",
+        workingDirectory: event.cwd || app.getPath("home"),
+      });
+      this.hookSessionMap.set(hookSessionId, session.id);
+      console.log(
+        `[SessionStore] Auto-created session "${session.projectName}" for hook ${hookSessionId.slice(0, 8)}`,
+      );
+    }
+
+    // Track activity
+    this.lastActivity.set(session.id, Date.now());
+
+    // Update status based on event type
+    const newStatus = this.eventToStatus(eventType);
+    if (newStatus && session.status !== newStatus) {
+      session.status = newStatus;
+      session.hasStarted = true;
+    }
+
+    // Update cwd if provided and changed
+    if (event.cwd && event.cwd !== session.workingDirectory) {
+      session.workingDirectory = event.cwd;
+      session.projectName = this.extractProjectName(event.cwd);
+    }
+
+    // Mark generation bump on Stop/TaskCompleted
+    if (
+      eventType === HookEventType.Stop ||
+      eventType === HookEventType.TaskCompleted
+    ) {
+      session.generation++;
+    }
+
+    // Remove ended sessions after a delay
+    if (eventType === HookEventType.SessionEnd) {
+      this.hookSessionMap.delete(hookSessionId);
+      // Keep session visible for 30s, then clean up
+      setTimeout(() => this.removeSessionIfStale(session!.id), 30_000);
+    }
+
+    this.emit();
+    return session;
+  }
+
+  addSession(
+    opts: {
+      projectName?: string;
+      projectPath?: string;
+      workingDirectory?: string;
+    } = {},
+  ): TerminalSession {
     const session: TerminalSession = {
       id: randomUUID(),
       projectName: opts.projectName || `Session ${this.sessions.length + 1}`,
-      projectPath: opts.projectPath || '',
-      workingDirectory: opts.workingDirectory || app.getPath('home'),
+      projectPath: opts.projectPath || "",
+      workingDirectory: opts.workingDirectory || app.getPath("home"),
       hasStarted: false,
       status: TerminalStatus.Idle,
       generation: 0,
@@ -55,9 +145,15 @@ class SessionStore {
     };
     this.sessions.push(session);
     this.activeSessionId = session.id;
+    this.lastActivity.set(session.id, Date.now());
     this.persist();
     this.emit();
     return session;
+  }
+
+  /** Get session count (active hook sessions) */
+  getHookSessionCount(): number {
+    return this.hookSessionMap.size;
   }
 
   removeSession(id: string): void {
@@ -67,7 +163,8 @@ class SessionStore {
     }
     this.sessions = this.sessions.filter((s) => s.id !== id);
     if (this.activeSessionId === id) {
-      this.activeSessionId = this.sessions[this.sessions.length - 1]?.id || null;
+      this.activeSessionId =
+        this.sessions[this.sessions.length - 1]?.id || null;
     }
     this.persist();
     this.emit();
@@ -101,10 +198,42 @@ class SessionStore {
   }
 
   getAggregateStatus(): TerminalStatus {
-    if (this.sessions.some((s) => s.status === TerminalStatus.Working)) return TerminalStatus.Working;
-    if (this.sessions.some((s) => s.status === TerminalStatus.WaitingForInput)) return TerminalStatus.WaitingForInput;
-    if (this.sessions.some((s) => s.status === TerminalStatus.TaskCompleted)) return TerminalStatus.TaskCompleted;
+    if (this.sessions.some((s) => s.status === TerminalStatus.Working))
+      return TerminalStatus.Working;
+    if (this.sessions.some((s) => s.status === TerminalStatus.WaitingForInput))
+      return TerminalStatus.WaitingForInput;
+    if (this.sessions.some((s) => s.status === TerminalStatus.TaskCompleted))
+      return TerminalStatus.TaskCompleted;
     return TerminalStatus.Idle;
+  }
+
+  /** Clean up stale sessions that have been inactive for too long */
+  cleanupStale(): void {
+    const now = Date.now();
+    const before = this.sessions.length;
+    this.sessions = this.sessions.filter((s) => {
+      const lastActive = this.lastActivity.get(s.id) || s.createdAt;
+      const isStale = now - lastActive > STALE_SESSION_MS;
+      const isEnded =
+        s.status === TerminalStatus.Idle && !this.isRecentlyActive(s.id);
+      if (isStale && isEnded) {
+        this.lastActivity.delete(s.id);
+        // Remove from hook map
+        for (const [hookId, internalId] of this.hookSessionMap) {
+          if (internalId === s.id) {
+            this.hookSessionMap.delete(hookId);
+            break;
+          }
+        }
+        return false;
+      }
+      return true;
+    });
+    if (this.sessions.length !== before) {
+      this.clampActiveSession();
+      this.persist();
+      this.emit();
+    }
   }
 
   onChange(fn: SessionListener): () => void {
@@ -115,7 +244,62 @@ class SessionStore {
   }
 
   private emit(): void {
-    this.listeners.forEach((fn) => fn(this.getSessions(), this.activeSessionId));
+    this.listeners.forEach((fn) =>
+      fn(this.getSessions(), this.activeSessionId),
+    );
+  }
+
+  /** Map hook event type to session status */
+  private eventToStatus(eventType: string): TerminalStatus | null {
+    switch (eventType) {
+      case HookEventType.PreToolUse:
+      case HookEventType.SubagentStart:
+      case HookEventType.PreCompact:
+        return TerminalStatus.Working;
+      case HookEventType.PermissionRequest:
+      case HookEventType.Notification:
+        return TerminalStatus.WaitingForInput;
+      case HookEventType.TaskCompleted:
+        return TerminalStatus.TaskCompleted;
+      case HookEventType.Stop:
+      case HookEventType.SessionEnd:
+        return TerminalStatus.Idle;
+      default:
+        return null; // Don't change status for PostToolUse, PostCompact, etc.
+    }
+  }
+
+  /** Extract a friendly project name from cwd path */
+  private extractProjectName(cwd?: string): string {
+    if (!cwd) return `Session ${this.sessions.length + 1}`;
+    const parts = cwd.replace(/\\/g, "/").split("/").filter(Boolean);
+    return parts[parts.length - 1] || cwd;
+  }
+
+  /** Check if a session has been active recently (within stale threshold) */
+  private isRecentlyActive(id: string): boolean {
+    const lastActive = this.lastActivity.get(id);
+    return !!lastActive && Date.now() - lastActive < STALE_SESSION_MS;
+  }
+
+  /** Remove a session if it's stale (ended + no recent activity) */
+  private removeSessionIfStale(id: string): void {
+    const session = this.sessions.find((s) => s.id === id);
+    if (!session) return;
+    if (session.status === TerminalStatus.Idle && !this.isRecentlyActive(id)) {
+      this.removeSession(id);
+    }
+  }
+
+  /** Ensure activeSessionId points to a valid session */
+  private clampActiveSession(): void {
+    if (
+      this.activeSessionId &&
+      !this.sessions.some((s) => s.id === this.activeSessionId)
+    ) {
+      this.activeSessionId =
+        this.sessions[this.sessions.length - 1]?.id || null;
+    }
   }
 
   private persist(): void {
@@ -128,14 +312,16 @@ class SessionStore {
       }));
       fs.writeFileSync(this.filePath, JSON.stringify(data, null, 2));
     } catch (err) {
-      console.error('Failed to persist sessions:', err);
+      console.error("Failed to persist sessions:", err);
     }
   }
 
   private restore(): void {
     try {
       if (fs.existsSync(this.filePath)) {
-        const data: PersistedSession[] = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+        const data: PersistedSession[] = JSON.parse(
+          fs.readFileSync(this.filePath, "utf-8"),
+        );
         this.sessions = data.map((p) => ({
           ...p,
           hasStarted: false,

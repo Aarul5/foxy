@@ -32,6 +32,15 @@ interface PendingPermission {
   inputPreview: string;
   toolInput: Record<string, any>;
   suggestions: any[];
+  projectName?: string;
+}
+
+interface SizeInfo {
+  sizeKey: string;
+  baseWidth: number;
+  baseHeight: number;
+  bubbleWidth: number;
+  hasBubble: boolean;
 }
 
 const NODE_COLORS: Record<string, string> = {
@@ -61,13 +70,29 @@ function MascotApp() {
   const [imgError, setImgError] = useState(false);
   const [autoApprove, setAutoApprove] = useState(false);
   const [autoApproveDelay, setAutoApproveDelay] = useState(10);
+  const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
 
   // Init
   useEffect(() => {
-    if (!window.notchy) return;
+    console.log(
+      "[AUDIT:RENDER] MascotApp mounted. window.notchy exists:",
+      !!window.notchy,
+    );
+    if (!window.notchy) {
+      console.log(
+        "[AUDIT:RENDER] ERROR: window.notchy is undefined — preload may not have loaded!",
+      );
+      return;
+    }
+
+    // Load size info
+    window.notchy.getSizeInfo().then((info: SizeInfo) => {
+      console.log("[AUDIT:RENDER] getSizeInfo returned:", JSON.stringify(info));
+      setSizeInfo(info);
+    });
 
     // Load auto-approve setting
     window.notchy.getSettings().then((s: any) => {
@@ -88,7 +113,11 @@ function MascotApp() {
       setMascotState(s),
     );
     const unsubPerm = window.notchy.onPermissionChanged(
-      (q: PendingPermission[]) => setPermissions(q),
+      (q: PendingPermission[]) => {
+        setPermissions(q);
+        // Re-fetch size info when permissions change (window may have resized)
+        window.notchy.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
+      },
     );
 
     return () => {
@@ -98,40 +127,81 @@ function MascotApp() {
     };
   }, []);
 
-  // Play video when edge changes (loop or transition)
+  // Play video when edge changes — debounced to prevent flicker from
+  // rapid back-to-back edge changes (transition edge → loop edge).
+  const pendingEdgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (!mascotState?.activeEdgeId) return;
     if (mascotState.activeEdgeId === prevEdgeId.current) return;
 
+    const edgeId = mascotState.activeEdgeId;
     const edgeAssets = mascotState.edgeAssets;
     const url =
       edgeAssets?.localVideoPath ||
       edgeAssets?.transparentVideoWebm ||
       edgeAssets?.video;
 
-    if (url && videoRef.current) {
-      videoRef.current.loop = true;
-      videoRef.current.src = url;
-      videoRef.current
-        .play()
-        .then(() => setVideoPlaying(true))
-        .catch(() => setVideoPlaying(false));
-    } else {
-      if (videoRef.current) {
-        videoRef.current.pause();
-        videoRef.current.removeAttribute("src");
-      }
-      setVideoPlaying(false);
+    console.log(
+      "[AUDIT:RENDER] Edge changed:",
+      JSON.stringify({
+        edgeId,
+        prevEdgeId: prevEdgeId.current,
+        videoUrl: url || "(none)",
+        hasVideoRef: !!videoRef.current,
+      }),
+    );
+
+    // Cancel any pending video switch
+    if (pendingEdgeTimer.current) {
+      clearTimeout(pendingEdgeTimer.current);
     }
 
-    // Reset image error state on node change
+    // Debounce: wait 80ms before acting. If another edge arrives in that window,
+    // only the final one triggers the video change. This prevents the flicker
+    // when a transition edge is immediately followed by a loop edge.
+    pendingEdgeTimer.current = setTimeout(() => {
+      pendingEdgeTimer.current = null;
+
+      if (url && videoRef.current) {
+        videoRef.current.loop = true;
+        videoRef.current.src = url;
+        console.log(
+          "[AUDIT:RENDER] Setting video src and calling play():",
+          url,
+        );
+        videoRef.current
+          .play()
+          .then(() => {
+            console.log("[AUDIT:RENDER] video.play() resolved — playing");
+            setVideoPlaying(true);
+          })
+          .catch((err) => {
+            console.log(
+              "[AUDIT:RENDER] video.play() REJECTED:",
+              err?.message || err,
+            );
+            setVideoPlaying(false);
+          });
+      } else {
+        console.log(
+          "[AUDIT:RENDER] No video URL or no videoRef — stopping video",
+        );
+        if (videoRef.current) {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute("src");
+        }
+        setVideoPlaying(false);
+      }
+    }, 80);
+
     setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;
   }, [mascotState?.activeEdgeId]);
 
   // Drag handlers
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest(".speech-bubble")) return; // Don't drag from bubble
+    if ((e.target as HTMLElement).closest(".speech-bubble")) return;
     e.preventDefault();
     dragRef.current = { startX: e.screenX, startY: e.screenY };
 
@@ -155,6 +225,65 @@ function MascotApp() {
 
   const handleVideoEnd = () => setVideoPlaying(false);
 
+  // AUDIT: log ALL renderer state changes to console (piped to audit log via main process)
+  useEffect(() => {
+    if (mascotState) {
+      console.log(
+        "[AUDIT:RENDER] mascotState updated:",
+        JSON.stringify({
+          nodeName: mascotState.currentNodeName,
+          nodeId: mascotState.currentNodeId,
+          edgeId: mascotState.activeEdgeId,
+          isPlaying: mascotState.isPlaying,
+          videoPlaying,
+          imgError,
+          hasNodeAssets: !!(
+            mascotState.nodeAssets?.localPath ||
+            mascotState.nodeAssets?.transparentImage ||
+            mascotState.nodeAssets?.image
+          ),
+          nodeAssetLocalPath: mascotState.nodeAssets?.localPath || "(none)",
+          nodeAssetTransparent:
+            mascotState.nodeAssets?.transparentImage || "(none)",
+          nodeAssetImage: mascotState.nodeAssets?.image || "(none)",
+          hasEdgeAssets: !!(
+            mascotState.edgeAssets?.transparentVideoWebm ||
+            mascotState.edgeAssets?.video ||
+            (mascotState.edgeAssets as any)?.localVideoPath
+          ),
+          edgeVideoWebm:
+            mascotState.edgeAssets?.transparentVideoWebm || "(none)",
+          edgeVideo: mascotState.edgeAssets?.video || "(none)",
+          edgeLocalVideo:
+            (mascotState.edgeAssets as any)?.localVideoPath || "(none)",
+          inputs: {
+            isWorking: mascotState.inputs["agent::isWorking"],
+            isIdle: mascotState.inputs["agent::isIdle"],
+            isAlert: mascotState.inputs["agent::isAlert"],
+          },
+        }),
+      );
+    } else {
+      console.log("[AUDIT:RENDER] mascotState is NULL — waiting for data");
+    }
+  }, [mascotState, videoPlaying, imgError]);
+
+  // AUDIT: log permission changes
+  useEffect(() => {
+    console.log(
+      "[AUDIT:RENDER] permissions changed:",
+      JSON.stringify({
+        count: permissions.length,
+        tools: permissions.map((p) => p.toolName),
+      }),
+    );
+  }, [permissions]);
+
+  // AUDIT: log sizeInfo changes
+  useEffect(() => {
+    console.log("[AUDIT:RENDER] sizeInfo changed:", JSON.stringify(sizeInfo));
+  }, [sizeInfo]);
+
   if (!mascotState) {
     return (
       <div className="mascot-app">
@@ -168,7 +297,6 @@ function MascotApp() {
     );
   }
 
-  // Use node name (lowercase) for color/emoji lookup — works with both UUID and simple IDs
   const nodeLookup = (
     mascotState.currentNodeName || mascotState.currentNodeId
   ).toLowerCase();
@@ -189,6 +317,13 @@ function MascotApp() {
     mascotState.nodeAssets?.transparentImage ||
     mascotState.nodeAssets?.image;
   const topPerm = permissions[0] || null;
+  const sessionCount =
+    (mascotState.inputs["agent::sessionCount"] as number) ||
+    (mascotState.inputs["claudeCode::sessionCount"] as number) ||
+    0;
+
+  // Responsive bubble width from window size info
+  const bubbleWidth = sizeInfo?.bubbleWidth || 200;
 
   return (
     <div className="mascot-app">
@@ -199,6 +334,7 @@ function MascotApp() {
           queueSize={permissions.length}
           autoApprove={autoApprove}
           autoApproveDelay={autoApproveDelay}
+          bubbleWidth={bubbleWidth}
           onAllow={(id) => window.notchy.permissionAction(id, "approve")}
           onDeny={(id) => window.notchy.permissionAction(id, "deny")}
           onDismiss={(id) => window.notchy.permissionAction(id, "defer")}
@@ -208,6 +344,14 @@ function MascotApp() {
       {/* State badge */}
       <div className="mascot-state-badge" style={{ background: color }}>
         {mascotState.currentNodeName}
+        {sessionCount > 1 && (
+          <span
+            className="session-count"
+            title={`${sessionCount} active sessions`}
+          >
+            {sessionCount}
+          </span>
+        )}
       </div>
 
       {/* Mascot character */}
@@ -229,37 +373,62 @@ function MascotApp() {
         onMouseDown={handleMouseDown}
         onClick={() => window.notchy?.mascotClicked()}
       >
-        {/* Video — always in DOM, visibility controlled by opacity */}
+        {/* Video — shown when playing (replaces image completely) */}
         <video
           ref={videoRef}
           className="mascot-video"
-          onEnded={handleVideoEnd}
-          onPlay={() => setVideoPlaying(true)}
-          onError={() => setVideoPlaying(false)}
+          onEnded={() => {
+            console.log("[AUDIT:RENDER] video onEnded");
+            handleVideoEnd();
+          }}
+          onPlay={() => {
+            console.log("[AUDIT:RENDER] video onPlay fired");
+            setVideoPlaying(true);
+          }}
+          onError={(e) => {
+            console.log(
+              "[AUDIT:RENDER] video onError:",
+              (e.target as HTMLVideoElement).error?.message,
+            );
+            setVideoPlaying(false);
+          }}
+          onLoadedData={() => {
+            console.log(
+              "[AUDIT:RENDER] video onLoadedData — video data loaded",
+            );
+          }}
+          onCanPlay={() => {
+            console.log("[AUDIT:RENDER] video onCanPlay — ready to play");
+          }}
           style={{ opacity: videoPlaying ? 1 : 0 }}
           muted
           playsInline
         />
 
-        {/* Static image — shown when video not playing */}
-        {!videoPlaying && hasAssets && imageUrl && !imgError && (
+        {/* Static image — only shown when video is NOT playing */}
+        {hasAssets && imageUrl && !imgError && !videoPlaying && (
           <img
             className="mascot-image"
             src={imageUrl}
             alt={mascotState.currentNodeName}
             draggable={false}
-            onError={() => setImgError(true)}
+            onLoad={() => {
+              console.log("[AUDIT:RENDER] image onLoad SUCCESS:", imageUrl);
+            }}
+            onError={() => {
+              console.log("[AUDIT:RENDER] image onError FAILED:", imageUrl);
+              setImgError(true);
+            }}
           />
         )}
 
-        {/* Emoji fallback — shown when no assets or assets failed */}
-        {!videoPlaying && (!hasAssets || imgError) && (
+        {/* Emoji fallback — only when no assets at all */}
+        {(!hasAssets || imgError) && (
           <span className="mascot-emoji">
             {EMOJI_FALLBACK[nodeLookup] || "\u{1F60A}"}
           </span>
         )}
 
-        {/* Alert ring */}
         {isAlert && (!hasAssets || imgError) && (
           <div className="mascot-alert-ring" />
         )}
@@ -273,6 +442,7 @@ function SpeechBubble({
   queueSize,
   autoApprove,
   autoApproveDelay,
+  bubbleWidth,
   onAllow,
   onDeny,
   onDismiss,
@@ -281,6 +451,7 @@ function SpeechBubble({
   queueSize: number;
   autoApprove: boolean;
   autoApproveDelay: number;
+  bubbleWidth: number;
   onAllow: (id: string) => void;
   onDeny: (id: string) => void;
   onDismiss: (id: string) => void;
@@ -288,7 +459,6 @@ function SpeechBubble({
   const [countdown, setCountdown] = useState(autoApproveDelay);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Countdown timer for auto-approve
   useEffect(() => {
     if (!autoApprove) return;
     setCountdown(autoApproveDelay);
@@ -296,7 +466,6 @@ function SpeechBubble({
     timerRef.current = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
-          // Auto-approve
           if (timerRef.current) clearInterval(timerRef.current);
           onAllow(permission.id);
           return 0;
@@ -321,7 +490,12 @@ function SpeechBubble({
   };
 
   return (
-    <div className="speech-bubble">
+    <div className="speech-bubble" style={{ width: bubbleWidth }}>
+      {/* Project name — shows which terminal session */}
+      {permission.projectName && (
+        <div className="bubble-project">{permission.projectName}</div>
+      )}
+
       {/* Top row: tool badge + close */}
       <div className="bubble-top">
         <span className="bubble-tool-badge">{permission.toolName}</span>
@@ -374,7 +548,7 @@ function SpeechBubble({
         </button>
       </div>
 
-      {/* Always allow option */}
+      {/* Always allow */}
       <button className="btn-always" onClick={handleAllow}>
         Always allow in this project
       </button>

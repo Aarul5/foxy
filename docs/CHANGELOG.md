@@ -1,0 +1,138 @@
+# Notchy — Development Changelog
+
+## Major Rewrite: Panel → Mascot-Only UI
+
+### What Changed
+
+The original Notchy had two windows (panel + notch) with terminal embed, session tabs, and checkpoint UI. All of that was removed in favor of a single floating mascot window.
+
+**Removed:**
+- Panel window (`panel-window.ts`, entire `src/renderer/` directory)
+- Terminal manager, checkpoint manager, VS Code detector, session switcher
+- 30+ dead IPC channels (terminal, panel, checkpoint, overlay, session-switcher)
+- `vite.config.ts` (panel Vite config)
+- Dead settings: soundsEnabled, vscodeIntegration, autoHideDelay, panelOpacity
+- Dead types: CheckpointInfo, SessionSwitcherEntry
+
+**Kept (all backend modules):**
+- HTTP server, hook installer, permission manager, notification store
+- Mascot engine, mascot store, asset cache, masko importer
+- Settings manager, session store, tray, global shortcuts, preload
+
+**Rewritten:**
+- `notch-window.ts` → transparent draggable mascot window with position persistence
+- `notch.tsx` → MascotApp + SpeechBubble React components
+- `notch.css` → transparent body, mascot character, speech bubble styles
+- `tray.ts` → enhanced right-click with activity feed, settings, mascot management
+- `main.ts` → simplified startup, removed panel references
+
+---
+
+## Issues Fixed (in order)
+
+### 1. MascotConfig.inputs Undefined Crash
+
+**Symptom:** App crashed on startup when loading Stitch mascot.
+**Root Cause:** Stitch JSON has no `inputs` field. `for (const input of config.inputs)` threw TypeError.
+**Fix:** Added `if (config.inputs)` guards in `mascot-engine.ts` `loadConfig()` and `resetTriggers()`.
+
+### 2. UUID Node IDs Don't Match Color/Emoji Lookups
+
+**Symptom:** Mascot showed default color/emoji regardless of state.
+**Root Cause:** `NODE_COLORS` map used simple IDs like "idle" but Stitch uses UUID node IDs.
+**Fix:** Changed lookup to use `currentNodeName.toLowerCase()` instead of `currentNodeId`. Added "needs attention" (with space) to match Stitch's node name.
+
+### 3. Vite Port Auto-Increment
+
+**Symptom:** Mascot window showed blank white screen.
+**Root Cause:** Port 5174 was in use by another process, Vite moved to 5175+ but Electron hardcoded `localhost:5174`.
+**Fix:** Scan ports 5174-5180 in main.ts with retry logic.
+
+### 4. Transparent Window Completely Invisible
+
+**Symptom:** Window existed but nothing visible on screen.
+**Root Cause:** `transparent: true` + CSS `background: transparent` + video `display: none` = fully invisible BrowserWindow.
+**Fix:** (a) Video uses `opacity: 0/1` instead of `display: none/block`, (b) image `onError` fallback to emoji, (c) loading state with visible emoji.
+
+### 5. AssistantResponse Invalid Hook Type
+
+**Symptom:** All Claude Code hooks stopped firing entirely.
+**Root Cause:** `AssistantResponse` is not a valid Claude Code hook type. Including it in settings.json caused Claude Code to reject the ENTIRE hooks section with error: "AssistantResponse: Invalid key in record. Files with errors are skipped entirely."
+**Fix:** Removed `AssistantResponse` and `UserPromptSubmit` from hook registration. Only 14 valid types registered.
+
+### 6. PowerShell Hooks Not Firing
+
+**Symptom:** Claude Code hooks configured but Notchy received no events.
+**Root Cause:** Claude Code runs hooks via bash shell even on Windows. PowerShell invocation from bash with complex quoting failed silently.
+**Fix:** Replaced PowerShell (.ps1) script with bash+curl (.sh) script. Added `timeout` field to all hook entries (required by Claude Code).
+
+### 7. PermissionRequest Auto-Allowing Immediately
+
+**Symptom:** Permissions were approved without user interaction. No speech bubble appeared.
+**Root Cause:** Race condition — Notification event (fired first) created a dummy permission entry with no HTTP resolver. When PermissionRequest arrived, it saw duplicate (same tool_use_id/canonical hash) and was skipped. The dummy entry had no resolver, so the HTTP connection timed out after 120s, and the script exited 0 (fail-open = auto-allow).
+**Fix:** (a) Notification handler only sets alert animation, never creates permission entries. (b) Only PermissionRequest events create blocking permissions with HTTP resolvers.
+
+### 8. Mascot Stuck in Needs Attention After Allow
+
+**Symptom:** After clicking Allow, mascot stayed in "Needs Attention" state even though Claude Code was working.
+**Root Cause:** After approval, `isAlert` was cleared but `isWorking` was still false (last state was alert). Edge condition for NeedsAttention → Working requires `isWorking==true AND isAlert==false` — both conditions needed to be true simultaneously.
+**Fix:** When permission queue empties, main.ts sets `{ isWorking: true, isIdle: false, isAlert: false }`. This satisfies the transition conditions.
+
+### 9. Overlay Size Not Resizing
+
+**Symptom:** Changing overlay size in tray menu did nothing visually.
+**Root Cause:** `setSize()` doesn't work on transparent BrowserWindows on Windows (Electron platform limitation).
+**Fix:** Destroy and recreate the window with new dimensions. Position preserved. IPC handler registration guarded with flag to prevent duplicates on recreate.
+
+### 10. Tray Checkbox Not Showing Selection State
+
+**Symptom:** Auto-approve toggle in tray menu showed no visual indication of whether it was on or off.
+**Root Cause:** Used unicode tick character prefix which was hard to distinguish from unchecked state.
+**Fix:** Switched to Electron's native `type: "checkbox"` with `checked` property for proper platform-native checkbox rendering.
+
+---
+
+## Features Implemented
+
+### Floating Draggable Mascot
+- Transparent BrowserWindow with no frame, always on top
+- Drag anywhere on screen via mousedown/mousemove IPC
+- Position saved on move, restored on startup
+- Off-screen position detection with fallback to default
+
+### Hook-Driven State Machine
+- 14 Claude Code hook types registered
+- Bash script sender with blocking/fire-and-forget modes
+- Mascot transitions: Idle ↔ Working ↔ Needs Attention ↔ Thinking
+- 50ms tick interval for responsive state changes
+- Immediate tick on system input changes (no polling delay)
+
+### Permission Speech Bubble
+- White card design with tool badge and command preview
+- Allow / Deny buttons with direct Claude Code control
+- "Always allow in this project" link
+- Queue indicator ("N pending")
+- Dismiss (Later) to defer permission to back of queue
+
+### Auto-Approve Countdown
+- Configurable in Settings (default: off)
+- 10-second countdown displayed on Allow button
+- Auto-approves when countdown reaches 0
+- Timer cancelled on manual Allow/Deny/Dismiss
+- Setting persisted across app restarts
+
+### Mascot Import System
+- Bundled Stitch mascot auto-imported on first run
+- Clipboard import (JSON paste)
+- File import (file dialog)
+- Web import (Masko.ai POST /install)
+- Background asset caching with immediate remote URL display
+
+### System Tray
+- Fox icon
+- Aggregate status display
+- Activity feed (last 10 notifications)
+- Pending permissions with Allow/Deny
+- Mascot selection and import
+- Hook install/uninstall
+- Settings: visibility, overlay size, sounds, auto-approve
