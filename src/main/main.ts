@@ -364,14 +364,10 @@ async function initHookSystem(): Promise<void> {
     audit.hook("HTTP hook server started", { port });
 
     if (settingsManager.get("claudeIntegration")) {
-      if (!hookInstaller.isInstalled()) {
-        const installed = hookInstaller.install(port);
-        settingsManager.set("hookInstalled", installed);
-        audit.hook("Hook installer result", { installed, port });
-      } else {
-        hookInstaller.updatePort(port);
-        audit.hook("Hook port updated", { port });
-      }
+      // Always call install() — it's idempotent and adds any new hook events
+      const installed = hookInstaller.install(port);
+      settingsManager.set("hookInstalled", installed);
+      audit.hook("Hook installer result", { installed, port });
     } else {
       audit.hook("Claude integration disabled — skipping hook install");
     }
@@ -414,8 +410,20 @@ async function initHookSystem(): Promise<void> {
         mascotEngine.setSystemInputs({ isAlert: false });
       }
 
-      // Handle compacting separately (not tracked per-session in session store)
+      // Handle thinking/compacting state (not tracked per-session in session store)
       switch (eventType) {
+        case HookEventType.UserPromptSubmit:
+          // User submitted a prompt — Claude is now "thinking" (generating response)
+          mascotEngine.setSystemInputs({ isCompacting: true });
+          break;
+        case HookEventType.PreToolUse:
+          // Tool use starting — Claude is now "working", no longer just thinking
+          mascotEngine.setSystemInputs({ isCompacting: false });
+          break;
+        case HookEventType.AssistantResponse:
+          // Response complete — clear thinking state
+          mascotEngine.setSystemInputs({ isCompacting: false });
+          break;
         case HookEventType.PreCompact:
           mascotEngine.setSystemInputs({ isCompacting: true });
           break;

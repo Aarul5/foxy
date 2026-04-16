@@ -71,9 +71,25 @@ function MascotApp() {
   const [autoApprove, setAutoApprove] = useState(false);
   const [autoApproveDelay, setAutoApproveDelay] = useState(10);
   const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
+  // Only show 5s loading on cold start, not on page reloads from window recreation
+  const lastLoadingTs = parseInt(
+    localStorage.getItem("notchy-loading-ts") || "0",
+  );
+  const isColdStart = Date.now() - lastLoadingTs > 5 * 60 * 1000;
+  const [loadingDone, setLoadingDone] = useState(!isColdStart);
   const videoRef = useRef<HTMLVideoElement>(null);
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+
+  // Show loading video for 5 seconds on cold start only
+  useEffect(() => {
+    if (!isColdStart) return;
+    const timer = setTimeout(() => {
+      setLoadingDone(true);
+      localStorage.setItem("notchy-loading-ts", String(Date.now()));
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Init
   useEffect(() => {
@@ -284,14 +300,19 @@ function MascotApp() {
     console.log("[AUDIT:RENDER] sizeInfo changed:", JSON.stringify(sizeInfo));
   }, [sizeInfo]);
 
-  if (!mascotState) {
+  if (!mascotState || !loadingDone) {
     return (
       <div className="mascot-app">
-        <div
-          className="mascot-character"
-          style={{ background: "rgba(108,99,255,0.3)", borderRadius: "50%" }}
-        >
-          <span className="mascot-emoji">{"\u{23F3}"}</span>
+        <div className="mascot-character has-assets">
+          <video
+            className="mascot-video"
+            src="loading.mp4"
+            autoPlay
+            muted
+            loop
+            playsInline
+            style={{ opacity: 1 }}
+          />
         </div>
       </div>
     );
