@@ -127,11 +127,15 @@ function MascotApp() {
     };
   }, []);
 
-  // Play video when edge changes
+  // Play video when edge changes — debounced to prevent flicker from
+  // rapid back-to-back edge changes (transition edge → loop edge).
+  const pendingEdgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (!mascotState?.activeEdgeId) return;
     if (mascotState.activeEdgeId === prevEdgeId.current) return;
 
+    const edgeId = mascotState.activeEdgeId;
     const edgeAssets = mascotState.edgeAssets;
     const url =
       edgeAssets?.localVideoPath ||
@@ -141,40 +145,55 @@ function MascotApp() {
     console.log(
       "[AUDIT:RENDER] Edge changed:",
       JSON.stringify({
-        edgeId: mascotState.activeEdgeId,
+        edgeId,
         prevEdgeId: prevEdgeId.current,
         videoUrl: url || "(none)",
         hasVideoRef: !!videoRef.current,
       }),
     );
 
-    if (url && videoRef.current) {
-      videoRef.current.loop = true;
-      videoRef.current.src = url;
-      console.log("[AUDIT:RENDER] Setting video src and calling play():", url);
-      videoRef.current
-        .play()
-        .then(() => {
-          console.log("[AUDIT:RENDER] video.play() resolved — playing");
-          setVideoPlaying(true);
-        })
-        .catch((err) => {
-          console.log(
-            "[AUDIT:RENDER] video.play() REJECTED:",
-            err?.message || err,
-          );
-          setVideoPlaying(false);
-        });
-    } else {
-      console.log(
-        "[AUDIT:RENDER] No video URL or no videoRef — stopping video",
-      );
-      if (videoRef.current) {
-        videoRef.current.pause();
-        videoRef.current.removeAttribute("src");
-      }
-      setVideoPlaying(false);
+    // Cancel any pending video switch
+    if (pendingEdgeTimer.current) {
+      clearTimeout(pendingEdgeTimer.current);
     }
+
+    // Debounce: wait 80ms before acting. If another edge arrives in that window,
+    // only the final one triggers the video change. This prevents the flicker
+    // when a transition edge is immediately followed by a loop edge.
+    pendingEdgeTimer.current = setTimeout(() => {
+      pendingEdgeTimer.current = null;
+
+      if (url && videoRef.current) {
+        videoRef.current.loop = true;
+        videoRef.current.src = url;
+        console.log(
+          "[AUDIT:RENDER] Setting video src and calling play():",
+          url,
+        );
+        videoRef.current
+          .play()
+          .then(() => {
+            console.log("[AUDIT:RENDER] video.play() resolved — playing");
+            setVideoPlaying(true);
+          })
+          .catch((err) => {
+            console.log(
+              "[AUDIT:RENDER] video.play() REJECTED:",
+              err?.message || err,
+            );
+            setVideoPlaying(false);
+          });
+      } else {
+        console.log(
+          "[AUDIT:RENDER] No video URL or no videoRef — stopping video",
+        );
+        if (videoRef.current) {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute("src");
+        }
+        setVideoPlaying(false);
+      }
+    }, 80);
 
     setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;

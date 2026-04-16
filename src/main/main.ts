@@ -274,49 +274,65 @@ async function loadMascotWithBundledFallback(): Promise<void> {
     return;
   }
 
-  // Try to auto-import bundled Stitch Gemini 3D JSON
-  const bundledPath = path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "assets",
-    "stitch-gemini-3d.json",
-  );
-  audit.mascot("Checking for bundled Stitch mascot", {
-    bundledPath,
-    exists: fs.existsSync(bundledPath),
+  // Auto-import all bundled mascots
+  const assetsDir = path.join(__dirname, "..", "..", "..", "assets");
+  const bundledMascots = [
+    { file: "stitch-gemini-3d.json", label: "Stitch Gemini 3D" },
+    { file: "sprouty.json", label: "Sprouty" },
+  ];
+
+  // Use Stitch as the default active mascot on first run
+  const primaryPath = path.join(assetsDir, bundledMascots[0].file);
+  audit.mascot("Checking for bundled mascots", {
+    assetsDir,
+    mascots: bundledMascots.map((m) => ({
+      file: m.file,
+      exists: fs.existsSync(path.join(assetsDir, m.file)),
+    })),
   });
-  if (fs.existsSync(bundledPath)) {
+
+  if (fs.existsSync(primaryPath)) {
     try {
-      audit.mascot("Auto-importing bundled Stitch Gemini 3D mascot");
-      // Load the raw JSON immediately so mascot shows right away (with remote URLs)
-      const rawJson = JSON.parse(fs.readFileSync(bundledPath, "utf-8"));
+      // Load primary mascot (Stitch) immediately with remote URLs for instant display
+      const rawJson = JSON.parse(fs.readFileSync(primaryPath, "utf-8"));
       mascotEngine.loadConfig(rawJson);
-      audit.mascot("Stitch mascot loaded (remote URLs)", {
+      audit.mascot("Primary mascot loaded (remote URLs)", {
+        name: rawJson.name,
         nodeCount: rawJson.nodes?.length,
         edgeCount: rawJson.edges?.length,
-        initialNode: rawJson.initialNode,
       });
 
-      // Cache assets in background, then reload with local paths
-      mascotStore
-        .importFromFile(bundledPath)
-        .then((cachedConfig) => {
-          mascotStore.setActiveMascot(cachedConfig.name);
-          mascotEngine.loadConfig(cachedConfig);
-          audit.mascot("Stitch mascot reloaded with cached local assets", {
-            name: cachedConfig.name,
+      // Cache ALL bundled mascots in background
+      for (const { file, label } of bundledMascots) {
+        const filePath = path.join(assetsDir, file);
+        if (!fs.existsSync(filePath)) {
+          audit.mascot(`Bundled mascot not found: ${label}`, { filePath });
+          continue;
+        }
+        mascotStore
+          .importFromFile(filePath)
+          .then((cachedConfig) => {
+            audit.mascot(`Bundled mascot cached: ${label}`, {
+              name: cachedConfig.name,
+            });
+            // Activate the primary mascot once cached
+            if (file === bundledMascots[0].file) {
+              mascotStore.setActiveMascot(cachedConfig.name);
+              mascotEngine.loadConfig(cachedConfig);
+              audit.mascot("Primary mascot reloaded with cached local assets", {
+                name: cachedConfig.name,
+              });
+            }
+          })
+          .catch((err) => {
+            audit.appError(`Background caching failed for ${label}`, {
+              error: err.message,
+            });
           });
-        })
-        .catch((err) => {
-          audit.appError("Background asset caching failed", {
-            error: err.message,
-          });
-        });
+      }
       return;
     } catch (err: any) {
-      audit.appError("Failed to import bundled mascot", {
+      audit.appError("Failed to import bundled mascots", {
         error: err.message,
       });
     }

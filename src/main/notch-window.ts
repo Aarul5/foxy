@@ -382,16 +382,22 @@ export class NotchWindow {
   }
 
   /** Derive the anchor (mascot top-left) from the current window position.
-   *  Uses the ACTUAL window size (not this.hasBubble) to avoid a race condition
-   *  where hasBubble is already toggled but the old window hasn't been recreated yet. */
+   *  Uses getBounds().height (the real OS window size) to compute extraH.
+   *  NOTE: On Windows, getSize() can return stale/wrong values for transparent
+   *  frameless windows — getBounds() is authoritative. */
   private updateAnchorFromWindow(): void {
     if (!this.window || this.window.isDestroyed()) return;
-    const [wx, wy] = this.window.getPosition();
+    const bounds = this.window.getBounds();
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
-    const [, actualHeight] = this.window.getSize();
-    const extraH = Math.max(0, actualHeight - base.height);
-    // Anchor = window top-left + extra bubble height (derived from real window size)
-    this.anchorPos = { x: wx, y: wy + extraH };
+    const extraH = Math.max(0, bounds.height - base.height);
+    this.anchorPos = { x: bounds.x, y: bounds.y + extraH };
+    audit.window("updateAnchorFromWindow", {
+      boundsY: bounds.y,
+      boundsH: bounds.height,
+      baseH: base.height,
+      extraH,
+      anchorY: this.anchorPos.y,
+    });
   }
 
   private recreateWithCurrentState(): void {
