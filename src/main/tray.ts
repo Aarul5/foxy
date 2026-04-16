@@ -68,12 +68,26 @@ function updateTrayMenu(): void {
     interrupted: "Interrupted",
   };
 
+  const sessionCount = sessions.filter(
+    (s) => s.hasStarted || s.status !== "idle",
+  ).length;
+  const sessionLabel = sessionCount > 1 ? ` (${sessionCount} sessions)` : "";
+
   const template: Electron.MenuItemConstructorOptions[] = [
     // Status
     {
-      label: `Claude: ${statusLabels[aggregate] || "Idle"}`,
+      label: `Claude: ${statusLabels[aggregate] || "Idle"}${sessionLabel}`,
       enabled: false,
     },
+    // Per-session status (when multiple sessions)
+    ...(sessionCount > 1
+      ? sessions
+          .filter((s) => s.hasStarted || s.status !== "idle")
+          .map((s) => ({
+            label: `  ${s.projectName}: ${statusLabels[s.status] || s.status}`,
+            enabled: false,
+          }))
+      : []),
     { type: "separator" },
 
     // Activity feed
@@ -282,6 +296,13 @@ function createFallbackIcon(): Buffer {
     "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJ0lEQVQ4y2N4wMDwn4EIwMSABxClmRhNFBhAX8P+MzAwMFDFAADnhQQB8efnFgAAAABJRU5ErkJggg==",
     "base64",
   );
+}
+
+export function destroyTray(): void {
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
 }
 
 export { tray };

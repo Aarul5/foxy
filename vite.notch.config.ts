@@ -14,9 +14,17 @@ export default defineConfig({
     alias: {
       "@shared": resolve(__dirname, "src/shared"),
     },
+    // Force single React instance — prevents "Invalid hook call" crashes
+    // caused by Vite pre-bundling creating separate React module instances
+    dedupe: ["react", "react-dom"],
   },
   server: {
     port: 5174,
-    strictPort: false,
+    strictPort: true,
+  },
+  optimizeDeps: {
+    // Force fresh pre-bundle of React on each dev server start
+    force: false,
+    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
   },
 });

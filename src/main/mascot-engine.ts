@@ -4,6 +4,7 @@ import {
   MascotEdge,
   MascotCondition,
 } from "../shared/types";
+import { audit } from "./audit-logger";
 
 type MascotStateListener = (state: MascotState) => void;
 
@@ -19,6 +20,14 @@ class MascotEngine {
   private listeners: MascotStateListener[] = [];
 
   loadConfig(config: MascotConfig): void {
+    audit.mascot("loadConfig called", {
+      name: config.name,
+      initialNode: config.initialNode,
+      nodeCount: config.nodes?.length,
+      edgeCount: config.edges?.length,
+      inputCount: config.inputs?.length,
+      autoPlay: config.autoPlay,
+    });
     this.config = config;
     this.currentNodeId = config.initialNode;
     this.activeEdgeId = null;
@@ -206,6 +215,8 @@ class MascotEngine {
     }
 
     if (matchedEdge && matchedEdge.id !== this.activeEdgeId) {
+      const prevNodeId = this.currentNodeId;
+      const prevEdgeId = this.activeEdgeId;
       this.activeEdgeId = matchedEdge.id;
 
       if (!matchedEdge.isLoop) {
@@ -218,6 +229,26 @@ class MascotEngine {
         this.inputs["mouseOver"] = false;
         this.inputs["loopCount"] = 0;
         this.inputs["nodeTime"] = 0;
+
+        const targetNode = this.config?.nodes.find(
+          (n) => n.id === matchedEdge.target,
+        );
+        audit.mascot("STATE TRANSITION", {
+          from: prevNodeId,
+          to: matchedEdge.target,
+          toName: targetNode?.name,
+          edgeId: matchedEdge.id,
+          isLoop: false,
+          hasEdgeVideo: !!(
+            matchedEdge.videos?.webm || matchedEdge.assets?.transparentVideoWebm
+          ),
+        });
+      } else {
+        audit.mascot("LOOP EDGE activated", {
+          nodeId: this.currentNodeId,
+          edgeId: matchedEdge.id,
+          prevEdgeId,
+        });
       }
 
       this.emitState();

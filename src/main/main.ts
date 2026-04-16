@@ -1,8 +1,15 @@
 import { app } from "electron";
 import * as path from "path";
 import * as fs from "fs";
+
+// Disable GPU acceleration — required for transparent windows + video on Windows.
+// Without this, WebM videos with alpha render as invisible against the transparent window.
+app.disableHardwareAcceleration();
+
+import { audit } from "./audit-logger";
+
 import { notchWindow } from "./notch-window";
-import { createTray } from "./tray";
+import { createTray, destroyTray } from "./tray";
 import {
   registerGlobalShortcuts,
   unregisterGlobalShortcuts,
@@ -22,49 +29,107 @@ import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
 
 app.whenReady().then(() => {
+  // Initialize audit logger first
+  audit.init();
+  audit.appEvent("app.whenReady() fired — starting Notchy");
+
   registerIpcHandlers();
+  audit.appEvent("IPC handlers registered");
 
   const isDev = !app.isPackaged;
+  audit.appEvent("Environment", { isDev, isPackaged: app.isPackaged });
 
   // Create mascot window
+  audit.window("About to call notchWindow.create()");
   const mascot = notchWindow.create();
-  if (isDev) {
-    // Try ports 5174-5180 in case Vite auto-incremented
-    const DEV_PORTS = [5174, 5175, 5176, 5177, 5178, 5179, 5180];
-    let portIndex = 0;
-    const loadMascot = (retries = 10) => {
-      const port = DEV_PORTS[portIndex % DEV_PORTS.length];
-      mascot.loadURL(`http://localhost:${port}`).catch((err: Error) => {
-        console.error(
-          `[Mascot] Load failed on port ${port} (${retries} retries left):`,
-          err.message,
-        );
-        if (retries > 0) {
-          portIndex++;
-          setTimeout(() => loadMascot(retries - 1), 1500);
-        }
-      });
+  audit.window("notchWindow.create() returned", {
+    windowId: mascot.id,
+    bounds: mascot.getBounds(),
+    isVisible: mascot.isVisible(),
+  });
+
+  // Pipe ALL renderer console messages to audit log
+  mascot.webContents.on("console-message", (_e, level, message) => {
+    const levelMap: Record<number, string> = {
+      0: "DEBUG",
+      1: "INFO",
+      2: "WARN",
+      3: "ERROR",
     };
-    loadMascot();
+    audit.render(`[console.${levelMap[level] || level}] ${message}`);
+    // Also keep stdout output for dev
+    if (message.includes("NOTCH DEBUG")) console.log(message);
+  });
+  if (isDev) {
+    // Vite is configured with strictPort:true on 5174
+    // dev:kill script ensures port is free before Vite starts
+    const DEV_URL = "http://localhost:5174";
+    audit.url("DEV mode: will load from Vite", { url: DEV_URL });
+
+    const waitForVite = async (attempt = 0): Promise<void> => {
+      if (attempt > 30) {
+        audit.urlError("Vite not responding after 30 attempts — GIVING UP", {
+          url: DEV_URL,
+        });
+        return;
+      }
+      const win = notchWindow.getWindow();
+      if (!win || win.isDestroyed()) {
+        audit.urlError("waitForVite: window gone before load", { attempt });
+        return;
+      }
+
+      try {
+        audit.url(`waitForVite attempt ${attempt}: loading...`, {
+          url: DEV_URL,
+        });
+        await win.loadURL(DEV_URL);
+        notchWindow.setLastLoadUrl(DEV_URL);
+        audit.url("Vite loadURL SUCCESS", {
+          url: DEV_URL,
+          attempt,
+          windowVisible: win.isVisible(),
+          windowBounds: win.getBounds(),
+        });
+      } catch (err: any) {
+        audit.url(`waitForVite: Vite not ready (attempt ${attempt + 1})`, {
+          error: err.message,
+        });
+        await new Promise((r) => setTimeout(r, 1000));
+        return waitForVite(attempt + 1);
+      }
+    };
+
+    waitForVite();
   } else {
-    mascot.loadFile(
-      path.join(__dirname, "..", "..", "notch-renderer", "index.html"),
+    const filePath = path.join(
+      __dirname,
+      "..",
+      "..",
+      "notch-renderer",
+      "index.html",
     );
+    audit.url("PROD mode: loading from file", { filePath });
+    mascot.loadFile(filePath);
+    notchWindow.setLastLoadUrl(`file://${filePath}`);
   }
+
+  audit.window("Calling mascot.show()");
   mascot.show();
+  audit.window("mascot.show() returned", {
+    isVisible: mascot.isVisible(),
+    bounds: mascot.getBounds(),
+  });
 
   // System tray
   createTray();
+  audit.tray("Tray created");
 
   // Global shortcuts
   registerGlobalShortcuts();
+  audit.appEvent("Global shortcuts registered");
 
-  // Create default session if none
-  if (sessionStore.getSessions().length === 0) {
-    sessionStore.addSession({ projectName: "Terminal" });
-  }
-
-  // Session status → mascot engine
+  // Session status → mascot engine (reacts to aggregate state across all sessions)
   sessionStore.onChange((sessions) => {
     const hasWorking = sessions.some(
       (s) => s.status === TerminalStatus.Working,
@@ -72,36 +137,91 @@ app.whenReady().then(() => {
     const hasWaiting = sessions.some(
       (s) => s.status === TerminalStatus.WaitingForInput,
     );
-    mascotEngine.setSystemInputs({
+    const inputs = {
       isWorking: hasWorking,
       isIdle: !hasWorking && !hasWaiting,
       isAlert: permissionManager.hasPending(),
-      sessionCount: sessions.length,
+      sessionCount: sessionStore.getHookSessionCount(),
+    };
+    audit.mascot("sessionStore.onChange → setSystemInputs", {
+      totalSessions: sessions.length,
+      ...inputs,
     });
+    mascotEngine.setSystemInputs(inputs);
   });
 
   // Load active mascot config — auto-import bundled Stitch if no custom mascots
+  audit.mascot("Loading mascot config (with bundled fallback)");
   loadMascotWithBundledFallback()
-    .then(() =>
-      console.log("[Main] Mascot loaded:", mascotStore.getActiveMascotName()),
-    )
-    .catch((err) => console.error("[Main] Mascot load failed:", err));
+    .then(() => {
+      const name = mascotStore.getActiveMascotName();
+      audit.mascot("Mascot config loaded successfully", { name });
+      console.log("[Main] Mascot loaded:", name);
+    })
+    .catch((err) => {
+      audit.appError("Mascot load failed", { error: err.message });
+      console.error("[Main] Mascot load failed:", err);
+    });
 
-  // Periodic cleanup of stale permission resolvers (handles Claude Code disconnect)
-  setInterval(() => permissionManager.cleanupExpired(), 30_000);
+  // Periodic cleanup of stale permission resolvers and ended sessions
+  setInterval(() => {
+    permissionManager.cleanupExpired();
+    sessionStore.cleanupStale();
+  }, 30_000);
 
   // Mascot state → renderer
   mascotEngine.onChange((state) => {
+    audit.mascot("Engine state changed → sending to renderer", {
+      nodeId: state.currentNodeId,
+      nodeName: state.currentNodeName,
+      edgeId: state.activeEdgeId,
+      isPlaying: state.isPlaying,
+      hasNodeAssets: !!(
+        state.nodeAssets?.localPath ||
+        state.nodeAssets?.transparentImage ||
+        state.nodeAssets?.image
+      ),
+      hasEdgeAssets: !!(
+        state.edgeAssets?.transparentVideoWebm ||
+        state.edgeAssets?.video ||
+        state.edgeAssets?.localVideoPath
+      ),
+      nodeAssetPaths: state.nodeAssets
+        ? {
+            localPath: state.nodeAssets.localPath || "(none)",
+            transparentImage: state.nodeAssets.transparentImage || "(none)",
+            image: state.nodeAssets.image || "(none)",
+          }
+        : "(no assets)",
+      edgeAssetPaths: state.edgeAssets
+        ? {
+            localVideoPath:
+              (state.edgeAssets as any).localVideoPath || "(none)",
+            transparentVideoWebm:
+              state.edgeAssets.transparentVideoWebm || "(none)",
+            video: state.edgeAssets.video || "(none)",
+          }
+        : "(no assets)",
+    });
     notchWindow.safeSend(IPC.MASCOT_STATE, state);
   });
 
-  // Permission queue → renderer + mascot state
+  // Permission queue → renderer + mascot state + window resize
   permissionManager.onChange((queue) => {
-    if (queue.length > 0) {
+    const hasPending = queue.length > 0;
+    audit.perm("permissionManager.onChange", {
+      queueLength: queue.length,
+      hasPending,
+      tools: queue.map((p: any) => p.toolName),
+    });
+
+    // Resize window to accommodate speech bubble (or shrink back)
+    notchWindow.setBubbleVisible(hasPending);
+
+    if (hasPending) {
       mascotEngine.setSystemInputs({ isAlert: true });
     } else {
       // Permission resolved — clear alert and transition to working
-      // (Claude Code resumes after approval, so it's working now)
       mascotEngine.setSystemInputs({
         isAlert: false,
         isWorking: true,
@@ -122,16 +242,34 @@ app.whenReady().then(() => {
   });
 
   // Hook system
+  audit.appEvent("Initializing hook system");
   initHookSystem();
+
+  // Cleanup on quit
+  app.on("before-quit", () => {
+    audit.appEvent("before-quit fired — cleaning up");
+    destroyTray();
+    allowSleep();
+    unregisterGlobalShortcuts();
+    audit.close();
+  });
+
+  audit.appEvent("Startup sequence complete");
 });
 
 async function loadMascotWithBundledFallback(): Promise<void> {
   // If user already has a non-default mascot active, use it
   const mascots = mascotStore.listMascots();
   const hasCustom = mascots.some((m) => m.name !== "default");
+  audit.mascot("loadMascotWithBundledFallback", {
+    mascotCount: mascots.length,
+    names: mascots.map((m) => m.name),
+    hasCustom,
+  });
 
   if (hasCustom) {
     const active = mascotStore.getActiveMascot();
+    audit.mascot("Using custom mascot", { name: active.name });
     mascotEngine.loadConfig(active);
     return;
   }
@@ -145,15 +283,21 @@ async function loadMascotWithBundledFallback(): Promise<void> {
     "assets",
     "stitch-gemini-3d.json",
   );
+  audit.mascot("Checking for bundled Stitch mascot", {
+    bundledPath,
+    exists: fs.existsSync(bundledPath),
+  });
   if (fs.existsSync(bundledPath)) {
     try {
-      console.log("[Main] Auto-importing bundled Stitch Gemini 3D mascot...");
+      audit.mascot("Auto-importing bundled Stitch Gemini 3D mascot");
       // Load the raw JSON immediately so mascot shows right away (with remote URLs)
       const rawJson = JSON.parse(fs.readFileSync(bundledPath, "utf-8"));
       mascotEngine.loadConfig(rawJson);
-      console.log(
-        "[Main] Stitch mascot loaded (remote URLs, caching in background)",
-      );
+      audit.mascot("Stitch mascot loaded (remote URLs)", {
+        nodeCount: rawJson.nodes?.length,
+        edgeCount: rawJson.edges?.length,
+        initialNode: rawJson.initialNode,
+      });
 
       // Cache assets in background, then reload with local paths
       mascotStore
@@ -161,49 +305,67 @@ async function loadMascotWithBundledFallback(): Promise<void> {
         .then((cachedConfig) => {
           mascotStore.setActiveMascot(cachedConfig.name);
           mascotEngine.loadConfig(cachedConfig);
-          console.log("[Main] Stitch mascot reloaded with cached assets");
+          audit.mascot("Stitch mascot reloaded with cached local assets", {
+            name: cachedConfig.name,
+          });
         })
         .catch((err) => {
-          console.error("[Main] Background asset caching failed:", err);
+          audit.appError("Background asset caching failed", {
+            error: err.message,
+          });
         });
       return;
-    } catch (err) {
-      console.error("[Main] Failed to import bundled mascot:", err);
+    } catch (err: any) {
+      audit.appError("Failed to import bundled mascot", {
+        error: err.message,
+      });
     }
   }
 
   // Fallback: load default emoji mascot
+  audit.mascot("Falling back to default emoji mascot");
   mascotEngine.loadConfig(mascotStore.getActiveMascot());
 }
 
 function handleNotificationEvent(_event: any): void {
-  // Notification events signal "needs attention" but DON'T create blocking permissions.
-  // The actual blocking flow comes from PermissionRequest hook events (separate path).
-  // Here we just set the alert state for the mascot animation.
-  // If a PermissionRequest follows (which it usually does), it will create the real
-  // blocking permission with Allow/Deny in the speech bubble.
-  mascotEngine.setSystemInputs({ isAlert: true, isWorking: false });
+  // Notification events are informational — they do NOT set alert state.
+  // Only PermissionRequest events should trigger "Needs Attention" (via permissionManager).
+  // Setting isAlert here caused random flicker when Claude Code fires Notification
+  // events during normal operation (typing, processing, etc.).
+  // The permissionManager.onChange handler already sets isAlert when permissions arrive.
 }
 
 async function initHookSystem(): Promise<void> {
   try {
+    audit.hook("Starting HTTP hook server...");
     const port = await hookHttpServer.start();
     settingsManager.set("httpPort", port);
+    audit.hook("HTTP hook server started", { port });
 
     if (settingsManager.get("claudeIntegration")) {
       if (!hookInstaller.isInstalled()) {
         const installed = hookInstaller.install(port);
         settingsManager.set("hookInstalled", installed);
+        audit.hook("Hook installer result", { installed, port });
       } else {
-        // Always update the hook script with current port
         hookInstaller.updatePort(port);
+        audit.hook("Hook port updated", { port });
       }
+    } else {
+      audit.hook("Claude integration disabled — skipping hook install");
     }
 
     // Route hook events
     hookHttpServer.on("hookEvent", (event: any) => {
       const eventType = event.hook_event_name;
+      audit.hook("hookEvent received", {
+        eventType,
+        sessionId: event.session_id,
+        toolName: event.tool_name,
+        cwd: event.cwd,
+      });
 
+      // Track terminal PIDs for focus-switching
       if (event.terminal_pid || event.shell_pid) {
         terminalFocus.updatePids(
           event.session_id,
@@ -212,12 +374,18 @@ async function initHookSystem(): Promise<void> {
         );
       }
 
+      // Auto-create/update session from hook event (multi-session tracking)
+      // This updates session status and triggers sessionStore.onChange → mascot engine
+      if (event.session_id) {
+        sessionStore.processHookEvent(event);
+      }
+
+      // Notification store + mascot event trigger
       notificationStore.addFromHookEvent(event);
       if (eventType) mascotEngine.triggerEvent(eventType);
 
       // When a work event arrives after alert, clear the alert state
       // (but DON'T clear real PermissionRequest permissions — those resolve via HTTP)
-      // Only clear the alert animation; real permissions stay until Allow/Deny is clicked
       const alertButNoPermissions =
         mascotEngine.getState().inputs["claudeCode::isAlert"] === true &&
         !permissionManager.hasPending();
@@ -225,19 +393,8 @@ async function initHookSystem(): Promise<void> {
         mascotEngine.setSystemInputs({ isAlert: false });
       }
 
+      // Handle compacting separately (not tracked per-session in session store)
       switch (eventType) {
-        case HookEventType.PreToolUse:
-        case HookEventType.SubagentStart:
-          mascotEngine.setSystemInputs({ isWorking: true, isIdle: false });
-          break;
-        case HookEventType.Stop:
-        case HookEventType.SessionEnd:
-        case HookEventType.TaskCompleted:
-          mascotEngine.setSystemInputs({ isWorking: false, isIdle: true });
-          break;
-        case HookEventType.PostToolUse:
-        case HookEventType.SubagentStop:
-          break;
         case HookEventType.PreCompact:
           mascotEngine.setSystemInputs({ isCompacting: true });
           break;
@@ -254,17 +411,33 @@ async function initHookSystem(): Promise<void> {
 
     // Permission requests (blocking — from PermissionRequest hook)
     hookHttpServer.on("permissionRequest", (event: any, resolve: any) => {
-      console.log(
-        `[Main] PermissionRequest received: ${event.tool_name || "unknown"}`,
+      audit.perm("PermissionRequest received from hook", {
+        toolName: event.tool_name,
+        sessionId: event.session_id,
+        cwd: event.cwd,
+      });
+
+      // Look up project name from session store (if session was auto-created)
+      const sessions = sessionStore.getSessions();
+      const matchedSession = sessions.find(
+        (s) => s.projectPath === event.cwd || s.workingDirectory === event.cwd,
       );
-      const permission = permissionManager.addPermission(event, resolve);
+      const projectName = matchedSession?.projectName;
+
+      const permission = permissionManager.addPermission(
+        event,
+        resolve,
+        projectName,
+      );
       if (permission) {
-        console.log(
-          `[Main] Permission queued: ${permission.id} (${permission.toolName})`,
-        );
+        audit.perm("Permission queued", {
+          id: permission.id,
+          toolName: permission.toolName,
+          projectName: permission.projectName,
+        });
         mascotEngine.setSystemInputs({ isAlert: true, isWorking: false });
       } else {
-        console.log("[Main] Permission was duplicate — skipped");
+        audit.perm("Permission duplicate — skipped");
       }
     });
 
@@ -291,9 +464,9 @@ async function initHookSystem(): Promise<void> {
       }
     });
 
-    console.log(`[Main] Hook system on port ${port}`);
-  } catch (err) {
-    console.error("[Main] Hook system init failed:", err);
+    audit.hook("Hook system fully initialized", { port });
+  } catch (err: any) {
+    audit.appError("Hook system init FAILED", { error: err.message });
   }
 }
 
@@ -309,9 +482,17 @@ app.on("window-all-closed", () => {
 });
 
 process.on("uncaughtException", (err) => {
+  audit.appError("UNCAUGHT EXCEPTION", {
+    message: err.message,
+    stack: err.stack,
+  });
   console.error("[Main] UNCAUGHT EXCEPTION:", err);
 });
 
-process.on("unhandledRejection", (reason) => {
+process.on("unhandledRejection", (reason: any) => {
+  audit.appError("UNHANDLED REJECTION", {
+    message: reason?.message || String(reason),
+    stack: reason?.stack,
+  });
   console.error("[Main] UNHANDLED REJECTION:", reason);
 });

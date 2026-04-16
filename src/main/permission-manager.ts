@@ -9,6 +9,7 @@ import {
   ApprovalRecord,
   HookEvent,
 } from "../shared/types";
+import { audit } from "./audit-logger";
 
 type PermissionListener = (queue: PendingPermission[]) => void;
 
@@ -34,6 +35,7 @@ class PermissionManager {
   addPermission(
     event: HookEvent,
     resolve: (approved: boolean, output?: any) => void,
+    projectName?: string,
   ): PendingPermission | null {
     const toolName = event.tool_name || "unknown";
     const toolInput = event.tool_input || {};
@@ -51,6 +53,10 @@ class PermissionManager {
     }
     this.recentHashes.set(canonicalHash, now);
 
+    // Derive project name from cwd if not provided
+    const resolvedProjectName =
+      projectName || this.extractProjectFromCwd(event.cwd) || "Terminal";
+
     const permission: PendingPermission = {
       id: randomUUID(),
       tool_use_id,
@@ -58,6 +64,7 @@ class PermissionManager {
       toolInput,
       inputPreview: this.extractPreview(toolName, toolInput),
       sessionId: event.session_id,
+      projectName: resolvedProjectName,
       timestamp: Date.now(),
       canonicalHash,
       suggestions: event.permissionSuggestions || [],
@@ -74,6 +81,11 @@ class PermissionManager {
     if (idx < 0) return false;
 
     const permission = this.queue[idx];
+    audit.perm("APPROVED", {
+      id,
+      toolName: permission.toolName,
+      projectName: permission.projectName,
+    });
     const resolve = resolvers.get(id);
     if (resolve) {
       resolve(true, output);
@@ -92,6 +104,11 @@ class PermissionManager {
     if (idx < 0) return false;
 
     const permission = this.queue[idx];
+    audit.perm("DENIED", {
+      id,
+      toolName: permission.toolName,
+      projectName: permission.projectName,
+    });
     const resolve = resolvers.get(id);
     if (resolve) {
       resolve(false);
@@ -234,6 +251,12 @@ class PermissionManager {
         return truncate(JSON.stringify(input));
       }
     }
+  }
+
+  private extractProjectFromCwd(cwd?: string): string | null {
+    if (!cwd) return null;
+    const parts = cwd.replace(/\\/g, "/").split("/").filter(Boolean);
+    return parts[parts.length - 1] || null;
   }
 
   private computeHash(toolName: string, input: Record<string, any>): string {

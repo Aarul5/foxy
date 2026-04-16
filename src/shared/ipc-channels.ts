@@ -27,6 +27,9 @@ export const IPC = {
   NOTIFICATION_CHANGED: "notification:changed",
   NOTIFICATION_UNREAD_COUNT: "notification:unread-count",
 
+  // Window size info
+  WINDOW_SIZE_INFO: "window:size-info",
+
   // Mascot
   MASCOT_STATE: "mascot:state",
   MASCOT_CONFIG_SET: "mascot:config-set",

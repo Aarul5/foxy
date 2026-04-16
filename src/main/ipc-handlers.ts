@@ -7,8 +7,12 @@ import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
 import { mascotStore } from "./mascot-store";
+import { notchWindow } from "./notch-window";
 
 export function registerIpcHandlers(): void {
+  // --- Window size info ---
+  ipcMain.handle(IPC.WINDOW_SIZE_INFO, () => notchWindow.getSizeInfo());
+
   // --- Settings ---
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());
 

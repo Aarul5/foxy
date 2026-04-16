@@ -1,6 +1,7 @@
 import * as http from "http";
 import { EventEmitter } from "events";
 import { HookEvent, HookEventType } from "../shared/types";
+import { audit } from "./audit-logger";
 
 const MIN_PORT = 49152;
 const MAX_PORT = 49161;
@@ -139,7 +140,15 @@ class HookHttpServer extends EventEmitter {
         const event: HookEvent = JSON.parse(body);
         event.timestamp = event.timestamp || Date.now();
 
+        audit.hook("HTTP /hook received", {
+          eventType: event.hook_event_name,
+          sessionId: event.session_id,
+          toolName: event.tool_name,
+          bodyLength: body.length,
+        });
+
         if (event.hook_event_name === HookEventType.PermissionRequest) {
+          audit.perm("PermissionRequest — holding HTTP connection open");
           // Keep connection open — wait for user decision
           this.emit(
             "permissionRequest",
@@ -188,8 +197,10 @@ class HookHttpServer extends EventEmitter {
 
         // Emit for all event types
         this.emit("hookEvent", event);
-      } catch (err) {
-        console.error("[HookServer] Failed to parse hook event:", err);
+      } catch (err: any) {
+        audit.log("HOOK", "ERROR", "Failed to parse hook event", {
+          error: err.message,
+        });
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Invalid JSON" }));
       }

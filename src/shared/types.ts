@@ -72,6 +72,7 @@ export interface PendingPermission {
   toolInput: Record<string, any>;
   inputPreview: string;
   sessionId: string;
+  projectName: string;
   timestamp: number;
   canonicalHash: string;
   suggestions: PermissionSuggestion[];
