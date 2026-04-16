@@ -1,7 +1,12 @@
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AppSettings, DEFAULT_SETTINGS } from '../shared/types';
+import {
+  AppSettings,
+  DEFAULT_SETTINGS,
+  DEFAULT_INTEGRATIONS,
+  CliProvider,
+} from '../shared/types';
 
 const SETTINGS_FILE = 'notchy-settings.json';
 
@@ -19,12 +24,69 @@ class SettingsManager {
     try {
       if (fs.existsSync(this.filePath)) {
         const data = fs.readFileSync(this.filePath, 'utf-8');
-        return { ...DEFAULT_SETTINGS, ...JSON.parse(data) };
+        const raw = JSON.parse(data);
+        const merged = { ...DEFAULT_SETTINGS, ...raw };
+
+        // ─── Migration: v1 flat fields → v2 integrations object ───
+        this.migrateSettings(merged, raw);
+
+        return merged;
       }
     } catch {
       // Fall through to defaults
     }
     return { ...DEFAULT_SETTINGS };
+  }
+
+  /**
+   * Migrate old flat settings fields to the new integrations format.
+   * - `claudeIntegration` (boolean) → `integrations["claude-code"].enabled`
+   * - `hookInstalled` (boolean) → `integrations["claude-code"].installed`
+   */
+  private migrateSettings(settings: AppSettings, raw: any): void {
+    let migrated = false;
+
+    // Ensure integrations object exists with all providers
+    if (!settings.integrations || typeof settings.integrations !== 'object') {
+      settings.integrations = { ...DEFAULT_INTEGRATIONS };
+      migrated = true;
+    } else {
+      // Backfill any missing providers
+      for (const [key, value] of Object.entries(DEFAULT_INTEGRATIONS)) {
+        if (!settings.integrations[key]) {
+          settings.integrations[key] = { ...value };
+          migrated = true;
+        }
+      }
+    }
+
+    // Migrate old flat claudeIntegration / hookInstalled fields
+    if ('claudeIntegration' in raw || 'hookInstalled' in raw) {
+      const claudeEntry = settings.integrations[CliProvider.ClaudeCode];
+      if (claudeEntry) {
+        if ('claudeIntegration' in raw && typeof raw.claudeIntegration === 'boolean') {
+          claudeEntry.enabled = raw.claudeIntegration;
+        }
+        if ('hookInstalled' in raw && typeof raw.hookInstalled === 'boolean') {
+          claudeEntry.installed = raw.hookInstalled;
+        }
+      }
+
+      // Remove deprecated fields
+      delete (settings as any).claudeIntegration;
+      delete (settings as any).hookInstalled;
+      migrated = true;
+    }
+
+    if (migrated) {
+      // Persist the migrated settings immediately
+      try {
+        fs.writeFileSync(this.filePath, JSON.stringify(settings, null, 2));
+        console.log('[SettingsManager] Settings migrated to integrations format');
+      } catch {
+        // Non-fatal — will save on next explicit write
+      }
+    }
   }
 
   private save(): void {

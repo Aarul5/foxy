@@ -1,6 +1,7 @@
 import * as http from "http";
 import { EventEmitter } from "events";
 import { HookEvent, HookEventType } from "../shared/types";
+import { normalizeHookEvent } from "./hooks/event-normalizer";
 import { audit } from "./audit-logger";
 
 const MIN_PORT = 49152;
@@ -137,11 +138,13 @@ class HookHttpServer extends EventEmitter {
   ): void {
     this.readBody(req, res, MAX_BODY_HOOK, (body) => {
       try {
-        const event: HookEvent = JSON.parse(body);
-        event.timestamp = event.timestamp || Date.now();
+        const raw = JSON.parse(body);
+        // Normalize event from any CLI provider (Copilot camelCase, Gemini Before/After, etc.)
+        const event: HookEvent = normalizeHookEvent(raw);
 
         audit.hook("HTTP /hook received", {
           eventType: event.hook_event_name,
+          cliProvider: event.cli_provider,
           sessionId: event.session_id,
           toolName: event.tool_name,
           bodyLength: body.length,

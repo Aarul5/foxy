@@ -6,8 +6,9 @@ import { notificationStore } from "./notification-store";
 import { permissionManager } from "./permission-manager";
 import { mascotStore } from "./mascot-store";
 import { mascotEngine } from "./mascot-engine";
-import { hookInstaller } from "./hook-installer";
+import { hookManager } from "./hooks/hook-manager";
 import { settingsManager } from "./settings-manager";
+import { CliProvider } from "../shared/types";
 
 let tray: Tray | null = null;
 
@@ -57,8 +58,6 @@ function updateTrayMenu(): void {
   const notifications = notificationStore.getAll().slice(0, 10);
   const pendingPerms = permissionManager.getQueue();
   const mascots = mascotStore.listMascots();
-  const hookStatus = hookInstaller.getStatus();
-
   // Status label
   const statusLabels: Record<string, string> = {
     idle: "Idle",
@@ -209,32 +208,61 @@ function updateTrayMenu(): void {
       ],
     },
 
-    // Hook system
+    // Integrations — per-provider enable/disable + install/uninstall
     {
-      label: "Hook System",
-      submenu: [
-        {
-          label: hookStatus.installed
-            ? "\u2713 Hooks installed"
-            : "Hooks not installed",
-          enabled: false,
-        },
-        {
-          label: "Install Hooks",
-          click: () => {
-            const port = settingsManager.get("httpPort");
-            const ok = hookInstaller.install(port);
-            settingsManager.set("hookInstalled", ok);
-          },
-        },
-        {
-          label: "Uninstall Hooks",
-          click: () => {
-            hookInstaller.uninstall();
-            settingsManager.set("hookInstalled", false);
-          },
-        },
-      ],
+      label: "Integrations",
+      submenu: hookManager.listProviders().map((p) => {
+        const integrations = settingsManager.get("integrations") ?? {};
+        const integration = integrations[p.id] ?? { enabled: false, installed: false };
+        return {
+          label: `${p.name}`,
+          submenu: [
+            {
+              label: p.status.installed
+                ? "\u2713 Hooks installed"
+                : "Hooks not installed",
+              enabled: false,
+            },
+            {
+              label: integration.enabled ? "\u2713 Enabled" : "  Disabled",
+              click: () => {
+                const current = settingsManager.get("integrations");
+                if (current[p.id]) {
+                  current[p.id].enabled = !current[p.id].enabled;
+                  settingsManager.set("integrations", current);
+                }
+                updateTrayMenu();
+              },
+            },
+            { type: "separator" as const },
+            {
+              label: "Install Hooks",
+              click: () => {
+                const port = settingsManager.get("httpPort");
+                const ok = hookManager.install(p.id, port);
+                const current = settingsManager.get("integrations");
+                if (current[p.id]) {
+                  current[p.id].installed = ok;
+                  settingsManager.set("integrations", current);
+                }
+                updateTrayMenu();
+              },
+            },
+            {
+              label: "Uninstall Hooks",
+              click: () => {
+                hookManager.uninstall(p.id);
+                const current = settingsManager.get("integrations");
+                if (current[p.id]) {
+                  current[p.id].installed = false;
+                  settingsManager.set("integrations", current);
+                }
+                updateTrayMenu();
+              },
+            },
+          ],
+        };
+      }),
     },
 
     // Settings

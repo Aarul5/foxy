@@ -1,0 +1,222 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
+import { HookEventType, CliProvider } from "../../shared/types";
+import { HookProvider, HookProviderStatus } from "./hook-provider";
+
+const CODEX_DIR = path.join(os.homedir(), ".codex");
+const CONFIG_FILE = path.join(CODEX_DIR, "hooks.json");
+const HOOK_SCRIPT = path.join(CODEX_DIR, "notchy-hook-sender.sh");
+const BACKUP_SUFFIX = ".notchy-backup";
+
+// Codex CLI hook events (PascalCase, same format as Claude Code)
+const HOOK_EVENTS: string[] = [
+  "SessionStart",
+  "PreToolUse",
+  "PostToolUse",
+  "UserPromptSubmit",
+  "Stop",
+];
+
+// PreToolUse blocks to allow permission deny
+const BLOCKING_EVENTS = new Set(["PreToolUse"]);
+
+class CodexCliProvider implements HookProvider {
+  readonly providerId = CliProvider.Codex;
+  readonly displayName = "OpenAI Codex CLI";
+
+  install(port: number): boolean {
+    try {
+      if (!fs.existsSync(CODEX_DIR)) {
+        fs.mkdirSync(CODEX_DIR, { recursive: true });
+      }
+
+      this.writeHookScript(port);
+
+      // Read existing config or create new
+      let config: any = {};
+      if (fs.existsSync(CONFIG_FILE)) {
+        const existing = fs.readFileSync(CONFIG_FILE, "utf-8");
+        fs.writeFileSync(CONFIG_FILE + BACKUP_SUFFIX, existing);
+        try {
+          config = JSON.parse(existing);
+        } catch {
+          config = {};
+        }
+      }
+
+      if (!config.hooks) {
+        config.hooks = {};
+      }
+
+      const hookCommand = "bash ~/.codex/notchy-hook-sender.sh";
+
+      for (const eventType of HOOK_EVENTS) {
+        if (!config.hooks[eventType]) {
+          config.hooks[eventType] = [];
+        }
+
+        const hookArray = config.hooks[eventType] as any[];
+        const hasNotchy = hookArray.some((entry: any) =>
+          entry.hooks?.some((h: any) =>
+            h.command?.includes("notchy-hook-sender.sh"),
+          ),
+        );
+
+        if (!hasNotchy) {
+          const timeout = BLOCKING_EVENTS.has(eventType) ? 600 : 10;
+          hookArray.push({
+            matcher: "",
+            hooks: [
+              {
+                type: "command",
+                command: hookCommand,
+                timeout,
+              },
+            ],
+          });
+        }
+      }
+
+      fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+      console.log(
+        "[CodexCliProvider] Hooks installed (port " + port + ")",
+      );
+      return true;
+    } catch (err) {
+      console.error("[CodexCliProvider] Failed to install hooks:", err);
+      return false;
+    }
+  }
+
+  uninstall(): boolean {
+    try {
+      if (fs.existsSync(CONFIG_FILE)) {
+        const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
+        if (config.hooks) {
+          for (const eventType of Object.keys(config.hooks)) {
+            if (Array.isArray(config.hooks[eventType])) {
+              config.hooks[eventType] = config.hooks[eventType].filter(
+                (entry: any) =>
+                  !entry.hooks?.some((h: any) =>
+                    h.command?.includes("notchy-hook-sender"),
+                  ),
+              );
+              if (config.hooks[eventType].length === 0) {
+                delete config.hooks[eventType];
+              }
+            }
+          }
+
+          if (Object.keys(config.hooks).length === 0) {
+            delete config.hooks;
+          }
+
+          fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+        }
+      }
+
+      if (fs.existsSync(HOOK_SCRIPT)) {
+        try {
+          fs.unlinkSync(HOOK_SCRIPT);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      console.log("[CodexCliProvider] Hooks uninstalled");
+      return true;
+    } catch (err) {
+      console.error("[CodexCliProvider] Failed to uninstall hooks:", err);
+      return false;
+    }
+  }
+
+  updatePort(port: number): void {
+    this.writeHookScript(port);
+    console.log("[CodexCliProvider] Hook script updated to port " + port);
+  }
+
+  isInstalled(): boolean {
+    try {
+      if (!fs.existsSync(CONFIG_FILE)) return false;
+      const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
+      if (!config.hooks) return false;
+
+      return Object.values(config.hooks).some(
+        (entries: any) =>
+          Array.isArray(entries) &&
+          entries.some((entry: any) =>
+            entry.hooks?.some((h: any) =>
+              h.command?.includes("notchy-hook-sender"),
+            ),
+          ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  reinstall(port: number): boolean {
+    this.uninstall();
+    return this.install(port);
+  }
+
+  getStatus(): HookProviderStatus {
+    return {
+      installed: this.isInstalled(),
+      scriptExists: fs.existsSync(HOOK_SCRIPT),
+      configExists: fs.existsSync(CONFIG_FILE),
+    };
+  }
+
+  private writeHookScript(port: number): void {
+    const script = `#!/usr/bin/env bash
+# Notchy Hook Sender — sends Codex CLI hook events to Notchy desktop app
+# Auto-generated by Notchy. Do not edit manually.
+
+PORT=${port}
+URL="http://127.0.0.1:\${PORT}/hook"
+
+# Read event JSON from stdin
+BODY=$(cat)
+
+if [ -z "$BODY" ]; then
+  exit 0
+fi
+
+# Inject cli_provider into the JSON body
+BODY=$(echo "$BODY" | sed 's/^{/{"cli_provider":"codexCli",/')
+
+# Check if this is a PreToolUse event (blocking)
+if echo "$BODY" | grep -q '"PreToolUse"'; then
+  # Blocking: wait for permission decision (up to 120 seconds)
+  RESPONSE=$(curl -s -X POST "$URL" \\
+    -H "Content-Type: application/json" \\
+    -d "$BODY" \\
+    --max-time 120 2>/dev/null)
+
+  if [ $? -ne 0 ]; then
+    exit 0
+  fi
+
+  if echo "$RESPONSE" | grep -q '"deny"'; then
+    exit 2
+  fi
+
+  echo "$RESPONSE"
+  exit 0
+else
+  # Fire and forget (5 second timeout)
+  curl -s -X POST "$URL" \\
+    -H "Content-Type: application/json" \\
+    -d "$BODY" \\
+    --max-time 5 >/dev/null 2>&1 &
+  exit 0
+fi
+`;
+    fs.writeFileSync(HOOK_SCRIPT, script, { encoding: "utf-8", mode: 0o755 });
+  }
+}
+
+export const codexCliProvider = new CodexCliProvider();

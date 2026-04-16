@@ -19,7 +19,7 @@ import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { allowSleep } from "./sleep-prevention";
 import { hookHttpServer } from "./http-server";
-import { hookInstaller } from "./hook-installer";
+import { hookManager } from "./hooks/hook-manager";
 import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
@@ -363,14 +363,9 @@ async function initHookSystem(): Promise<void> {
     settingsManager.set("httpPort", port);
     audit.hook("HTTP hook server started", { port });
 
-    if (settingsManager.get("claudeIntegration")) {
-      // Always call install() — it's idempotent and adds any new hook events
-      const installed = hookInstaller.install(port);
-      settingsManager.set("hookInstalled", installed);
-      audit.hook("Hook installer result", { installed, port });
-    } else {
-      audit.hook("Claude integration disabled — skipping hook install");
-    }
+    // Install hooks for all enabled CLI integrations
+    hookManager.installAll(port);
+    audit.hook("hookManager.installAll completed", { port });
 
     // Route hook events
     hookHttpServer.on("hookEvent", (event: any) => {

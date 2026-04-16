@@ -1,3 +1,10 @@
+export enum CliProvider {
+  ClaudeCode = "claude-code",
+  Copilot = "copilot",
+  Codex = "codex",
+  Gemini = "gemini",
+}
+
 export enum TerminalStatus {
   Idle = "idle",
   Working = "working",
@@ -225,11 +232,15 @@ export interface PersistedSession {
   workingDirectory: string;
 }
 
+export interface CliIntegrationStatus {
+  enabled: boolean;
+  installed: boolean;
+}
+
 export interface AppSettings {
   showNotch: boolean;
-  claudeIntegration: boolean;
+  integrations: Record<string, CliIntegrationStatus>;
   globalHotkey: string;
-  hookInstalled: boolean;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -239,13 +250,22 @@ export interface AppSettings {
   mascotPosition: { x: number; y: number } | null;
   autoApproveEnabled: boolean;
   autoApproveDelay: number;
+  // Deprecated — migrated to integrations
+  claudeIntegration?: boolean;
+  hookInstalled?: boolean;
 }
+
+export const DEFAULT_INTEGRATIONS: Record<string, CliIntegrationStatus> = {
+  [CliProvider.ClaudeCode]: { enabled: true, installed: false },
+  [CliProvider.Copilot]: { enabled: false, installed: false },
+  [CliProvider.Codex]: { enabled: false, installed: false },
+  [CliProvider.Gemini]: { enabled: false, installed: false },
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   showNotch: true,
-  claudeIntegration: true,
+  integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
-  hookInstalled: false,
   httpPort: 49152,
   overlaySize: "M",
   activeMascot: "default",

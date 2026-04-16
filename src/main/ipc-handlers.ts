@@ -1,8 +1,8 @@
 import { ipcMain } from "electron";
 import { IPC } from "../shared/ipc-channels";
 import { settingsManager } from "./settings-manager";
-import { PermissionAction } from "../shared/types";
-import { hookInstaller } from "./hook-installer";
+import { CliProvider, PermissionAction } from "../shared/types";
+import { hookManager } from "./hooks/hook-manager";
 import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
@@ -21,20 +21,35 @@ export function registerIpcHandlers(): void {
   });
 
   // --- Hooks ---
-  ipcMain.handle(IPC.HOOK_INSTALL, () => {
+  ipcMain.handle(IPC.HOOK_INSTALL, (_e, providerId?: string) => {
     const port = settingsManager.get("httpPort");
-    const success = hookInstaller.install(port);
-    settingsManager.set("hookInstalled", success);
+    const id = (providerId as CliProvider) || CliProvider.ClaudeCode;
+    const success = hookManager.install(id, port);
+    const integrations = settingsManager.get("integrations");
+    if (integrations[id]) {
+      integrations[id].installed = success;
+      settingsManager.set("integrations", integrations);
+    }
     return { success };
   });
 
-  ipcMain.handle(IPC.HOOK_UNINSTALL, () => {
-    const success = hookInstaller.uninstall();
-    settingsManager.set("hookInstalled", false);
+  ipcMain.handle(IPC.HOOK_UNINSTALL, (_e, providerId?: string) => {
+    const id = (providerId as CliProvider) || CliProvider.ClaudeCode;
+    const success = hookManager.uninstall(id);
+    const integrations = settingsManager.get("integrations");
+    if (integrations[id]) {
+      integrations[id].installed = !success;
+      settingsManager.set("integrations", integrations);
+    }
     return { success };
   });
 
-  ipcMain.handle(IPC.HOOK_INSTALL_STATUS, () => hookInstaller.getStatus());
+  ipcMain.handle(IPC.HOOK_INSTALL_STATUS, (_e, providerId?: string) => {
+    if (providerId) {
+      return hookManager.getStatus(providerId as CliProvider);
+    }
+    return hookManager.getAllStatuses();
+  });
 
   // --- Permissions ---
   ipcMain.handle(IPC.PERMISSION_LIST, () => ({
