@@ -71,14 +71,23 @@ function MascotApp() {
   const [autoApprove, setAutoApprove] = useState(false);
   const [autoApproveDelay, setAutoApproveDelay] = useState(10);
   const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
-  const [loadingDone, setLoadingDone] = useState(false);
+  // Only show 5s loading on cold start, not on page reloads from window recreation
+  const lastLoadingTs = parseInt(
+    localStorage.getItem("notchy-loading-ts") || "0",
+  );
+  const isColdStart = Date.now() - lastLoadingTs > 5 * 60 * 1000;
+  const [loadingDone, setLoadingDone] = useState(!isColdStart);
   const videoRef = useRef<HTMLVideoElement>(null);
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
 
-  // Show loading video for at least 5 seconds on startup
+  // Show loading video for 5 seconds on cold start only
   useEffect(() => {
-    const timer = setTimeout(() => setLoadingDone(true), 5000);
+    if (!isColdStart) return;
+    const timer = setTimeout(() => {
+      setLoadingDone(true);
+      localStorage.setItem("notchy-loading-ts", String(Date.now()));
+    }, 5000);
     return () => clearTimeout(timer);
   }, []);
 
