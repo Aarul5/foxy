@@ -71,9 +71,16 @@ function MascotApp() {
   const [autoApprove, setAutoApprove] = useState(false);
   const [autoApproveDelay, setAutoApproveDelay] = useState(10);
   const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
+  const [loadingDone, setLoadingDone] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+
+  // Show loading video for at least 5 seconds on startup
+  useEffect(() => {
+    const timer = setTimeout(() => setLoadingDone(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Init
   useEffect(() => {
@@ -284,7 +291,7 @@ function MascotApp() {
     console.log("[AUDIT:RENDER] sizeInfo changed:", JSON.stringify(sizeInfo));
   }, [sizeInfo]);
 
-  if (!mascotState) {
+  if (!mascotState || !loadingDone) {
     return (
       <div className="mascot-app">
         <div className="mascot-character has-assets">
