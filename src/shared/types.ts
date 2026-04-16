@@ -15,27 +15,43 @@ export enum TerminalStatus {
 
 // ─── Hook Event Types ─────────────────────────────────────────────
 export enum HookEventType {
+  // Core session events
   SessionStart = "SessionStart",
   SessionEnd = "SessionEnd",
   UserPromptSubmit = "UserPromptSubmit",
-  AssistantResponse = "AssistantResponse",
+  // Tool events
   PreToolUse = "PreToolUse",
   PostToolUse = "PostToolUse",
   PostToolUseFailure = "PostToolUseFailure",
+  // Permission events
   PermissionRequest = "PermissionRequest",
-  Notification = "Notification",
+  PermissionDenied = "PermissionDenied",
+  // Agent events
   SubagentStart = "SubagentStart",
   SubagentStop = "SubagentStop",
-  TaskCompleted = "TaskCompleted",
+  TeammateIdle = "TeammateIdle",
+  // Lifecycle events
   Stop = "Stop",
   StopFailure = "StopFailure",
+  TaskCreated = "TaskCreated",
+  TaskCompleted = "TaskCompleted",
+  Notification = "Notification",
+  // Compaction
   PreCompact = "PreCompact",
   PostCompact = "PostCompact",
+  // Interactive events
+  Elicitation = "Elicitation",
+  ElicitationResult = "ElicitationResult",
+  // Config / workspace events
+  Setup = "Setup",
   ConfigChange = "ConfigChange",
+  InstructionsLoaded = "InstructionsLoaded",
+  CwdChanged = "CwdChanged",
+  FileChanged = "FileChanged",
   WorktreeCreate = "WorktreeCreate",
   WorktreeRemove = "WorktreeRemove",
-  ExitPlanMode = "ExitPlanMode",
-  AskUserQuestion = "AskUserQuestion",
+  // Non-Claude events (used by other CLIs, mapped internally)
+  AssistantResponse = "AssistantResponse",
 }
 
 export interface HookEvent {

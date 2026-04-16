@@ -4,9 +4,9 @@ import * as os from "os";
 import { HookEventType, CliProvider } from "../../shared/types";
 import { HookProvider, HookProviderStatus } from "./hook-provider";
 
-const COPILOT_DIR = path.join(os.homedir(), ".github-copilot", "hooks");
+const COPILOT_DIR = path.join(os.homedir(), ".copilot", "hooks");
 const CONFIG_FILE = path.join(COPILOT_DIR, "hooks.json");
-const HOOK_SCRIPT = path.join(os.homedir(), ".github-copilot", "notchy-hook-sender.mjs");
+const HOOK_SCRIPT = path.join(os.homedir(), ".copilot", "notchy-hook-sender.mjs");
 const BACKUP_SUFFIX = ".notchy-backup";
 
 // Copilot CLI hook events — camelCase top-level keys

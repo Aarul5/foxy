@@ -11,24 +11,35 @@ const HOOK_SCRIPT_SH = path.join(CLAUDE_DIR, "notchy-hook-sender.sh");
 const HOOK_SCRIPT_LEGACY_PS1 = path.join(CLAUDE_DIR, "notchy-hook-sender.ps1");
 const BACKUP_SUFFIX = ".notchy-backup";
 
-// All hook event types that Claude Code supports
+// All hook event types that Claude Code supports (per v2.1 docs)
 const HOOK_EVENTS: string[] = [
   HookEventType.PreToolUse,
   HookEventType.PostToolUse,
   HookEventType.PostToolUseFailure,
   HookEventType.PermissionRequest,
+  HookEventType.PermissionDenied,
   HookEventType.Notification,
-  HookEventType.SubagentStart,
-  HookEventType.SubagentStop,
-  HookEventType.Stop,
-  HookEventType.StopFailure,
-  HookEventType.PreCompact,
-  HookEventType.PostCompact,
+  HookEventType.UserPromptSubmit,
   HookEventType.SessionStart,
   HookEventType.SessionEnd,
+  HookEventType.Stop,
+  HookEventType.StopFailure,
+  HookEventType.SubagentStart,
+  HookEventType.SubagentStop,
+  HookEventType.TeammateIdle,
+  HookEventType.TaskCreated,
   HookEventType.TaskCompleted,
-  HookEventType.UserPromptSubmit,
-  HookEventType.AssistantResponse,
+  HookEventType.PreCompact,
+  HookEventType.PostCompact,
+  HookEventType.Elicitation,
+  HookEventType.ElicitationResult,
+  HookEventType.Setup,
+  HookEventType.ConfigChange,
+  HookEventType.InstructionsLoaded,
+  HookEventType.CwdChanged,
+  HookEventType.FileChanged,
+  HookEventType.WorktreeCreate,
+  HookEventType.WorktreeRemove,
 ];
 
 // PermissionRequest needs a longer timeout since it blocks until user decides
@@ -84,10 +95,10 @@ class ClaudeCodeProvider implements HookProvider {
         }
       }
 
-      // Use bash wrapper → node delegation for maximum compatibility:
-      // - Running sessions cache settings.json and still reference the bash script
-      // - The bash script delegates to the cross-platform Node.js script
-      const hookCommand = "bash ~/.claude/notchy-hook-sender.sh";
+      // Use node with absolute path — works in cmd.exe (Windows), PowerShell, AND bash.
+      // The bash wrapper (.sh) is also written for any old sessions that cached "bash ..." commands.
+      const hookCommand = `node "${HOOK_SCRIPT_MJS.replace(/\\/g, "/")}"`;
+
 
       for (const eventType of HOOK_EVENTS) {
         if (!settings.hooks[eventType]) {
