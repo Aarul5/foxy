@@ -268,8 +268,13 @@ async function loadMascotWithBundledFallback(): Promise<void> {
   });
 
   if (hasCustom) {
+    const activeName = mascotStore.getActiveMascotName();
     const active = mascotStore.getActiveMascot();
-    audit.mascot("Using custom mascot", { name: active.name });
+    audit.mascot("Restoring saved mascot preference", {
+      savedName: activeName,
+      resolvedName: active.name,
+      match: activeName === active.name,
+    });
     mascotEngine.loadConfig(active);
     return;
   }
@@ -277,7 +282,7 @@ async function loadMascotWithBundledFallback(): Promise<void> {
   // Auto-import all bundled mascots
   const assetsDir = path.join(__dirname, "..", "..", "..", "assets");
   const bundledMascots = [
-    { file: "stitch-gemini-3d.json", label: "Stitch Gemini 3D" },
+    { file: "stitch-gemini-3d.json", label: "Stitch" },
     { file: "sprouty.json", label: "Sprouty" },
   ];
 

@@ -146,6 +146,7 @@ function updateTrayMenu(): void {
           click: () => {
             mascotStore.setActiveMascot(m.name);
             mascotEngine.loadConfig(mascotStore.getActiveMascot());
+            updateTrayMenu(); // Rebuild menu so checkmark reflects new selection
           },
         })),
         { type: "separator" as const },
@@ -168,7 +169,9 @@ function updateTrayMenu(): void {
                 return;
               }
               const config = await mascotStore.importFromJson(json);
+              mascotStore.setActiveMascot(config.name);
               mascotEngine.loadConfig(config);
+              updateTrayMenu();
               dialog.showMessageBox({
                 message: `Imported: ${config.name}`,
                 type: "info",
@@ -191,7 +194,9 @@ function updateTrayMenu(): void {
               const config = await mascotStore.importFromFile(
                 result.filePaths[0],
               );
+              mascotStore.setActiveMascot(config.name);
               mascotEngine.loadConfig(config);
+              updateTrayMenu();
               dialog.showMessageBox({
                 message: `Imported: ${config.name}`,
                 type: "info",
