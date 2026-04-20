@@ -11,7 +11,8 @@ import {
 } from "../shared/types";
 
 const SESSIONS_FILE = "notchy-sessions.json";
-const STALE_SESSION_MS = 10 * 60 * 1000; // 10 minutes without activity = stale
+const STALE_IDLE_MS = 10 * 60 * 1000; // 10 min without activity for Idle sessions
+const STALE_WORKING_MS = 30 * 60 * 1000; // 30 min without activity for Working sessions (likely crashed/orphaned)
 
 type SessionListener = (
   sessions: TerminalSession[],
@@ -213,10 +214,24 @@ class SessionStore {
     const before = this.sessions.length;
     this.sessions = this.sessions.filter((s) => {
       const lastActive = this.lastActivity.get(s.id) || s.createdAt;
-      const isStale = now - lastActive > STALE_SESSION_MS;
-      const isEnded =
-        s.status === TerminalStatus.Idle && !this.isRecentlyActive(s.id);
-      if (isStale && isEnded) {
+      const inactiveMs = now - lastActive;
+
+      // Idle sessions: clean up after 10 min of inactivity
+      const isIdleStale =
+        s.status === TerminalStatus.Idle && inactiveMs > STALE_IDLE_MS;
+
+      // Working/WaitingForInput sessions: clean up after 30 min
+      // (if a session shows "Working" for 30 min with zero events, it's dead)
+      const isWorkingStale =
+        (s.status === TerminalStatus.Working ||
+          s.status === TerminalStatus.WaitingForInput ||
+          s.status === TerminalStatus.TaskCompleted) &&
+        inactiveMs > STALE_WORKING_MS;
+
+      if (isIdleStale || isWorkingStale) {
+        console.log(
+          `[SessionStore] Removing stale session "${s.projectName}" (status=${s.status}, inactive=${Math.round(inactiveMs / 1000)}s)`,
+        );
         this.lastActivity.delete(s.id);
         // Remove from hook map
         for (const [hookId, internalId] of this.hookSessionMap) {
@@ -255,17 +270,27 @@ class SessionStore {
       case HookEventType.PreToolUse:
       case HookEventType.SubagentStart:
       case HookEventType.PreCompact:
+      case HookEventType.UserPromptSubmit:
+        return TerminalStatus.Working;
+      case HookEventType.PostToolUse:
+      case HookEventType.PostToolUseFailure:
+      case HookEventType.PostCompact:
+      case HookEventType.SubagentStop:
+        // Tool finished → still working (agent is thinking about next step)
+        // but this resets the "last activity" timestamp so stale detection works
         return TerminalStatus.Working;
       case HookEventType.PermissionRequest:
       case HookEventType.Notification:
+      case HookEventType.Elicitation:
         return TerminalStatus.WaitingForInput;
       case HookEventType.TaskCompleted:
         return TerminalStatus.TaskCompleted;
       case HookEventType.Stop:
+      case HookEventType.StopFailure:
       case HookEventType.SessionEnd:
         return TerminalStatus.Idle;
       default:
-        return null; // Don't change status for PostToolUse, PostCompact, etc.
+        return null; // Don't change status for ConfigChange, InstructionsLoaded, etc.
     }
   }
 
@@ -279,7 +304,7 @@ class SessionStore {
   /** Check if a session has been active recently (within stale threshold) */
   private isRecentlyActive(id: string): boolean {
     const lastActive = this.lastActivity.get(id);
-    return !!lastActive && Date.now() - lastActive < STALE_SESSION_MS;
+    return !!lastActive && Date.now() - lastActive < STALE_IDLE_MS;
   }
 
   /** Remove a session if it's stale (ended + no recent activity) */
@@ -319,19 +344,14 @@ class SessionStore {
   private restore(): void {
     try {
       if (fs.existsSync(this.filePath)) {
-        const data: PersistedSession[] = JSON.parse(
-          fs.readFileSync(this.filePath, "utf-8"),
-        );
-        this.sessions = data.map((p) => ({
-          ...p,
-          hasStarted: false,
-          status: TerminalStatus.Idle,
-          generation: 0,
-          createdAt: Date.now(),
-        }));
-        if (this.sessions.length > 0) {
-          this.activeSessionId = this.sessions[0].id;
-        }
+        // On restore, previous sessions are stale — they came from a prior
+        // Notchy run and their Claude Code processes are likely gone.
+        // Start fresh instead of inheriting zombie sessions.
+        this.sessions = [];
+        this.activeSessionId = null;
+        // Clear the persisted file so we don't accumulate ghosts
+        fs.writeFileSync(this.filePath, "[]");
+        console.log("[SessionStore] Cleared persisted sessions on startup");
       }
     } catch {
       // Start fresh
