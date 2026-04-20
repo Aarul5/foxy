@@ -143,9 +143,17 @@ app.whenReady().then(() => {
       isAlert: permissionManager.hasPending(),
       sessionCount: sessionStore.getHookSessionCount(),
     };
+    // DIAGNOSTIC: log every session's status so we can trace what's contributing
+    const sessionDetails = sessions.map((s) => ({
+      id: s.id.slice(0, 8),
+      status: s.status,
+      project: s.projectName,
+      hasStarted: s.hasStarted,
+    }));
     audit.mascot("sessionStore.onChange → setSystemInputs", {
       totalSessions: sessions.length,
       ...inputs,
+      sessions: sessionDetails,
     });
     mascotEngine.setSystemInputs(inputs);
   });

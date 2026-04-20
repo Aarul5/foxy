@@ -21,6 +21,8 @@ class MascotEngine {
   /** After a non-loop transition, suppress loop edge evaluation until this time.
    *  This lets the transition video play before the loop video takes over. */
   private transitionLockUntil = 0;
+  /** When true, tick() logs edge evaluation details */
+  private diagnosticTick = false;
 
   loadConfig(config: MascotConfig): void {
     audit.mascot("loadConfig called", {
@@ -113,8 +115,25 @@ class MascotEngine {
       this.inputs["agent::sessionCount"] = state.sessionCount;
       this.inputs["claudeCode::sessionCount"] = state.sessionCount;
     }
+    // DIAGNOSTIC: log current engine state so we can trace stuck transitions
+    const currentNode = this.config?.nodes.find(
+      (n) => n.id === this.currentNodeId,
+    );
+    audit.mascot("setSystemInputs → before tick", {
+      currentNode: currentNode?.name,
+      currentNodeId: this.currentNodeId?.slice(0, 8),
+      activeEdgeId: this.activeEdgeId?.slice(0, 8),
+      agentIsWorking: this.inputs["agent::isWorking"],
+      agentIsIdle: this.inputs["agent::isIdle"],
+      agentIsAlert: this.inputs["agent::isAlert"],
+      agentSessionCount: this.inputs["agent::sessionCount"],
+      transitionLocked: Date.now() < this.transitionLockUntil,
+      lockRemainingMs: Math.max(0, this.transitionLockUntil - Date.now()),
+    });
     // Immediately evaluate transitions instead of waiting for next tick
+    this.diagnosticTick = true;
     this.tick();
+    this.diagnosticTick = false;
   }
 
   triggerEvent(eventName: string): void {
@@ -204,9 +223,29 @@ class MascotEngine {
 
     // First: check non-loop transitions (state changes)
     for (const edge of [...anyStateEdges, ...nodeEdges]) {
-      if (!edge.isLoop && this.evaluateConditions(edge.conditions, false)) {
-        matchedEdge = edge;
-        break;
+      if (!edge.isLoop) {
+        const result = this.evaluateConditions(edge.conditions, false);
+        if (this.diagnosticTick) {
+          const targetNode = this.config?.nodes.find(
+            (n) => n.id === edge.target,
+          );
+          audit.mascot("DIAG edge eval (non-loop)", {
+            edgeId: edge.id.slice(0, 8),
+            source: edge.source === "*" ? "*" : edge.source.slice(0, 8),
+            target: targetNode?.name || edge.target.slice(0, 8),
+            conditions: edge.conditions.map((c) => ({
+              input: c.input,
+              op: c.op,
+              expected: c.value,
+              actual: this.inputs[c.input],
+            })),
+            matched: result,
+          });
+        }
+        if (result) {
+          matchedEdge = edge;
+          break;
+        }
       }
     }
 
@@ -222,6 +261,20 @@ class MascotEngine {
           break;
         }
       }
+    }
+
+    if (this.diagnosticTick && !matchedEdge) {
+      audit.mascot("DIAG tick result: NO transition matched", {
+        currentNode: this.config?.nodes.find((n) => n.id === this.currentNodeId)
+          ?.name,
+        inTransitionLock,
+        nonLoopEdgesChecked: [...anyStateEdges, ...nodeEdges].filter(
+          (e) => !e.isLoop,
+        ).length,
+        loopEdgesChecked: inTransitionLock
+          ? 0
+          : nodeEdges.filter((e) => e.isLoop).length,
+      });
     }
 
     if (matchedEdge && matchedEdge.id !== this.activeEdgeId) {
