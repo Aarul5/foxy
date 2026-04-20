@@ -304,15 +304,11 @@ function MascotApp() {
     return (
       <div className="mascot-app">
         <div className="mascot-character has-assets">
-          <video
-            className="mascot-video"
-            src="loading.mp4"
-            autoPlay
-            muted
-            loop
-            playsInline
-            style={{ opacity: 1 }}
-          />
+          <div className="mascot-loading">
+            <div className="mascot-loading-dot" />
+            <div className="mascot-loading-dot" />
+            <div className="mascot-loading-dot" />
+          </div>
         </div>
       </div>
     );

@@ -73,6 +73,52 @@ body,
   transition: opacity 0.15s ease;
 }
 
+/* ─── Loading spinner (transparent, shown during cold start) ─── */
+.mascot-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.mascot-loading-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #6c63ff;
+  opacity: 0.9;
+  animation: mascot-loading-pulse 1.2s ease-in-out infinite;
+  box-shadow: 0 0 20px rgba(108, 99, 255, 0.7);
+}
+
+.mascot-loading-dot:nth-child(2) {
+  animation-delay: 0.2s;
+  background: #8b82ff;
+  box-shadow: 0 0 20px rgba(139, 130, 255, 0.7);
+  margin: 0 6px;
+}
+
+.mascot-loading-dot:nth-child(3) {
+  animation-delay: 0.4s;
+  background: #a599ff;
+  box-shadow: 0 0 20px rgba(165, 153, 255, 0.7);
+}
+
+@keyframes mascot-loading-pulse {
+  0%,
+  80%,
+  100% {
+    transform: scale(0.6);
+    opacity: 0.4;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
 /* ─── State label badge ─── */
 .mascot-state-badge {
   font-size: 9px;
