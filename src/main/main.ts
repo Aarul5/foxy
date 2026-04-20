@@ -134,12 +134,12 @@ app.whenReady().then(() => {
     const hasWorking = sessions.some(
       (s) => s.status === TerminalStatus.Working,
     );
-    const hasWaiting = sessions.some(
-      (s) => s.status === TerminalStatus.WaitingForInput,
-    );
+    // isIdle = no sessions actively working.
+    // WaitingForInput (PermissionRequest/Elicitation) is handled separately by isAlert,
+    // so it should NOT prevent the mascot from going idle.
     const inputs = {
       isWorking: hasWorking,
-      isIdle: !hasWorking && !hasWaiting,
+      isIdle: !hasWorking,
       isAlert: permissionManager.hasPending(),
       sessionCount: sessionStore.getHookSessionCount(),
     };
@@ -221,11 +221,14 @@ app.whenReady().then(() => {
     if (hasPending) {
       mascotEngine.setSystemInputs({ isAlert: true });
     } else {
-      // Permission resolved — clear alert and transition to working
+      // Permission resolved — clear alert, let session state drive working/idle
+      const hasWorking = sessionStore
+        .getSessions()
+        .some((s) => s.status === TerminalStatus.Working);
       mascotEngine.setSystemInputs({
         isAlert: false,
-        isWorking: true,
-        isIdle: false,
+        isWorking: hasWorking,
+        isIdle: !hasWorking,
       });
     }
     notchWindow.safeSend(IPC.PERMISSION_CHANGED, queue);

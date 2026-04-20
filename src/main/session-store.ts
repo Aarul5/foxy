@@ -280,9 +280,11 @@ class SessionStore {
         // but this resets the "last activity" timestamp so stale detection works
         return TerminalStatus.Working;
       case HookEventType.PermissionRequest:
-      case HookEventType.Notification:
       case HookEventType.Elicitation:
         return TerminalStatus.WaitingForInput;
+      case HookEventType.Notification:
+        // Notifications are informational — don't block or change status
+        return null;
       case HookEventType.TaskCompleted:
         return TerminalStatus.TaskCompleted;
       case HookEventType.Stop:
