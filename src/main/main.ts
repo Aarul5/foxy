@@ -196,19 +196,19 @@ app.whenReady().then(() => {
       ),
       nodeAssetPaths: state.nodeAssets
         ? {
-            localPath: state.nodeAssets.localPath || "(none)",
-            transparentImage: state.nodeAssets.transparentImage || "(none)",
-            image: state.nodeAssets.image || "(none)",
-          }
+          localPath: state.nodeAssets.localPath || "(none)",
+          transparentImage: state.nodeAssets.transparentImage || "(none)",
+          image: state.nodeAssets.image || "(none)",
+        }
         : "(no assets)",
       edgeAssetPaths: state.edgeAssets
         ? {
-            localVideoPath:
-              (state.edgeAssets as any).localVideoPath || "(none)",
-            transparentVideoWebm:
-              state.edgeAssets.transparentVideoWebm || "(none)",
-            video: state.edgeAssets.video || "(none)",
-          }
+          localVideoPath:
+            (state.edgeAssets as any).localVideoPath || "(none)",
+          transparentVideoWebm:
+            state.edgeAssets.transparentVideoWebm || "(none)",
+          video: state.edgeAssets.video || "(none)",
+        }
         : "(no assets)",
     });
     notchWindow.safeSend(IPC.MASCOT_STATE, state);
@@ -269,95 +269,108 @@ app.whenReady().then(() => {
 });
 
 async function loadMascotWithBundledFallback(): Promise<void> {
-  // If user already has a non-default mascot active, use it
-  const mascots = mascotStore.listMascots();
-  const hasCustom = mascots.some((m) => m.name !== "default");
-  audit.mascot("loadMascotWithBundledFallback", {
-    mascotCount: mascots.length,
-    names: mascots.map((m) => m.name),
-    hasCustom,
-  });
-
-  if (hasCustom) {
-    const activeName = mascotStore.getActiveMascotName();
-    const active = mascotStore.getActiveMascot();
-    audit.mascot("Restoring saved mascot preference", {
-      savedName: activeName,
-      resolvedName: active.name,
-      match: activeName === active.name,
-    });
-    mascotEngine.loadConfig(active);
-    return;
-  }
-
-  // Auto-import all bundled mascots
   const assetsDir = path.join(__dirname, "..", "..", "..", "assets");
   const bundledMascots = [
     { file: "stitch-gemini-3d.json", label: "Stitch" },
     { file: "sprouty.json", label: "Sprouty" },
     { file: "jackson.json", label: "Jackson" },
+    { file: "Neko.json", label: "Neko" },
+    { file: "Otto.json", label: "Otto" },
+    { file: "Maya.json", label: "Maya" },
+    { file: "Gloop.json", label: "Gloop" },
+    { file: "Clippy.json", label: "Clippy" },
   ];
 
-  // Use Stitch as the default active mascot on first run
-  const primaryPath = path.join(assetsDir, bundledMascots[0].file);
-  audit.mascot("Checking for bundled mascots", {
-    assetsDir,
-    mascots: bundledMascots.map((m) => ({
-      file: m.file,
-      exists: fs.existsSync(path.join(assetsDir, m.file)),
-    })),
+  const existingMascots = mascotStore.listMascots();
+  const existingNames = new Set(existingMascots.map((m) => m.name));
+  audit.mascot("loadMascotWithBundledFallback", {
+    existingCount: existingMascots.length,
+    existingNames: [...existingNames],
   });
 
-  if (fs.existsSync(primaryPath)) {
+  // Determine which bundled mascots are missing and need importing.
+  // We peek into each JSON to read its declared `name` so we match the
+  // same key the mascot store uses, regardless of the file name casing.
+  const toImport: Array<{ file: string; label: string; filePath: string }> = [];
+  for (const { file, label } of bundledMascots) {
+    const filePath = path.join(assetsDir, file);
+    if (!fs.existsSync(filePath)) {
+      audit.mascot(`Bundled mascot file not found: ${label}`, { filePath });
+      continue;
+    }
     try {
-      // Load primary mascot (Stitch) immediately with remote URLs for instant display
-      const rawJson = JSON.parse(fs.readFileSync(primaryPath, "utf-8"));
-      mascotEngine.loadConfig(rawJson);
-      audit.mascot("Primary mascot loaded (remote URLs)", {
-        name: rawJson.name,
-        nodeCount: rawJson.nodes?.length,
-        edgeCount: rawJson.edges?.length,
-      });
-
-      // Cache ALL bundled mascots in background
-      for (const { file, label } of bundledMascots) {
-        const filePath = path.join(assetsDir, file);
-        if (!fs.existsSync(filePath)) {
-          audit.mascot(`Bundled mascot not found: ${label}`, { filePath });
-          continue;
-        }
-        mascotStore
-          .importFromFile(filePath)
-          .then((cachedConfig) => {
-            audit.mascot(`Bundled mascot cached: ${label}`, {
-              name: cachedConfig.name,
-            });
-            // Activate the primary mascot once cached
-            if (file === bundledMascots[0].file) {
-              mascotStore.setActiveMascot(cachedConfig.name);
-              mascotEngine.loadConfig(cachedConfig);
-              audit.mascot("Primary mascot reloaded with cached local assets", {
-                name: cachedConfig.name,
-              });
-            }
-          })
-          .catch((err) => {
-            audit.appError(`Background caching failed for ${label}`, {
-              error: err.message,
-            });
-          });
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+      const declaredName = raw.name || label;
+      if (existingNames.has(declaredName)) {
+        audit.mascot(`Bundled mascot already imported: ${label}`, {
+          name: declaredName,
+        });
+        continue;
       }
-      return;
+      toImport.push({ file, label, filePath });
     } catch (err: any) {
-      audit.appError("Failed to import bundled mascots", {
+      audit.appError(`Failed to read bundled mascot ${label}`, {
         error: err.message,
       });
     }
   }
+  audit.mascot("Bundled mascots to import", {
+    count: toImport.length,
+    labels: toImport.map((m) => m.label),
+  });
 
-  // Fallback: load default emoji mascot
-  audit.mascot("Falling back to default emoji mascot");
-  mascotEngine.loadConfig(mascotStore.getActiveMascot());
+  // If user already has mascots, restore their saved preference immediately
+  // while new bundled mascots import in the background.
+  const hasExisting = existingMascots.some((m) => m.name !== "default");
+  if (hasExisting) {
+    const activeName = mascotStore.getActiveMascotName();
+    const active = mascotStore.getActiveMascot();
+    audit.mascot("Restoring saved mascot preference", {
+      savedName: activeName,
+      resolvedName: active.name,
+    });
+    mascotEngine.loadConfig(active);
+  } else if (toImport.length > 0) {
+    // First run: load the first bundled mascot immediately from remote URLs
+    // so something is visible while background caching happens.
+    const primary = toImport[0];
+    try {
+      const rawJson = JSON.parse(fs.readFileSync(primary.filePath, "utf-8"));
+      mascotEngine.loadConfig(rawJson);
+      audit.mascot("Primary mascot loaded (remote URLs)", {
+        name: rawJson.name,
+      });
+    } catch (err: any) {
+      audit.appError("Failed to load primary mascot", { error: err.message });
+    }
+  } else {
+    // Nothing to import and nothing in store — use default emoji
+    audit.mascot("Falling back to default emoji mascot");
+    mascotEngine.loadConfig(mascotStore.getActiveMascot());
+    return;
+  }
+
+  // Import missing bundled mascots in background (caches remote assets locally)
+  for (const { file, label, filePath } of toImport) {
+    mascotStore
+      .importFromFile(filePath)
+      .then((cachedConfig) => {
+        audit.mascot(`Bundled mascot imported + cached: ${label}`, {
+          name: cachedConfig.name,
+        });
+        // If this is the primary mascot on first run, reload with cached assets
+        if (!hasExisting && file === toImport[0].file) {
+          mascotStore.setActiveMascot(cachedConfig.name);
+          mascotEngine.loadConfig(cachedConfig);
+          audit.mascot("Primary mascot reloaded with cached local assets", {
+            name: cachedConfig.name,
+          });
+        }
+      })
+      .catch((err) => {
+        audit.appError(`Import failed for ${label}`, { error: err.message });
+      });
+  }
 }
 
 function handleNotificationEvent(_event: any): void {
