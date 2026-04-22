@@ -1,0 +1,370 @@
+{
+    "name": "Bubbles",
+    "edges": [
+        {
+            "id": "953390ad-0e9f-4231-8dba-c8783528c975",
+            "isLoop": true,
+            "source": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "target": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-3f11ff29.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-c18b3755.webm"
+            },
+            "duration": 4,
+            "conditions": []
+        },
+        {
+            "id": "f4d75da3-326c-4aae-8504-40830a8dd9e1",
+            "isLoop": true,
+            "source": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "target": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/working-52e0563a.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/working-313b84a4.webm"
+            },
+            "duration": 4,
+            "conditions": []
+        },
+        {
+            "id": "e422cb1e-ac8b-4911-a19b-57c4385d5661",
+            "isLoop": true,
+            "source": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "target": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-f6099eac.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-ed571ed5.webm"
+            },
+            "duration": 4,
+            "conditions": []
+        },
+        {
+            "id": "06ac1d5c-0865-4367-a03f-ae8c065ed1d5",
+            "isLoop": true,
+            "source": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "target": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-2414420d.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-80ed496c.webm"
+            },
+            "duration": 4,
+            "conditions": []
+        },
+        {
+            "id": "c8345184-5c3e-4173-b649-1048cd13e210",
+            "isLoop": false,
+            "source": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "target": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-working-958437d8.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-working-16931a7f.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isWorking",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "f01af135-22b0-49d3-a45f-43b3de4e0396",
+            "isLoop": false,
+            "source": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "target": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-needs-attention-b2f7e0a1.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-needs-attention-3baa7ebd.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": true
+                }
+            ]
+        },
+        {
+            "id": "7f417340-b615-4d35-b60b-6eae0927aaec",
+            "isLoop": false,
+            "source": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "target": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-thinking-8f5f0ac1.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-thinking-a6e06bc9.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "d4b29cdd-625e-4145-8fd7-a41db137f51b",
+            "isLoop": false,
+            "source": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "target": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/working-idle-30fd3f66.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/working-idle-1f9185af.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isIdle",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "7508168d-52a0-4d40-a965-1e4996ce4c7f",
+            "isLoop": false,
+            "source": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "target": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/working-needs-attention-e6b42b59.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/working-needs-attention-6645a8b0.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": true
+                }
+            ]
+        },
+        {
+            "id": "d9a0cb13-40d8-4123-a1e5-0a7cce6d3c51",
+            "isLoop": false,
+            "source": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "target": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-idle-374ab2cf.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-idle-357e37a7.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isIdle",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "32f072dd-887b-4116-a156-3113b8130251",
+            "isLoop": false,
+            "source": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "target": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-working-e3e7a895.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-working-32c3bb04.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isWorking",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "024913e0-d908-41c2-b7d1-80666be9edd6",
+            "isLoop": false,
+            "source": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "target": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-thinking-5fb6f8de.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-thinking-2c6b3416.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "a8828b04-3d43-4b31-bdc2-e9dfe8c86f4a",
+            "isLoop": false,
+            "source": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "target": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/working-thinking-a7c450ae.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/working-thinking-9437d94b.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "4044d205-2a47-412b-b6c1-6a59e2dda7ec",
+            "isLoop": false,
+            "source": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "target": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-idle-94ce9e6c.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-idle-a698be79.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isIdle",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "c7b4b73d-4e7a-4098-8f65-b5730bbe2e89",
+            "isLoop": false,
+            "source": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "target": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-working-a02dc8e6.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-working-61f45587.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isWorking",
+                    "value": true
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": false
+                },
+                {
+                    "op": "==",
+                    "input": "claudeCode::isCompacting",
+                    "value": false
+                }
+            ]
+        },
+        {
+            "id": "937c2d5e-838a-494f-9435-9cefbe379a51",
+            "isLoop": false,
+            "source": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "target": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "videos": {
+                "hevc": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-needs-attention-2826f774.mov",
+                "webm": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-needs-attention-4fcd09e7.webm"
+            },
+            "duration": 4,
+            "conditions": [
+                {
+                    "op": "==",
+                    "input": "claudeCode::isAlert",
+                    "value": true
+                }
+            ]
+        }
+    ],
+    "nodes": [
+        {
+            "id": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9",
+            "name": "Idle",
+            "transparentThumbnailUrl": "https://assets.masko.ai/c7ed76/bubbles-decc/idle-thinking-2d284408.png"
+        },
+        {
+            "id": "f4a07152-84b1-461d-be15-9008e2f739f1",
+            "name": "Working",
+            "transparentThumbnailUrl": "https://assets.masko.ai/c7ed76/bubbles-decc/working-thinking-f517deba.png"
+        },
+        {
+            "id": "0180d007-f094-414a-a8c8-583c2e134eb9",
+            "name": "Needs Attention",
+            "transparentThumbnailUrl": "https://assets.masko.ai/c7ed76/bubbles-decc/needs-attention-thinking-dd63c747.png"
+        },
+        {
+            "id": "8a33e136-63cb-47a5-b316-ade76fdcc266",
+            "name": "Thinking",
+            "transparentThumbnailUrl": "https://assets.masko.ai/c7ed76/bubbles-decc/thinking-needs-attention-9881e77a.png"
+        }
+    ],
+    "version": "2.0",
+    "autoPlay": true,
+    "canvasName": "Claude Code 4-State",
+    "initialNode": "1b0b9493-ef0a-4a38-9812-5f31d02bc3e9"
+}

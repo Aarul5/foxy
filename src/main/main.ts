@@ -279,6 +279,7 @@ async function loadMascotWithBundledFallback(): Promise<void> {
     { file: "Maya.json", label: "Maya" },
     { file: "Gloop.json", label: "Gloop" },
     { file: "Clippy.json", label: "Clippy" },
+    { file: "Bubbles.json", label: "Bubbles" },
   ];
 
   const existingMascots = mascotStore.listMascots();
