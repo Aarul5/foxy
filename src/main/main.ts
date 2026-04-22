@@ -295,6 +295,7 @@ async function loadMascotWithBundledFallback(): Promise<void> {
   const bundledMascots = [
     { file: "stitch-gemini-3d.json", label: "Stitch" },
     { file: "sprouty.json", label: "Sprouty" },
+    { file: "jackson.json", label: "Jackson" },
   ];
 
   // Use Stitch as the default active mascot on first run
