@@ -63,8 +63,28 @@ const EMOJI_FALLBACK: Record<string, string> = {
   compacting: "\u{23F3}",
 };
 
+// Try to restore the last-known mascot state from localStorage.
+// The Notchy window is destroyed + recreated every time the speech bubble
+// opens/closes. Without this, the React app remounts with mascotState=null
+// and briefly flashes the loading dots during an active Working/Thinking state.
+function loadCachedMascotState(): MascotState | null {
+  try {
+    const raw = localStorage.getItem("notchy-mascot-state");
+    if (!raw) return null;
+    const cached = JSON.parse(raw);
+    // Ignore stale caches (older than 10 min) — the main process will send
+    // a fresh one shortly anyway, but this prevents restoring a dead session.
+    if (Date.now() - (cached.savedAt || 0) > 10 * 60 * 1000) return null;
+    return cached.state as MascotState;
+  } catch {
+    return null;
+  }
+}
+
 function MascotApp() {
-  const [mascotState, setMascotState] = useState<MascotState | null>(null);
+  const [mascotState, setMascotState] = useState<MascotState | null>(
+    loadCachedMascotState,
+  );
   const [permissions, setPermissions] = useState<PendingPermission[]>([]);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -347,6 +367,21 @@ function MascotApp() {
   useEffect(() => {
     console.log("[AUDIT:RENDER] sizeInfo changed:", JSON.stringify(sizeInfo));
   }, [sizeInfo]);
+
+  // Persist mascotState so that a window recreate (caused by the speech
+  // bubble expanding/collapsing) can restore the previous state instantly
+  // instead of flashing the loading dots.
+  useEffect(() => {
+    if (!mascotState) return;
+    try {
+      localStorage.setItem(
+        "notchy-mascot-state",
+        JSON.stringify({ state: mascotState, savedAt: Date.now() }),
+      );
+    } catch {
+      /* quota or serialization failure — non-fatal */
+    }
+  }, [mascotState]);
 
   if (!mascotState || !loadingDone) {
     return (

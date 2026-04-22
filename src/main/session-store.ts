@@ -14,6 +14,24 @@ const SESSIONS_FILE = "notchy-sessions.json";
 const STALE_IDLE_MS = 10 * 60 * 1000; // 10 min without activity for Idle sessions
 const STALE_WORKING_MS = 30 * 60 * 1000; // 30 min without activity for Working sessions (likely crashed/orphaned)
 
+/**
+ * Only events in this set will auto-create a new session in the store.
+ * Informational events (InstructionsLoaded, ConfigChange, CwdChanged,
+ * FileChanged, etc.) arrive with a session_id but don't indicate that
+ * the user actually started a CLI session — creating sessions from them
+ * produced "ghost" rows that inflated the badge count.
+ */
+const SESSION_CREATING_EVENTS = new Set<string>([
+  HookEventType.SessionStart,
+  HookEventType.UserPromptSubmit,
+  HookEventType.PreToolUse,
+  HookEventType.PostToolUse,
+  HookEventType.SubagentStart,
+  HookEventType.PermissionRequest,
+  HookEventType.Elicitation,
+  HookEventType.Notification,
+]);
+
 type SessionListener = (
   sessions: TerminalSession[],
   activeId: string | null,
@@ -68,17 +86,27 @@ class SessionStore {
    * Process a hook event — auto-creates session if new session_id,
    * updates status based on event type, tracks activity.
    */
-  processHookEvent(event: HookEvent): TerminalSession {
+  processHookEvent(event: HookEvent): TerminalSession | null {
     const hookSessionId = event.session_id;
     const eventType = event.hook_event_name;
 
-    // Find or create session for this hook session_id
+    // Find existing session for this hook session_id
     let internalId = this.hookSessionMap.get(hookSessionId);
     let session = internalId
       ? this.sessions.find((s) => s.id === internalId)
       : undefined;
 
+    // Only AUTO-CREATE sessions for events that represent real activity.
+    // Informational events (InstructionsLoaded, ConfigChange, CwdChanged,
+    // FileChanged, etc.) would otherwise create "ghost" sessions that
+    // inflate the session count without the user ever running anything.
     if (!session) {
+      if (!SESSION_CREATING_EVENTS.has(eventType)) {
+        // Not a real session start — ignore to avoid ghost sessions.
+        // SessionEnd for an unknown session is also ignored (it ended
+        // before we ever saw it).
+        return null;
+      }
       // Auto-create session from hook event
       const projectName = this.extractProjectName(event.cwd);
       session = this.addSession({
@@ -88,7 +116,7 @@ class SessionStore {
       });
       this.hookSessionMap.set(hookSessionId, session.id);
       console.log(
-        `[SessionStore] Auto-created session "${session.projectName}" for hook ${hookSessionId.slice(0, 8)}`,
+        `[SessionStore] Auto-created session "${session.projectName}" for hook ${hookSessionId.slice(0, 8)} (${eventType})`,
       );
     }
 
@@ -152,8 +180,23 @@ class SessionStore {
     return session;
   }
 
-  /** Get session count (active hook sessions) */
+  /**
+   * Count of sessions the badge should surface — sessions that are
+   * actually doing something (Working / WaitingForInput), not just
+   * tracked in the map. Idle sessions are NOT counted because the user
+   * doesn't need to see "3" when they only have 1 active prompt running.
+   */
   getHookSessionCount(): number {
+    return this.sessions.filter(
+      (s) =>
+        s.hasStarted &&
+        (s.status === TerminalStatus.Working ||
+          s.status === TerminalStatus.WaitingForInput),
+    ).length;
+  }
+
+  /** Total tracked sessions (for diagnostics / stale cleanup) */
+  getTotalSessionCount(): number {
     return this.hookSessionMap.size;
   }
 
