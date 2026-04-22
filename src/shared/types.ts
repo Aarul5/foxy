@@ -253,6 +253,18 @@ export interface CliIntegrationStatus {
   installed: boolean;
 }
 
+/**
+ * Which runtime Claude Code uses to execute Notchy's hook sender.
+ *  - "node": runs the .mjs script via `node` (requires Node.js on PATH)
+ *  - "powershell": runs the .ps1 script via PowerShell (built into Windows)
+ *
+ * Default is "node". Users without Node.js on PATH can switch to
+ * "powershell" from the tray menu. Both scripts are always written so
+ * switching doesn't require a reinstall of files, only a settings.json
+ * rewrite.
+ */
+export type HookRuntime = "node" | "powershell";
+
 export interface AppSettings {
   showNotch: boolean;
   integrations: Record<string, CliIntegrationStatus>;
@@ -266,6 +278,8 @@ export interface AppSettings {
   mascotPosition: { x: number; y: number } | null;
   autoApproveEnabled: boolean;
   autoApproveDelay: number;
+  /** Runtime for Claude Code hook script (node | powershell) */
+  hookRuntime?: HookRuntime;
   // Deprecated — migrated to integrations
   claudeIntegration?: boolean;
   hookInstalled?: boolean;
@@ -291,4 +305,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mascotPosition: null,
   autoApproveEnabled: false,
   autoApproveDelay: 10,
+  hookRuntime: "node",
 };

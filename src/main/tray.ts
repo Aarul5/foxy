@@ -213,54 +213,95 @@ function updateTrayMenu(): void {
       label: "Integrations",
       submenu: hookManager.listProviders().map((p) => {
         const integrations = settingsManager.get("integrations") ?? {};
-        const integration = integrations[p.id] ?? { enabled: false, installed: false };
-        return {
-          label: `${p.name}`,
-          submenu: [
-            {
-              label: p.status.installed
-                ? "\u2713 Hooks installed"
-                : "Hooks not installed",
-              enabled: false,
+        const integration = integrations[p.id] ?? {
+          enabled: false,
+          installed: false,
+        };
+
+        const submenu: any[] = [
+          {
+            label: p.status.installed
+              ? "\u2713 Hooks installed"
+              : "Hooks not installed",
+            enabled: false,
+          },
+          {
+            label: integration.enabled ? "\u2713 Enabled" : "  Disabled",
+            click: () => {
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].enabled = !current[p.id].enabled;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
             },
-            {
-              label: integration.enabled ? "\u2713 Enabled" : "  Disabled",
-              click: () => {
-                const current = settingsManager.get("integrations");
-                if (current[p.id]) {
-                  current[p.id].enabled = !current[p.id].enabled;
-                  settingsManager.set("integrations", current);
-                }
-                updateTrayMenu();
-              },
+          },
+          { type: "separator" as const },
+          {
+            label: "Install Hooks",
+            click: () => {
+              const port = settingsManager.get("httpPort");
+              const ok = hookManager.install(p.id, port);
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].installed = ok;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
             },
+          },
+          {
+            label: "Uninstall Hooks",
+            click: () => {
+              hookManager.uninstall(p.id);
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].installed = false;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
+            },
+          },
+        ];
+
+        // Claude Code gets a "Runtime" submenu to pick how the hook script
+        // is executed. Useful when Node.js isn't on the user's PATH.
+        if (p.id === CliProvider.ClaudeCode) {
+          const currentRuntime =
+            (settingsManager.get("hookRuntime") as string) || "node";
+          submenu.push(
             { type: "separator" as const },
             {
-              label: "Install Hooks",
-              click: () => {
-                const port = settingsManager.get("httpPort");
-                const ok = hookManager.install(p.id, port);
-                const current = settingsManager.get("integrations");
-                if (current[p.id]) {
-                  current[p.id].installed = ok;
-                  settingsManager.set("integrations", current);
-                }
-                updateTrayMenu();
-              },
+              label: "Runtime",
+              submenu: [
+                {
+                  label: "Node.js (requires node on PATH)",
+                  type: "radio" as const,
+                  checked: currentRuntime === "node",
+                  click: () => {
+                    const port = settingsManager.get("httpPort");
+                    hookManager.setClaudeCodeRuntime("node", port);
+                    updateTrayMenu();
+                  },
+                },
+                {
+                  label: "PowerShell (built-in, no deps)",
+                  type: "radio" as const,
+                  checked: currentRuntime === "powershell",
+                  click: () => {
+                    const port = settingsManager.get("httpPort");
+                    hookManager.setClaudeCodeRuntime("powershell", port);
+                    updateTrayMenu();
+                  },
+                },
+              ],
             },
-            {
-              label: "Uninstall Hooks",
-              click: () => {
-                hookManager.uninstall(p.id);
-                const current = settingsManager.get("integrations");
-                if (current[p.id]) {
-                  current[p.id].installed = false;
-                  settingsManager.set("integrations", current);
-                }
-                updateTrayMenu();
-              },
-            },
-          ],
+          );
+        }
+
+        return {
+          label: `${p.name}`,
+          submenu,
         };
       }),
     },

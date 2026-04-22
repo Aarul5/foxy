@@ -55,8 +55,6 @@ export class NotchWindow {
     this.currentSizeKey = settingsManager.get("overlaySize") || "M";
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
     const { width, height } = this.getEffectiveSize();
-    const display = screen.getPrimaryDisplay();
-    const workArea = display.workArea;
 
     // Load anchor from settings if we don't have one yet
     if (!this.anchorPos) {
@@ -64,13 +62,25 @@ export class NotchWindow {
       if (savedPos?.x != null && savedPos?.y != null) {
         this.anchorPos = { x: savedPos.x, y: savedPos.y };
       } else {
-        // Default: bottom-right corner
+        // Default: bottom-right corner of the PRIMARY display
+        const primary = screen.getPrimaryDisplay();
+        const pwa = primary.workArea;
         this.anchorPos = {
-          x: workArea.x + workArea.width - base.width - 20,
-          y: workArea.y + workArea.height - base.height - 20,
+          x: pwa.x + pwa.width - base.width - 20,
+          y: pwa.y + pwa.height - base.height - 20,
         };
       }
     }
+
+    // Resolve the display the mascot is CURRENTLY on (primary, secondary, etc.)
+    // using the saved/current anchor point. Previously this always used the
+    // primary display, which yanked the mascot back to monitor 1 whenever a
+    // permission bubble caused a window recreate on a secondary monitor.
+    const display = screen.getDisplayNearestPoint({
+      x: this.anchorPos.x,
+      y: this.anchorPos.y,
+    });
+    const workArea = display.workArea;
 
     audit.window("create() called", {
       sizeKey: this.currentSizeKey,
@@ -81,11 +91,14 @@ export class NotchWindow {
       hasBubble: this.hasBubble,
       anchorX: this.anchorPos?.x,
       anchorY: this.anchorPos?.y,
+      displayId: display.id,
       workArea: `${workArea.x},${workArea.y} ${workArea.width}x${workArea.height}`,
       displayBounds: `${display.bounds.width}x${display.bounds.height}`,
       scaleFactor: display.scaleFactor,
     });
-    // Clamp anchor so the mascot (base size) is always fully on screen
+
+    // Clamp anchor to the resolved display's work area (multi-monitor aware).
+    // Anchor stays on whatever monitor the user dragged the mascot to.
     this.anchorPos.x = Math.max(
       workArea.x,
       Math.min(this.anchorPos.x, workArea.x + workArea.width - base.width),

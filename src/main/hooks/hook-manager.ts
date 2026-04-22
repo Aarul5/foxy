@@ -1,4 +1,8 @@
-import { CliProvider, CliIntegrationStatus } from "../../shared/types";
+import {
+  CliProvider,
+  CliIntegrationStatus,
+  HookRuntime,
+} from "../../shared/types";
 import { HookProvider, HookProviderStatus } from "./hook-provider";
 import { claudeCodeProvider } from "./claude-code-provider";
 import { codexCliProvider } from "./codex-cli-provider";
@@ -188,6 +192,18 @@ class HookManager {
   /** Get a specific provider instance */
   getProvider(providerId: CliProvider): HookProvider | undefined {
     return this.providers.get(providerId);
+  }
+
+  /**
+   * Switch the Claude Code hook runtime (node ↔ powershell).
+   * Persists the choice in settings and rewrites settings.json so the
+   * new command takes effect for any new Claude Code sessions.
+   */
+  setClaudeCodeRuntime(runtime: HookRuntime, port: number): boolean {
+    settingsManager.set("hookRuntime", runtime);
+    const success = claudeCodeProvider.switchRuntime(runtime, port);
+    audit.hook("setClaudeCodeRuntime", { runtime, success, port });
+    return success;
   }
 
   /** List all registered providers with their current status */

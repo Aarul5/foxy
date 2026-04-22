@@ -1,6 +1,6 @@
 {
   "name": "notchy",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "Claude Code in your screen's notch — for Windows",
   "main": "dist/main/main/main.js",
   "scripts": {
