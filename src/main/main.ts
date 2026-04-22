@@ -450,6 +450,15 @@ async function initHookSystem(): Promise<void> {
         case HookEventType.PostCompact:
           mascotEngine.setSystemInputs({ isCompacting: false });
           break;
+        case HookEventType.Stop:
+        case HookEventType.StopFailure:
+        case HookEventType.SessionEnd:
+          // Session ended — clear the Thinking flag so the mascot can
+          // transition back to Idle (Thinking→Idle requires isCompacting=false).
+          // Without this, a prompt that ends without tool use leaves the
+          // mascot stuck in Thinking forever.
+          mascotEngine.setSystemInputs({ isCompacting: false });
+          break;
         case HookEventType.Notification:
           handleNotificationEvent(event);
           break;

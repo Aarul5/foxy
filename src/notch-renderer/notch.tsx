@@ -77,7 +77,13 @@ function MascotApp() {
   );
   const isColdStart = Date.now() - lastLoadingTs > 5 * 60 * 1000;
   const [loadingDone, setLoadingDone] = useState(!isColdStart);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  // Double-buffered videos for smooth crossfade on edge changes.
+  // One buffer holds the currently-visible video, the other is used to
+  // preload the next one. When the next video is ready, we swap which
+  // buffer is "active" — CSS opacity transition handles the crossfade.
+  const videoARef = useRef<HTMLVideoElement>(null);
+  const videoBRef = useRef<HTMLVideoElement>(null);
+  const [activeBuffer, setActiveBuffer] = useState<"A" | "B">("A");
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
 
@@ -143,9 +149,16 @@ function MascotApp() {
     };
   }, []);
 
-  // Play video when edge changes — debounced to prevent flicker from
-  // rapid back-to-back edge changes (transition edge → loop edge).
+  // Play video when edge changes — uses double-buffering for smooth crossfade.
+  // Flow:
+  //   1. Debounce rapid edge changes (transition → loop within 80ms = only final)
+  //   2. Load new src into the INACTIVE video element
+  //   3. Wait for its `canplay` event (first frame decoded)
+  //   4. Start it playing
+  //   5. Swap `activeBuffer` — CSS opacity transitions one out / the other in
+  //   6. Pause the now-inactive (old) video after the crossfade settles
   const pendingEdgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingReadyHandler = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!mascotState?.activeEdgeId) return;
@@ -164,56 +177,93 @@ function MascotApp() {
         edgeId,
         prevEdgeId: prevEdgeId.current,
         videoUrl: url || "(none)",
-        hasVideoRef: !!videoRef.current,
+        activeBuffer,
       }),
     );
 
-    // Cancel any pending video switch
+    // Cancel any pending swap that hasn't fired yet
     if (pendingEdgeTimer.current) {
       clearTimeout(pendingEdgeTimer.current);
     }
+    // Detach any outstanding canplay listener from a superseded swap
+    if (pendingReadyHandler.current) {
+      const oldInactive = activeBuffer === "A" ? videoBRef : videoARef;
+      oldInactive.current?.removeEventListener(
+        "canplay",
+        pendingReadyHandler.current,
+      );
+      pendingReadyHandler.current = null;
+    }
 
-    // Debounce: wait 80ms before acting. If another edge arrives in that window,
-    // only the final one triggers the video change. This prevents the flicker
-    // when a transition edge is immediately followed by a loop edge.
     pendingEdgeTimer.current = setTimeout(() => {
       pendingEdgeTimer.current = null;
 
-      if (url && videoRef.current) {
-        videoRef.current.loop = true;
-        videoRef.current.src = url;
-        console.log(
-          "[AUDIT:RENDER] Setting video src and calling play():",
-          url,
-        );
-        videoRef.current
+      if (!url) {
+        // No video for this edge — fade out both buffers, fall back to static image
+        console.log("[AUDIT:RENDER] No video URL — stopping video buffers");
+        videoARef.current?.pause();
+        videoBRef.current?.pause();
+        setVideoPlaying(false);
+        return;
+      }
+
+      // Choose the hidden buffer to preload the new video into
+      const inactiveRef = activeBuffer === "A" ? videoBRef : videoARef;
+      const activeRef = activeBuffer === "A" ? videoARef : videoBRef;
+      if (!inactiveRef.current) return;
+
+      const inactiveEl = inactiveRef.current;
+      inactiveEl.loop = true;
+      inactiveEl.muted = true;
+
+      // If the inactive buffer is already loaded with this URL (edge returned to
+      // an earlier state), just play it and swap — no reload needed.
+      const sameUrl = inactiveEl.src === url || inactiveEl.currentSrc === url;
+
+      const swapWhenReady = () => {
+        pendingReadyHandler.current = null;
+        inactiveEl
           .play()
           .then(() => {
-            console.log("[AUDIT:RENDER] video.play() resolved — playing");
+            console.log(
+              "[AUDIT:RENDER] Next-buffer playing — swapping visibility",
+            );
+            setActiveBuffer((prev) => (prev === "A" ? "B" : "A"));
             setVideoPlaying(true);
+            // Pause the now-inactive (old) buffer AFTER the 200ms crossfade
+            setTimeout(() => {
+              if (activeRef.current && activeRef.current !== inactiveEl) {
+                try {
+                  activeRef.current.pause();
+                } catch {
+                  /* ignore */
+                }
+              }
+            }, 220);
           })
           .catch((err) => {
             console.log(
-              "[AUDIT:RENDER] video.play() REJECTED:",
+              "[AUDIT:RENDER] Next-buffer play() rejected:",
               err?.message || err,
             );
-            setVideoPlaying(false);
           });
+      };
+
+      if (sameUrl && inactiveEl.readyState >= 2) {
+        // First frame already available — swap immediately (no flicker)
+        swapWhenReady();
       } else {
-        console.log(
-          "[AUDIT:RENDER] No video URL or no videoRef — stopping video",
-        );
-        if (videoRef.current) {
-          videoRef.current.pause();
-          videoRef.current.removeAttribute("src");
-        }
-        setVideoPlaying(false);
+        // Need to (re)load — wait for first frame before swapping
+        pendingReadyHandler.current = swapWhenReady;
+        inactiveEl.addEventListener("canplay", swapWhenReady, { once: true });
+        inactiveEl.src = url;
+        inactiveEl.load();
       }
     }, 80);
 
     setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;
-  }, [mascotState?.activeEdgeId]);
+  }, [mascotState?.activeEdgeId, activeBuffer]);
 
   // Drag handlers
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -238,8 +288,6 @@ function MascotApp() {
     document.addEventListener("mousemove", handleMouseMove);
     document.addEventListener("mouseup", handleMouseUp);
   }, []);
-
-  const handleVideoEnd = () => setVideoPlaying(false);
 
   // AUDIT: log ALL renderer state changes to console (piped to audit log via main process)
   useEffect(() => {
@@ -390,36 +438,40 @@ function MascotApp() {
         onMouseDown={handleMouseDown}
         onClick={() => window.notchy?.mascotClicked()}
       >
-        {/* Video — shown when playing (replaces image completely) */}
+        {/* Double-buffered videos — the inactive one preloads the next video
+            so the active one never has to change src mid-display. CSS opacity
+            transition produces the smooth crossfade. */}
         <video
-          ref={videoRef}
+          ref={videoARef}
           className="mascot-video"
-          onEnded={() => {
-            console.log("[AUDIT:RENDER] video onEnded");
-            handleVideoEnd();
-          }}
-          onPlay={() => {
-            console.log("[AUDIT:RENDER] video onPlay fired");
-            setVideoPlaying(true);
-          }}
           onError={(e) => {
             console.log(
-              "[AUDIT:RENDER] video onError:",
+              "[AUDIT:RENDER] videoA onError:",
               (e.target as HTMLVideoElement).error?.message,
             );
-            setVideoPlaying(false);
           }}
-          onLoadedData={() => {
-            console.log(
-              "[AUDIT:RENDER] video onLoadedData — video data loaded",
-            );
+          style={{
+            opacity: videoPlaying && activeBuffer === "A" ? 1 : 0,
           }}
-          onCanPlay={() => {
-            console.log("[AUDIT:RENDER] video onCanPlay — ready to play");
-          }}
-          style={{ opacity: videoPlaying ? 1 : 0 }}
           muted
           playsInline
+          loop
+        />
+        <video
+          ref={videoBRef}
+          className="mascot-video"
+          onError={(e) => {
+            console.log(
+              "[AUDIT:RENDER] videoB onError:",
+              (e.target as HTMLVideoElement).error?.message,
+            );
+          }}
+          style={{
+            opacity: videoPlaying && activeBuffer === "B" ? 1 : 0,
+          }}
+          muted
+          playsInline
+          loop
         />
 
         {/* Static image — only shown when video is NOT playing */}

@@ -70,7 +70,9 @@ body,
   height: 100%;
   object-fit: contain;
   pointer-events: none;
-  transition: opacity 0.15s ease;
+  /* Smooth crossfade between buffered video elements on edge change.
+     Duration stays in sync with the 220ms pause delay in notch.tsx. */
+  transition: opacity 0.2s ease-in-out;
 }
 
 /* ─── Loading spinner (transparent, shown during cold start) ─── */
