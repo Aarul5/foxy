@@ -267,23 +267,31 @@ class SessionStore {
   /** Map hook event type to session status */
   private eventToStatus(eventType: string): TerminalStatus | null {
     switch (eventType) {
+      // "Working" = actively running a tool. Only PreToolUse/SubagentStart here.
+      // UserPromptSubmit and PreCompact drive the "Thinking" state via the
+      // isCompacting flag in main.ts — they must NOT also mark the session as
+      // Working, otherwise the engine fires Idle→Working AND Working→Thinking
+      // within milliseconds (two chained transition videos = visible flicker).
       case HookEventType.PreToolUse:
       case HookEventType.SubagentStart:
-      case HookEventType.PreCompact:
-      case HookEventType.UserPromptSubmit:
         return TerminalStatus.Working;
       case HookEventType.PostToolUse:
       case HookEventType.PostToolUseFailure:
       case HookEventType.PostCompact:
       case HookEventType.SubagentStop:
-        // Tool finished → still working (agent is thinking about next step)
-        // but this resets the "last activity" timestamp so stale detection works
+        // Tool finished — still working (agent is thinking about next step).
+        // This keeps the lastActivity timestamp fresh for stale detection.
         return TerminalStatus.Working;
       case HookEventType.PermissionRequest:
       case HookEventType.Elicitation:
         return TerminalStatus.WaitingForInput;
       case HookEventType.Notification:
         // Notifications are informational — don't block or change status
+        return null;
+      case HookEventType.UserPromptSubmit:
+      case HookEventType.PreCompact:
+        // Handled via isCompacting flag in main.ts (→ Thinking state).
+        // Don't map to a session status here to avoid chained transitions.
         return null;
       case HookEventType.TaskCompleted:
         return TerminalStatus.TaskCompleted;
