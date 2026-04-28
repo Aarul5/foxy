@@ -426,6 +426,24 @@ function updateTrayMenu(): void {
                 checked: p.baselineMode === 20,
                 click: () => usageStore.setBaseline(20),
               },
+              {
+                label: "$25 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 25,
+                click: () => usageStore.setBaseline(25),
+              },
+              {
+                label: "$30 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 30,
+                click: () => usageStore.setBaseline(30),
+              },
+              {
+                label: "$35 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 35,
+                click: () => usageStore.setBaseline(35),
+              },
             ],
           },
         ];
