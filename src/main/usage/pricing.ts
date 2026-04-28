@@ -1,7 +1,7 @@
 /**
  * Model pricing lookup + tiered cost calculation.
  * Mirrors ccusage's packages/internal/src/pricing.ts logic.
- * Uses a bundled LiteLLM snapshot — no network calls at runtime.
+ * Data inlined from LiteLLM snapshot — no external file or network calls at runtime.
  */
 
 import type { UsageEntry } from "./types";
@@ -18,15 +18,131 @@ interface ModelPricing {
   maxInput?: number;
 }
 
-// ─── Snapshot ─────────────────────────────────────────────────────────────────
+// ─── Snapshot (LiteLLM Claude pricing, inlined to avoid JSON copy-to-dist) ───
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const PRICING_SNAPSHOT: Record<
-  string,
-  ModelPricing
-> = require("./pricing-data.json");
+const PRICING_SNAPSHOT: Record<string, ModelPricing> = {
+  "claude-3-haiku-20240307": {
+    input: 2.5e-7,
+    output: 1.25e-6,
+    cacheCreate: 3.125e-7,
+    cacheRead: 2.5e-8,
+    maxInput: 200_000,
+  },
+  "claude-3-5-haiku-20241022": {
+    input: 8e-7,
+    output: 4e-6,
+    cacheCreate: 1e-6,
+    cacheRead: 8e-8,
+    maxInput: 200_000,
+  },
+  "claude-haiku-4-5": {
+    input: 1e-6,
+    output: 5e-6,
+    cacheCreate: 1.25e-6,
+    cacheRead: 1e-7,
+    maxInput: 200_000,
+  },
+  "claude-haiku-4-5-20251001": {
+    input: 1e-6,
+    output: 5e-6,
+    cacheCreate: 1.25e-6,
+    cacheRead: 1e-7,
+    maxInput: 200_000,
+  },
+  "claude-3-opus-20240229": {
+    input: 1.5e-5,
+    output: 7.5e-5,
+    cacheCreate: 1.875e-5,
+    cacheRead: 1.5e-6,
+    maxInput: 200_000,
+  },
+  "claude-3-5-sonnet-20240620": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    maxInput: 200_000,
+  },
+  "claude-3-5-sonnet-20241022": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    maxInput: 200_000,
+  },
+  "claude-3-7-sonnet-20250219": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    maxInput: 200_000,
+  },
+  "claude-sonnet-4-20250514": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    inputAbove200k: 6e-6,
+    outputAbove200k: 2.25e-5,
+    maxInput: 1_000_000,
+  },
+  "claude-sonnet-4-5-20250929": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    inputAbove200k: 6e-6,
+    outputAbove200k: 2.25e-5,
+    maxInput: 200_000,
+  },
+  "claude-sonnet-4-6": {
+    input: 3e-6,
+    output: 1.5e-5,
+    cacheCreate: 3.75e-6,
+    cacheRead: 3e-7,
+    inputAbove200k: 6e-6,
+    outputAbove200k: 2.25e-5,
+    maxInput: 1_000_000,
+  },
+  "claude-opus-4-20250514": {
+    input: 1.5e-5,
+    output: 7.5e-5,
+    cacheCreate: 1.875e-5,
+    cacheRead: 1.5e-6,
+    maxInput: 200_000,
+  },
+  "claude-opus-4-1-20250514": {
+    input: 1.5e-5,
+    output: 7.5e-5,
+    cacheCreate: 1.875e-5,
+    cacheRead: 1.5e-6,
+    maxInput: 200_000,
+  },
+  "claude-opus-4-5-20251101": {
+    input: 5e-6,
+    output: 2.5e-5,
+    cacheCreate: 6.25e-6,
+    cacheRead: 5e-7,
+    maxInput: 200_000,
+  },
+  "claude-opus-4-6": {
+    input: 5e-6,
+    output: 2.5e-5,
+    cacheCreate: 6.25e-6,
+    cacheRead: 5e-7,
+    maxInput: 1_000_000,
+  },
+  "claude-opus-4-7": {
+    input: 5e-6,
+    output: 2.5e-5,
+    cacheCreate: 6.25e-6,
+    cacheRead: 5e-7,
+    maxInput: 1_000_000,
+  },
+};
 
-/** Normalise a model ID for lookup: lowercase, strip trailing version suffixes. */
+// ─── Lookup ───────────────────────────────────────────────────────────────────
+
 function normalise(id: string): string {
   return id.toLowerCase().trim();
 }
