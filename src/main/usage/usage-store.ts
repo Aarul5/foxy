@@ -23,9 +23,10 @@ import {
   filterRecentBlocks,
   calculateBurnRate,
   projectBlockUsage,
-  deriveAutoBaseline,
+  deriveAutoBaselineCost,
   etaToPercent,
 } from "./block-engine";
+import { calculateCost } from "./pricing";
 import { buildBreakdown } from "./aggregator";
 import {
   detectThresholdEvents,
@@ -73,7 +74,11 @@ class UsageStore {
     const { entries, fileStates, limitResetTime } = await loadAll(
       this.claudePaths,
     );
-    this.allEntries = entries;
+    // Compute costUSD for every entry (JSONL doesn't store it; we derive from pricing)
+    this.allEntries = entries.map((e) => ({
+      ...e,
+      costUSD: e.costUSD > 0 ? e.costUSD : calculateCost(e),
+    }));
     this.fileStates = fileStates;
     this.limitResetTime = limitResetTime;
 
@@ -149,7 +154,12 @@ class UsageStore {
       );
 
       if (newEntries.length > 0) {
-        this.allEntries.push(...newEntries);
+        // Compute costUSD for new entries before storing
+        const costed = newEntries.map((e) => ({
+          ...e,
+          costUSD: e.costUSD > 0 ? e.costUSD : calculateCost(e),
+        }));
+        this.allEntries.push(...costed);
         if (limitResetTime) {
           this.limitResetTime = Math.max(
             this.limitResetTime ?? 0,
@@ -181,11 +191,19 @@ class UsageStore {
     const recentBlocks = filterRecentBlocks(allBlocks);
     const activeBlock = getActiveBlock(recentBlocks);
 
-    // Baseline
-    const baseline =
-      p.baselineMode === "auto"
-        ? Math.max(deriveAutoBaseline(allBlocks), p.highestObservedBlock)
-        : p.baselineMode;
+    // ── Cost-based baseline (more accurate than token-based) ──────────────────
+    // Token counts are dominated by cache_creation tokens which inflate the
+    // baseline enormously. Using USD cost naturally weights all token types
+    // by their actual price, matching Anthropic's own cost-weighted limit.
+    const autoBaselineCost = deriveAutoBaselineCost(allBlocks);
+    const baselineCostUSD = (() => {
+      if (p.baselineMode === "auto") {
+        // Use the greater of: max prior block cost, or our highest ever observed
+        return Math.max(autoBaselineCost, p.highestObservedBlockCost);
+      }
+      // Manual mode: p.baselineMode is a USD amount (e.g. 5, 10, 20)
+      return p.baselineMode as number;
+    })();
 
     // Burn rate & projection (only for active block)
     const burnRate = activeBlock
@@ -195,22 +213,31 @@ class UsageStore {
       ? projectBlockUsage(activeBlock, burnRate, now)
       : null;
 
-    // Current block %
-    const currentTokens =
-      projection?.projectedTotalTokens ?? activeBlock?.totalTokens ?? 0;
-    const currentPercent = baseline > 0 ? (currentTokens / baseline) * 100 : 0;
+    // Current block cost (use projection if available, else actual)
+    const currentCost =
+      projection?.projectedTotalCost ?? activeBlock?.costUSD ?? 0;
+    const currentPercent =
+      baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
 
-    // Update highest observed for auto-baseline calibration
-    if (activeBlock && activeBlock.totalTokens > p.highestObservedBlock) {
+    // Track highest observed block cost for auto-baseline calibration
+    if (activeBlock && activeBlock.costUSD > p.highestObservedBlockCost) {
       usagePersistence.update({
-        highestObservedBlock: activeBlock.totalTokens,
+        highestObservedBlockCost: activeBlock.costUSD,
       });
     }
 
-    // ETA to 90%
-    const eta90 = activeBlock
-      ? etaToPercent(activeBlock, burnRate, baseline, 90, now)
-      : null;
+    // ETA to 90% — cost-based: how long until block.costUSD reaches 90% of budget
+    const eta90 = (() => {
+      if (!activeBlock || !burnRate || burnRate.costPerHour <= 0) return null;
+      const targetCost = baselineCostUSD * 0.9;
+      const currentCost = activeBlock.costUSD;
+      if (currentCost >= targetCost) return null;
+      const costPerMinute = burnRate.costPerHour / 60;
+      if (costPerMinute <= 0) return null;
+      const minutesNeeded = (targetCost - currentCost) / costPerMinute;
+      const eta = now + minutesNeeded * 60_000;
+      return eta < activeBlock.endTime ? eta : null;
+    })();
 
     // Breakdown (last 14 days)
     const cutoff14d = now - 14 * 24 * 60 * 60 * 1000;
@@ -242,7 +269,7 @@ class UsageStore {
       currentBlock: activeBlock,
       currentPercent: Math.round(currentPercent * 10) / 10,
       blockResetAt: activeBlock?.endTime ?? null,
-      baseline,
+      baselineCostUSD,
       burnRate,
       projection,
       etaTo90: eta90,
@@ -258,7 +285,13 @@ class UsageStore {
     this.state = newState;
 
     // Detect & fire threshold events
-    this.handleThresholds(activeBlock, currentPercent, burnRate, baseline, p);
+    this.handleThresholds(
+      activeBlock,
+      currentPercent,
+      burnRate,
+      baselineCostUSD,
+      p,
+    );
 
     // Emit to renderers
     this.broadcast(newState);

@@ -20,6 +20,7 @@ const DEFAULTS: UsagePersistenceData = {
   snoozeUntil: null,
   firedThresholds: {},
   highestObservedBlock: 0,
+  highestObservedBlockCost: 0,
   lastUsageLimitMessage: null,
 };
 
@@ -72,6 +73,14 @@ class UsagePersistence {
         const parsed = JSON.parse(raw) as Partial<UsagePersistenceData>;
         // Merge with defaults so new fields are populated after upgrades
         this.data = { ...DEFAULTS, ...parsed };
+        // Migration: old baselineMode was a token count (≥ 1000).
+        // New semantic is USD cost — reset stale token values to "auto".
+        if (
+          typeof this.data.baselineMode === "number" &&
+          this.data.baselineMode >= 1000
+        ) {
+          this.data.baselineMode = "auto";
+        }
       }
     } catch {
       // Corrupted file — start fresh

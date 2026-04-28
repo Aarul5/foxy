@@ -49,9 +49,9 @@ interface UsageState {
     totalTokens: number;
     costUSD: number;
   } | null;
-  currentPercent: number;
+  currentPercent: number; // cost-based: block.costUSD / baselineCostUSD * 100
   blockResetAt: number | null;
-  baseline: number;
+  baselineCostUSD: number; // USD cost = 100%
   burnRate: { tokensPerMinute: number; costPerHour: number } | null;
   projection: {
     projectedTotalTokens: number;
@@ -141,12 +141,21 @@ function OverviewTab({ state }: { state: UsageState }) {
   const {
     currentPercent,
     blockResetAt,
+    baselineCostUSD,
     burnRate,
     projection,
     etaTo90,
     usageLimitResetTime,
     breakdown,
   } = state;
+
+  const blockCost = state.currentBlock?.costUSD ?? 0;
+  const pctColor =
+    currentPercent >= 90
+      ? "#ef4444"
+      : currentPercent >= 75
+        ? "#f97316"
+        : "#facc15";
 
   return (
     <div className="tab-content">
@@ -158,7 +167,7 @@ function OverviewTab({ state }: { state: UsageState }) {
         </div>
       )}
 
-      {/* Block gauge */}
+      {/* Block gauge — cost-based */}
       <div className="card">
         <div className="card-header">
           <span className="card-title">5-hour block</span>
@@ -170,23 +179,22 @@ function OverviewTab({ state }: { state: UsageState }) {
         </div>
         <LedBar percent={currentPercent} height={8} />
         <div className="gauge-labels">
-          <span
-            className="pct-label"
-            style={{
-              color:
-                currentPercent >= 90
-                  ? "#ef4444"
-                  : currentPercent >= 75
-                    ? "#f97316"
-                    : "#facc15",
-            }}
-          >
+          <span className="pct-label" style={{ color: pctColor }}>
             {currentPercent.toFixed(1)}%
           </span>
           <span className="dim">
-            {fmt(state.currentBlock?.totalTokens ?? 0)} tokens ·{" "}
-            {fmtCost(state.currentBlock?.costUSD ?? 0)}
+            {fmtCost(blockCost)}
+            {baselineCostUSD > 0 && <> of {fmtCost(baselineCostUSD)} budget</>}
           </span>
+        </div>
+        <div className="cost-note">
+          {fmt(state.currentBlock?.totalTokens ?? 0)} tokens total
+          {baselineCostUSD === 0 && (
+            <span className="warn-note">
+              {" "}
+              · Set a baseline in Settings for accurate %
+            </span>
+          )}
         </div>
       </div>
 
@@ -196,17 +204,17 @@ function OverviewTab({ state }: { state: UsageState }) {
           <div className="card-title">Burn rate</div>
           <div className="stat-row">
             <StatItem
-              label="Tokens / min"
-              value={fmt(Math.round(burnRate.tokensPerMinute))}
-            />
-            <StatItem
               label="Cost / hour"
               value={fmtCost(burnRate.costPerHour)}
             />
+            <StatItem
+              label="Tokens / min"
+              value={fmt(Math.round(burnRate.tokensPerMinute))}
+            />
             {projection && (
               <StatItem
-                label="Projected total"
-                value={`${fmt(projection.projectedTotalTokens)} · ${fmtCost(projection.projectedTotalCost)}`}
+                label="Projected cost"
+                value={fmtCost(projection.projectedTotalCost)}
               />
             )}
           </div>
@@ -221,14 +229,14 @@ function OverviewTab({ state }: { state: UsageState }) {
         <div className="card-title">Last 14 days</div>
         <div className="stat-row">
           <StatItem
-            label="Total tokens"
-            value={fmt(breakdown.totals.totalTokens)}
+            label="Total cost"
+            value={fmtCost(breakdown.totals.costUSD)}
           />
           <StatItem label="Input" value={fmt(breakdown.totals.inputTokens)} />
           <StatItem label="Output" value={fmt(breakdown.totals.outputTokens)} />
           <StatItem
-            label="Total cost"
-            value={fmtCost(breakdown.totals.costUSD)}
+            label="Cached"
+            value={fmt(breakdown.totals.cacheReadTokens)}
           />
         </div>
       </div>
@@ -460,7 +468,11 @@ function SettingsTab() {
       </div>
 
       <div className="card">
-        <div className="card-title">Baseline (= 100%)</div>
+        <div className="card-title">5-hour budget baseline (= 100%)</div>
+        <div className="card-hint">
+          Sets the cost target for your 5-hour block. "Auto" learns from your
+          usage history. Pick a fixed amount if you know your plan limit.
+        </div>
         <div className="setting-row">
           <select
             className="sel-input"
@@ -471,11 +483,11 @@ function SettingsTab() {
               )
             }
           >
-            <option value="auto">Auto (max of prior blocks)</option>
-            <option value="200000">200k tokens</option>
-            <option value="500000">500k tokens</option>
-            <option value="1000000">1M tokens</option>
-            <option value="7000000">7M tokens</option>
+            <option value="auto">Auto (calibrates from usage history)</option>
+            <option value="2">$2 / block (light use)</option>
+            <option value="5">$5 / block (moderate)</option>
+            <option value="10">$10 / block (heavy)</option>
+            <option value="20">$20 / block (Claude Max)</option>
           </select>
         </div>
         <button className="btn-apply" onClick={applyBaseline}>

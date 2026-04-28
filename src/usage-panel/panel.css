@@ -483,6 +483,25 @@ body {
   color: #e2e8f0;
 }
 
+/* ─── Cost note (below gauge) ─── */
+.cost-note {
+  margin-top: 4px;
+  font-size: 10px;
+  color: #475569;
+}
+
+.warn-note {
+  color: #f97316;
+}
+
+/* ─── Card hint (settings description) ─── */
+.card-hint {
+  font-size: 10px;
+  color: #475569;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
 /* ─── Empty state ─── */
 .empty-state {
   padding: 32px 16px;

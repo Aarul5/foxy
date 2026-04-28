@@ -292,11 +292,29 @@ export function projectBlockUsage(
 /**
  * Derive the auto-baseline: max totalTokens of any non-active, non-gap block.
  * If no prior blocks exist, returns a reasonable default (200k).
+ * @deprecated Use deriveAutoBaselineCost for accurate percentage calculation.
  */
 export function deriveAutoBaseline(blocks: UsageBlock[]): number {
   const priorBlocks = blocks.filter((b) => !b.isActive && !b.isGap);
   if (priorBlocks.length === 0) return 200_000;
   return Math.max(...priorBlocks.map((b) => b.totalTokens));
+}
+
+/**
+ * Derive the cost-based auto-baseline: max costUSD of any non-active, non-gap block.
+ * Returns 0 when no prior cost data is available (caller should fall back or prompt user).
+ *
+ * This is more accurate than the token-based baseline because:
+ *  - Cache-creation tokens (huge numbers, cheap per token) don't inflate it
+ *  - Different model prices are naturally factored in
+ *  - Matches Anthropic's own cost-weighted limit tracking
+ */
+export function deriveAutoBaselineCost(blocks: UsageBlock[]): number {
+  const priorBlocks = blocks.filter(
+    (b) => !b.isActive && !b.isGap && b.costUSD > 0,
+  );
+  if (priorBlocks.length === 0) return 0;
+  return Math.max(...priorBlocks.map((b) => b.costUSD));
 }
 
 // ─── ETA calculation ──────────────────────────────────────────────────────────

@@ -82,9 +82,9 @@ export interface AggregatedBreakdown {
 
 export interface UsageState {
   currentBlock: UsageBlock | null;
-  currentPercent: number; // 0–100+ of baseline
+  currentPercent: number; // 0–100+, cost-based: block.costUSD / baselineCostUSD
   blockResetAt: number | null; // unix ms when block ends
-  baseline: number; // token count = 100%
+  baselineCostUSD: number; // USD cost that equals 100% (auto or manual)
   burnRate: BurnRate | null;
   projection: BlockProjection | null;
   etaTo90: number | null; // unix ms when 90% will be hit (null = no estimate)
@@ -97,14 +97,16 @@ export interface UsageState {
 }
 
 export interface UsagePersistenceData {
-  baselineMode: "auto" | number; // "auto" uses max of prior blocks
+  /** "auto" = calibrate from max cost of prior blocks; number = USD budget per 5-hour block */
+  baselineMode: "auto" | number;
   pollingEnabled: boolean;
   pollingIntervalActive: number; // seconds (default 30)
   pollingIntervalIdle: number; // seconds (default 120)
   quietHours: { enabled: boolean; from: string; to: string } | null; // "HH:MM" strings
   snoozeUntil: number | null; // unix ms
   firedThresholds: Record<string, Array<"50" | "75" | "90" | "predictive">>; // blockId → already-fired alerts
-  highestObservedBlock: number; // tokens — for auto-baseline calibration
+  highestObservedBlock: number; // tokens — legacy, kept for compat
+  highestObservedBlockCost: number; // USD — cost-based auto-baseline calibration
   lastUsageLimitMessage: { resetTime: number; seenAt: number } | null;
 }
 
