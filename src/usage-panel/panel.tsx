@@ -491,6 +491,9 @@ function SettingsTab() {
             <option value="25">$25 / block</option>
             <option value="30">$30 / block</option>
             <option value="35">$35 / block</option>
+            <option value="40">$40 / block</option>
+            <option value="45">$45 / block</option>
+            <option value="50">$50 / block</option>
           </select>
         </div>
         <button className="btn-apply" onClick={applyBaseline}>
