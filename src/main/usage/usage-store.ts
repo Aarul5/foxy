@@ -349,8 +349,9 @@ class UsageStore {
       minWidth: 360,
       minHeight: 400,
       title: "Notchy — Usage",
-      backgroundColor: "#0f0a1a",
+      backgroundColor: "#0f1117",
       webPreferences: {
+        // From dist/main/main/usage/ → up 3 levels → dist/ → preload.js
         preload: require("path").join(
           __dirname,
           "..",
@@ -360,6 +361,7 @@ class UsageStore {
         ),
         contextIsolation: true,
         nodeIntegration: false,
+        sandbox: false,
       },
       autoHideMenuBar: true,
     });
@@ -368,13 +370,13 @@ class UsageStore {
     if (isDev) {
       win.loadURL("http://localhost:5175"); // usage panel dev server port
     } else {
+      // From dist/main/main/usage/ → up 3 levels → dist/ → usage-panel/index.html
       win.loadFile(
         require("path").join(
           __dirname,
           "..",
           "..",
           "..",
-          "dist",
           "usage-panel",
           "index.html",
         ),

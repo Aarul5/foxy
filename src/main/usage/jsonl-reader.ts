@@ -49,51 +49,54 @@ interface DiscoveredFile {
   earliestTimestamp: number;
 }
 
-/** Recursively find all *.jsonl files under <claudePath>/projects/. */
+/**
+ * Find all *.jsonl files under <claudePath>/projects/.
+ *
+ * Claude Code's actual on-disk layout:
+ *   ~/.claude/projects/<projectKey>/<sessionUUID>.jsonl
+ *
+ * JSONL files live directly inside the project directory — there is no
+ * intermediate "session" subdirectory level.
+ */
 async function discoverFiles(claudePath: string): Promise<DiscoveredFile[]> {
   const projectsRoot = path.join(claudePath, "projects");
   const discovered: DiscoveredFile[] = [];
 
-  let projectDirs: string[];
+  let projectDirNames: string[];
   try {
-    projectDirs = (await fs.promises.readdir(projectsRoot)).map((d) =>
-      path.join(projectsRoot, d),
-    );
+    projectDirNames = await fs.promises.readdir(projectsRoot);
   } catch {
     return [];
   }
 
-  for (const projectDir of projectDirs) {
-    const projectKey = path.basename(projectDir);
-    let sessionDirs: string[];
+  for (const projectDirName of projectDirNames) {
+    const projectDir = path.join(projectsRoot, projectDirName);
+    const projectKey = projectDirName;
+
+    // Skip non-directories
     try {
-      sessionDirs = (await fs.promises.readdir(projectDir)).map((d) =>
-        path.join(projectDir, d),
-      );
+      const st = await fs.promises.stat(projectDir);
+      if (!st.isDirectory()) continue;
     } catch {
       continue;
     }
 
-    for (const sessionDir of sessionDirs) {
-      const sessionKey = path.basename(sessionDir);
-      let files: string[];
-      try {
-        files = (await fs.promises.readdir(sessionDir))
-          .filter((f) => f.endsWith(".jsonl"))
-          .map((f) => path.join(sessionDir, f));
-      } catch {
-        continue;
-      }
+    // JSONL files sit directly inside the project directory
+    let items: string[];
+    try {
+      items = await fs.promises.readdir(projectDir);
+    } catch {
+      continue;
+    }
 
-      for (const filePath of files) {
-        const earliestTimestamp = await getEarliestTimestamp(filePath);
-        discovered.push({
-          filePath,
-          projectKey,
-          sessionKey,
-          earliestTimestamp,
-        });
-      }
+    for (const item of items) {
+      if (!item.endsWith(".jsonl")) continue;
+
+      const filePath = path.join(projectDir, item);
+      // sessionKey = UUID filename without the .jsonl extension
+      const sessionKey = item.slice(0, -6);
+      const earliestTimestamp = await getEarliestTimestamp(filePath);
+      discovered.push({ filePath, projectKey, sessionKey, earliestTimestamp });
     }
   }
 
