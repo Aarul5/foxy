@@ -95,6 +95,8 @@ contextBridge.exposeInMainWorld("notchy", {
     ipcRenderer.send(IPC.USAGE_SET_QUIET_HOURS, enabled, from, to),
   snoozeUsage: () => ipcRenderer.send(IPC.USAGE_SNOOZE),
   clearUsageSnooze: () => ipcRenderer.send(IPC.USAGE_CLEAR_SNOOZE),
+  setUsageShow: (enabled: boolean) =>
+    ipcRenderer.send(IPC.USAGE_SET_SHOW, enabled),
   onUsageStateUpdated: (fn: (state: any) => void) => {
     const handler = (_e: any, state: any) => fn(state);
     ipcRenderer.on(IPC.USAGE_STATE_UPDATED, handler);

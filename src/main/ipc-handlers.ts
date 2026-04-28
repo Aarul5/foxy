@@ -173,4 +173,7 @@ export function registerIpcHandlers(): void {
 
   ipcMain.on(IPC.USAGE_SNOOZE, () => usageStore.snooze());
   ipcMain.on(IPC.USAGE_CLEAR_SNOOZE, () => usageStore.clearSnooze());
+  ipcMain.on(IPC.USAGE_SET_SHOW, (_e, enabled: boolean) =>
+    usageStore.setShowUsage(enabled),
+  );
 }

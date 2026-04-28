@@ -52,6 +52,7 @@ export const IPC = {
   USAGE_SET_QUIET_HOURS: "usage:set-quiet-hours",
   USAGE_SNOOZE: "usage:snooze",
   USAGE_CLEAR_SNOOZE: "usage:clear-snooze",
+  USAGE_SET_SHOW: "usage:set-show", // renderer → main (toggle show/hide)
   USAGE_THRESHOLD_EVENT: "usage:threshold-event", // main → renderer
   USAGE_WORRY_MODE: "usage:worry-mode", // main → renderer
 } as const;

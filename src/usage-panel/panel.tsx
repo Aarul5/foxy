@@ -62,6 +62,7 @@ interface UsageState {
   usageLimitResetTime: number | null;
   lastRefreshed: number;
   worryMode: boolean;
+  activeModel: string | null;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -408,6 +409,7 @@ function TimelineTab({ timeline }: { timeline: TimelinePoint[] }) {
 // ─── Settings tab ─────────────────────────────────────────────────────────────
 
 function SettingsTab() {
+  const [showUsage, setShowUsage] = useState(true);
   const [pollingEnabled, setPollingEnabled] = useState(true);
   const [activeInterval, setActiveInterval] = useState(30);
   const [idleInterval, setIdleInterval] = useState(120);
@@ -430,6 +432,21 @@ function SettingsTab() {
 
   return (
     <div className="tab-content settings-tab">
+      <div className="card">
+        <div className="card-title">Display</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={showUsage}
+            onChange={(e) => {
+              setShowUsage(e.target.checked);
+              window.notchy.setUsageShow(e.target.checked);
+            }}
+          />
+          Show usage meter in notch
+        </label>
+      </div>
+
       <div className="card">
         <div className="card-title">Polling</div>
         <label className="setting-row">

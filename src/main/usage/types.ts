@@ -94,9 +94,15 @@ export interface UsageState {
   lastRefreshed: number; // unix ms
   claudePathsFound: string[];
   worryMode: boolean; // currentPercent >= 90
+  /** Raw model string (e.g. "claude-sonnet-4-6") from the most recent JSONL
+   *  entry in the active block, non-null only while a session is Working/Waiting.
+   *  The renderer formats this for display. null = no active session. */
+  activeModel: string | null;
 }
 
 export interface UsagePersistenceData {
+  /** Whether to show the LED usage meter and model label in the notch overlay. */
+  showUsage: boolean;
   /** "auto" = calibrate from max cost of prior blocks; number = USD budget per 5-hour block */
   baselineMode: "auto" | number;
   pollingEnabled: boolean;

@@ -108,6 +108,7 @@ function MascotApp() {
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
+  const [activeModel, setActiveModel] = useState<string | null>(null);
   const [worryMode, setWorryMode] = useState(false);
 
   // Show loading video for 5 seconds on cold start only
@@ -169,10 +170,19 @@ function MascotApp() {
     window.notchy.getUsageState().then((s: any) => {
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
+      setActiveModel(s?.activeModel ?? null);
     });
     const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
+      // s === null means usage display was disabled — clear everything
+      if (s == null) {
+        setUsagePercent(null);
+        setActiveModel(null);
+        setWorryMode(false);
+        return;
+      }
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
+      setActiveModel(s?.activeModel ?? null);
     });
     const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
       setWorryMode(wm),
@@ -571,33 +581,71 @@ function MascotApp() {
         )}
       </div>
 
-      {/* Model label + LED usage meter */}
-      <div
-        className="mascot-model-label"
-        title={
-          usagePercent != null
-            ? `${mascotState.currentModel ?? "Claude"} · ${usagePercent.toFixed(1)}% of 5-hr block`
-            : (mascotState.currentModel ?? "")
-        }
-        onClick={
-          usagePercent != null
-            ? () => window.notchy.openUsagePanel()
-            : undefined
-        }
-        style={usagePercent != null ? { cursor: "pointer" } : undefined}
-      >
-        {usagePercent != null && <LedMeter percent={usagePercent} />}
-        <span>
-          {mascotState.currentModel ?? (usagePercent != null ? "Claude" : "")}
-          {usagePercent != null && (
-            <span className="led-meter-pct">
-              &nbsp;·&nbsp;{usagePercent.toFixed(0)}%
-            </span>
-          )}
-        </span>
-      </div>
+      {/* Model label + LED usage meter.
+          activeModel: actual model from the most-recent JSONL entry while a
+          session is Working/Waiting — authoritative, hides when all sessions idle.
+          Falls back to mascotState.currentModel (from ~/.claude/settings.json)
+          only when usage tracking hasn't provided a value yet. */}
+      {(usagePercent != null || activeModel != null) &&
+        (() => {
+          const modelDisplay = activeModel
+            ? formatModelName(activeModel)
+            : (mascotState.currentModel ?? "Claude");
+          return (
+            <div
+              className="mascot-model-label"
+              title={
+                usagePercent != null
+                  ? `${modelDisplay} · ${usagePercent.toFixed(1)}% of 5-hr block`
+                  : modelDisplay
+              }
+              onClick={
+                usagePercent != null
+                  ? () => window.notchy.openUsagePanel()
+                  : undefined
+              }
+              style={usagePercent != null ? { cursor: "pointer" } : undefined}
+            >
+              {usagePercent != null && <LedMeter percent={usagePercent} />}
+              <span>
+                {modelDisplay}
+                {usagePercent != null && (
+                  <span className="led-meter-pct">
+                    &nbsp;·&nbsp;{usagePercent.toFixed(0)}%
+                  </span>
+                )}
+              </span>
+            </div>
+          );
+        })()}
     </div>
   );
+}
+
+// ─── Model name formatter ─────────────────────────────────────────────────────
+
+/** Convert raw JSONL model strings to human-readable names.
+ *  e.g. "claude-sonnet-4-6-20250514" → "Claude Sonnet 4.6"
+ *       "claude-opus-4-7"            → "Claude Opus 4.7"
+ */
+function formatModelName(raw: string): string {
+  const lower = raw.toLowerCase();
+  // Quick aliases (CLI shorthand like "sonnet", "opus", "haiku")
+  const ALIASES: Record<string, string> = {
+    opus: "Claude Opus 4.7",
+    "opus[1m]": "Claude Opus 4.7",
+    sonnet: "Claude Sonnet 4.6",
+    haiku: "Claude Haiku 4.5",
+  };
+  if (ALIASES[lower]) return ALIASES[lower];
+  // Full model string: claude-<family>-<major>[-<minor>[-<date>]]
+  const m = lower.match(/claude[- ](opus|sonnet|haiku)[- ](\d+)[- ]?(\d*)/);
+  if (m) {
+    const [, family, major, minor] = m;
+    const ver = minor ? `${major}.${minor}` : major;
+    return `Claude ${family.charAt(0).toUpperCase() + family.slice(1)} ${ver}`;
+  }
+  return raw; // unknown model — show as-is
 }
 
 // ─── LED Meter component ─────────────────────────────────────────────────────

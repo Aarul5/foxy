@@ -383,6 +383,15 @@ function updateTrayMenu(): void {
           },
           { type: "separator" as const },
           {
+            label: p.showUsage ? "✓ Show usage meter" : "  Show usage meter",
+            type: "checkbox" as const,
+            checked: p.showUsage,
+            click: () => {
+              usageStore.setShowUsage(!p.showUsage);
+              updateTrayMenu();
+            },
+          },
+          {
             label: p.pollingEnabled ? "✓ Live polling" : "  Live polling",
             click: () => {
               usageStore.setPolling(!p.pollingEnabled);

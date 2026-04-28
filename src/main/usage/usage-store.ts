@@ -221,6 +221,31 @@ class UsageStore {
     const currentPercent =
       baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
 
+    // Active model — most recent model used in the current block, but only shown
+    // while at least one session is actively Working or WaitingForInput.
+    // This gives the renderer accurate per-session model info instead of the
+    // stale default read from ~/.claude/settings.json.
+    const hasActiveSession = sessionStore
+      .getSessions()
+      .some(
+        (s) =>
+          s.status === TerminalStatus.Working ||
+          s.status === TerminalStatus.WaitingForInput,
+      );
+    let activeModel: string | null = null;
+    if (hasActiveSession && activeBlock) {
+      // Walk back through block entries to find the most recent one with a model
+      const lastModelEntry = [...this.allEntries]
+        .filter(
+          (e) =>
+            e.timestamp >= activeBlock.startTime &&
+            e.timestamp < activeBlock.endTime &&
+            e.model,
+        )
+        .sort((a, b) => b.timestamp - a.timestamp)[0];
+      activeModel = lastModelEntry?.model ?? null;
+    }
+
     // ETA to 90% — cost-based: how long until block.costUSD reaches 90% of budget
     const eta90 = (() => {
       if (!activeBlock || !burnRate || burnRate.costPerHour <= 0) return null;
@@ -274,6 +299,7 @@ class UsageStore {
       lastRefreshed: now,
       claudePathsFound: this.claudePaths,
       worryMode,
+      activeModel,
     };
 
     const prevState = this.state;
@@ -428,10 +454,21 @@ class UsageStore {
   // ── IPC broadcast ───────────────────────────────────────────────────────────
 
   private broadcast(state: UsageState): void {
-    this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, state);
+    const p = usagePersistence.get();
+    // Only push to the notch overlay when usage display is enabled.
+    // The detail panel always receives updates regardless.
+    if (p.showUsage) {
+      this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, state);
+    }
     if (this.panelWin && !this.panelWin.isDestroyed()) {
       this.panelWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
     }
+  }
+
+  /** Clear usage display in the notch (sends null to wipe LED meter + model). */
+  private clearNotchDisplay(): void {
+    this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, null);
+    this.notchWin?.webContents.send(IPC.USAGE_WORRY_MODE, false);
   }
 
   // ── Settings mutations ──────────────────────────────────────────────────────
@@ -449,6 +486,16 @@ class UsageStore {
       ...(intervalIdle !== undefined && { pollingIntervalIdle: intervalIdle }),
     });
     this.startPolling();
+  }
+
+  setShowUsage(enabled: boolean): void {
+    usagePersistence.update({ showUsage: enabled });
+    if (!enabled) {
+      this.clearNotchDisplay();
+    } else if (this.state) {
+      // Re-push current state so the notch reflects immediately
+      this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, this.state);
+    }
   }
 
   setBaseline(mode: "auto" | number): void {

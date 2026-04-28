@@ -12,6 +12,7 @@ import type { UsagePersistenceData } from "./types";
 const FILENAME = "notchy-usage.json";
 
 const DEFAULTS: UsagePersistenceData = {
+  showUsage: true,
   baselineMode: "auto",
   pollingEnabled: true,
   pollingIntervalActive: 30, // seconds
