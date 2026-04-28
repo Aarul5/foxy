@@ -24,6 +24,7 @@ interface MascotState {
   isPlaying: boolean;
   nodeAssets?: MascotAssets;
   edgeAssets?: MascotAssets;
+  currentModel?: string;
 }
 
 interface PendingPermission {
@@ -95,7 +96,7 @@ function MascotApp() {
   const lastLoadingTs = parseInt(
     localStorage.getItem("notchy-loading-ts") || "0",
   );
-  const isColdStart = Date.now() - lastLoadingTs > 5 * 60 * 1000;
+  const isColdStart = Date.now() - lastLoadingTs > 4 * 60 * 60 * 1000;
   const [loadingDone, setLoadingDone] = useState(!isColdStart);
   // Double-buffered videos for smooth crossfade on edge changes.
   // One buffer holds the currently-visible video, the other is used to
@@ -215,6 +216,9 @@ function MascotApp() {
       pendingReadyHandler.current = null;
     }
 
+    // Skip debounce on fresh mount (prevEdgeId was null) — avoids static-image
+    // flash after window recreation. Debounce only matters for rapid edge churn.
+    const debounceMs = prevEdgeId.current === null ? 0 : 80;
     pendingEdgeTimer.current = setTimeout(() => {
       pendingEdgeTimer.current = null;
 
@@ -279,34 +283,32 @@ function MascotApp() {
         inactiveEl.src = url;
         inactiveEl.load();
       }
-    }, 80);
+    }, debounceMs);
 
     setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;
   }, [mascotState?.activeEdgeId, activeBuffer]);
 
-  // Drag handlers
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+  // Drag handlers — pointer capture guarantees pointerup fires even when the
+  // mouse is released outside the Electron window, preventing the listener
+  // accumulation bug that made movement speed grow on each drag.
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest(".speech-bubble")) return;
     e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { startX: e.screenX, startY: e.screenY };
+  }, []);
 
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!dragRef.current) return;
-      const dx = ev.screenX - dragRef.current.startX;
-      const dy = ev.screenY - dragRef.current.startY;
-      dragRef.current = { startX: ev.screenX, startY: ev.screenY };
-      window.notchy.mascotDragMove(dx, dy);
-    };
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (!dragRef.current) return;
+    const dx = e.screenX - dragRef.current.startX;
+    const dy = e.screenY - dragRef.current.startY;
+    dragRef.current = { startX: e.screenX, startY: e.screenY };
+    window.notchy.mascotDragMove(dx, dy);
+  }, []);
 
-    const handleMouseUp = () => {
-      dragRef.current = null;
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+  const handlePointerUp = useCallback(() => {
+    dragRef.current = null;
   }, []);
 
   // AUDIT: log ALL renderer state changes to console (piped to audit log via main process)
@@ -424,9 +426,14 @@ function MascotApp() {
 
   // Responsive bubble width from window size info
   const bubbleWidth = sizeInfo?.bubbleWidth || 200;
+  // Cap character width to 85% of the BASE window width so it doesn't grow
+  // when the window expands to accommodate the speech bubble.
+  const characterMaxWidth = sizeInfo
+    ? `${Math.round(sizeInfo.baseWidth * 0.85)}px`
+    : undefined;
 
   return (
-    <div className="mascot-app">
+    <div className="mascot-app" data-size={sizeInfo?.sizeKey}>
       {/* Speech bubble — above mascot */}
       {topPerm && (
         <SpeechBubble
@@ -457,8 +464,11 @@ function MascotApp() {
       {/* Mascot character */}
       <div
         className={`mascot-character ${hasAssets && !imgError ? "has-assets" : ""}`}
-        style={
-          !hasAssets || imgError
+        style={{
+          // Clamp to base width so the character doesn't grow when the window
+          // expands sideways to fit the speech bubble.
+          ...(characterMaxWidth ? { maxWidth: characterMaxWidth } : {}),
+          ...(!hasAssets || imgError
             ? {
                 background: `radial-gradient(circle at 30% 30%, ${color}40, ${color}15)`,
                 border: `2px solid ${color}50`,
@@ -468,9 +478,12 @@ function MascotApp() {
                     ? "shake 0.5s ease-in-out infinite"
                     : "none",
               }
-            : undefined
-        }
-        onMouseDown={handleMouseDown}
+            : {}),
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onClick={() => window.notchy?.mascotClicked()}
       >
         {/* Double-buffered videos — the inactive one preloads the next video
@@ -537,6 +550,12 @@ function MascotApp() {
           <div className="mascot-alert-ring" />
         )}
       </div>
+
+      {mascotState.currentModel && (
+        <div className="mascot-model-label" title={mascotState.currentModel}>
+          {mascotState.currentModel}
+        </div>
+      )}
     </div>
   );
 }

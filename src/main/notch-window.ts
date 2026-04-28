@@ -11,6 +11,7 @@ app.on("before-quit", () => {
 
 // Base mascot sizes (without bubble)
 const BASE_SIZES: Record<string, { width: number; height: number }> = {
+  XS: { width: 100, height: 150 },
   S: { width: 150, height: 220 },
   M: { width: 220, height: 320 },
   L: { width: 300, height: 420 },
@@ -19,6 +20,7 @@ const BASE_SIZES: Record<string, { width: number; height: number }> = {
 
 // Extra height added when speech bubble is visible
 const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
+  XS: 185,
   S: 170,
   M: 190,
   L: 200,
@@ -27,6 +29,7 @@ const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
 
 // Bubble width scales with overlay size
 const BUBBLE_WIDTH: Record<string, number> = {
+  XS: 120,
   S: 160,
   M: 200,
   L: 240,
@@ -51,7 +54,7 @@ export class NotchWindow {
    */
   private anchorPos: { x: number; y: number } | null = null;
 
-  create(): BrowserWindow {
+  create(hidden = false): BrowserWindow {
     this.currentSizeKey = settingsManager.get("overlaySize") || "M";
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
     const { width, height } = this.getEffectiveSize();
@@ -139,6 +142,7 @@ export class NotchWindow {
       focusable: true,
       hasShadow: false,
       roundedCorners: false,
+      show: !hidden,
       webPreferences: {
         preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
@@ -387,7 +391,12 @@ export class NotchWindow {
       ? BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M
       : 0;
     const bubbleW = BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
-    const effectiveWidth = Math.max(base.width, bubbleW + 20);
+    // Only expand width when the bubble is actually visible — keeps XS and S
+    // at their compact base widths when idle, preventing the mascot character
+    // from growing unexpectedly large due to the bubble's wider footprint.
+    const effectiveWidth = this.hasBubble
+      ? Math.max(base.width, bubbleW + 20)
+      : base.width;
     return {
       width: effectiveWidth,
       height: base.height + extraH,
@@ -413,7 +422,7 @@ export class NotchWindow {
     });
   }
 
-  private recreateWithCurrentState(): void {
+  private async recreateWithCurrentState(): Promise<void> {
     if (!this.window || this.window.isDestroyed()) {
       audit.log("WINDOW", "WARN", "recreate skipped: window null/destroyed");
       return;
@@ -424,13 +433,18 @@ export class NotchWindow {
     }
     this.isRecreating = true;
 
-    // Update anchor from current window position before destroying
+    // Update anchor from current window position before any async work
     this.updateAnchorFromWindow();
 
     const currentUrl = this.lastLoadUrl || this.window.webContents.getURL();
     const oldBounds = this.window.getBounds();
 
-    audit.window("recreateWithCurrentState START", {
+    // Keep old window visible during the load — remove close interception so
+    // it can be destroyed cleanly when we're ready to swap.
+    const oldWindow = this.window;
+    oldWindow.removeAllListeners("close");
+
+    audit.window("recreateWithCurrentState START (hidden)", {
       currentUrl,
       oldBounds,
       anchorPos: this.anchorPos,
@@ -438,34 +452,62 @@ export class NotchWindow {
       sizeKey: this.currentSizeKey,
     });
 
-    // Destroy old window
-    this.window.removeAllListeners("close");
-    this.window.destroy();
+    // Create new window hidden — old window stays visible while it loads.
+    // create() assigns to this.window, so null it first.
     this.window = null;
+    const newWin = this.create(true);
 
-    // Recreate — create() will use this.anchorPos and this.hasBubble
-    const newWin = this.create();
-    if (
-      currentUrl &&
-      (currentUrl.startsWith("http") || currentUrl.startsWith("file"))
-    ) {
-      audit.url("recreate → loadURL", { url: currentUrl });
-      newWin
-        .loadURL(currentUrl)
-        .then(() => {
-          audit.url("recreate → loadURL SUCCESS", { url: currentUrl });
-        })
-        .catch((err) => {
-          audit.urlError("recreate → loadURL FAILED", {
-            url: currentUrl,
-            error: err.message,
-          });
-        });
-    } else {
-      audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
-        currentUrl,
+    // Load URL and wait for first paint (ready-to-show), 3s timeout fallback
+    await new Promise<void>((resolve) => {
+      newWin.once("ready-to-show", () => {
+        audit.window("recreate: new window ready-to-show");
+        resolve();
       });
+      const fallback = setTimeout(() => {
+        audit.log(
+          "WINDOW",
+          "WARN",
+          "recreate: ready-to-show timeout — proceeding",
+        );
+        resolve();
+      }, 3000);
+      newWin.once("ready-to-show", () => clearTimeout(fallback));
+
+      if (
+        currentUrl &&
+        (currentUrl.startsWith("http") || currentUrl.startsWith("file"))
+      ) {
+        audit.url("recreate → loadURL (hidden)", { url: currentUrl });
+        newWin
+          .loadURL(currentUrl)
+          .then(() =>
+            audit.url("recreate → loadURL SUCCESS", { url: currentUrl }),
+          )
+          .catch((err) => {
+            audit.urlError("recreate → loadURL FAILED", {
+              url: currentUrl,
+              error: err.message,
+            });
+            resolve();
+          });
+      } else {
+        audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
+          currentUrl,
+        });
+        resolve();
+      }
+    });
+
+    // Atomic swap: destroy old (still visible), show new (already rendered).
+    // removeAllListeners() must come first — the 'closed' handler sets
+    // this.window = null, but this.window now points to the new window.
+    if (!oldWindow.isDestroyed()) {
+      oldWindow.removeAllListeners();
+      oldWindow.destroy();
     }
+    newWin.show();
+    newWin.setAlwaysOnTop(true, "floating");
+
     this.isRecreating = false;
     audit.window("recreateWithCurrentState DONE", {
       newBounds: newWin.getBounds(),

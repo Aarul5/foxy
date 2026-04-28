@@ -126,8 +126,19 @@ class SessionStore {
     // Update status based on event type
     const newStatus = this.eventToStatus(eventType);
     if (newStatus && session.status !== newStatus) {
-      session.status = newStatus;
-      session.hasStarted = true;
+      // SubagentStop and PostCompact are internal lifecycle events that fire
+      // AFTER the main session Stop (e.g. subagents finishing cleanup). They
+      // must not re-open a session that has already received Stop/SessionEnd,
+      // otherwise the mascot shows "Working" for minutes after the task is done.
+      const isInternalEvent =
+        eventType === HookEventType.SubagentStop ||
+        eventType === HookEventType.PostCompact;
+      if (isInternalEvent && session.status === TerminalStatus.Idle) {
+        // Late-arriving internal event after session stopped — skip promotion
+      } else {
+        session.status = newStatus;
+        session.hasStarted = true;
+      }
     }
 
     // Update cwd if provided and changed

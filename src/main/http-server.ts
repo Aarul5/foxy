@@ -17,6 +17,7 @@ export interface HookHttpServerEvents {
   ) => void;
   mascotInput: (name: string, value: boolean | number) => void;
   mascotInstall: (config: any) => void;
+  modelOverride: (data: { model: string | null; sessionId?: string }) => void;
 }
 
 class HookHttpServer extends EventEmitter {
@@ -97,6 +98,8 @@ class HookHttpServer extends EventEmitter {
       this.handleInput(req, res);
     } else if (method === "POST" && url === "/install") {
       this.handleInstall(req, res);
+    } else if (method === "POST" && url === "/model") {
+      this.handleModel(req, res);
     } else {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Not found" }));
@@ -198,6 +201,20 @@ class HookHttpServer extends EventEmitter {
           res.end(JSON.stringify({ status: "received" }));
         }
 
+        // Auto-detect model from hook event payload (future-proofing)
+        const rawModel = (raw as any).model;
+        if (rawModel) {
+          const modelStr =
+            typeof rawModel === "string"
+              ? rawModel
+              : rawModel.display_name || rawModel.id || null;
+          if (modelStr)
+            this.emit("modelOverride", {
+              model: modelStr,
+              sessionId: event.session_id,
+            });
+        }
+
         // Emit for all event types
         this.emit("hookEvent", event);
       } catch (err: any) {
@@ -218,6 +235,26 @@ class HookHttpServer extends EventEmitter {
       try {
         const { name, value } = JSON.parse(body);
         this.emit("mascotInput", name, value);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok" }));
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Invalid JSON" }));
+      }
+    });
+  }
+
+  private handleModel(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): void {
+    this.readBody(req, res, MAX_BODY_HOOK, (body) => {
+      try {
+        const { model, session_id } = JSON.parse(body);
+        this.emit("modelOverride", {
+          model: model ?? null,
+          sessionId: session_id,
+        });
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ status: "ok" }));
       } catch {

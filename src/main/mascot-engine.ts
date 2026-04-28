@@ -21,6 +21,7 @@ class MascotEngine {
   /** After a non-loop transition, suppress loop edge evaluation until this time.
    *  This lets the transition video play before the loop video takes over. */
   private transitionLockUntil = 0;
+  private currentModel: string | null = null;
   /** When true, tick() logs edge evaluation details */
   private diagnosticTick = false;
 
@@ -149,6 +150,12 @@ class MascotEngine {
     this.inputs["mouseOver"] = over;
   }
 
+  setCurrentModel(model: string | null): void {
+    if (this.currentModel === model) return;
+    this.currentModel = model;
+    this.emitState();
+  }
+
   incrementLoopCount(): void {
     this.loopCount++;
     this.inputs["loopCount"] = this.loopCount;
@@ -189,6 +196,7 @@ class MascotEngine {
       isPlaying: this.isPlaying,
       nodeAssets,
       edgeAssets,
+      currentModel: this.currentModel || undefined,
     };
   }
 

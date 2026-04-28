@@ -322,7 +322,7 @@ function updateTrayMenu(): void {
         },
         {
           label: "Overlay Size",
-          submenu: (["S", "M", "L", "XL"] as const).map((size) => ({
+          submenu: (["XS", "S", "M", "L", "XL"] as const).map((size) => ({
             label: size,
             type: "radio" as const,
             checked: settingsManager.get("overlaySize") === size,

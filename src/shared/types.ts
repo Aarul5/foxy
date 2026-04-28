@@ -206,6 +206,8 @@ export interface MascotState {
   nodeAssets?: MascotAssets;
   /** Active edge's transition assets for renderer */
   edgeAssets?: MascotAssets;
+  /** Display name of the model in use (from ~/.claude/settings.json) */
+  currentModel?: string;
 }
 
 /** Masko.ai export format types */
@@ -228,7 +230,7 @@ export interface MaskoCollection {
   items: MaskoItem[];
 }
 
-export type OverlaySize = "S" | "M" | "L" | "XL";
+export type OverlaySize = "XS" | "S" | "M" | "L" | "XL";
 
 export interface TerminalSession {
   id: string;

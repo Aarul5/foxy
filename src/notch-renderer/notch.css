@@ -152,6 +152,27 @@ body,
   vertical-align: middle;
 }
 
+/* ─── Model label — shown under the character ─── */
+.mascot-model-label {
+  margin-top: 3px;
+  margin-bottom: 4px;
+  padding: 2px 8px;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  max-width: 90%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  flex-shrink: 0;
+}
+
 /* ─── Alert pulse ring ─── */
 .mascot-alert-ring {
   position: absolute;
@@ -344,6 +365,54 @@ body,
   color: #9ca3af;
   text-align: center;
   margin-top: 6px;
+}
+
+/* ─── XS size overrides — tighter spacing for the compact footprint ─── */
+[data-size="XS"] .mascot-state-badge {
+  font-size: 8px;
+  padding: 2px 7px;
+  margin-top: 3px;
+}
+
+[data-size="XS"] .mascot-model-label {
+  font-size: 7px;
+  padding: 1px 6px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+  border-radius: 6px;
+}
+
+[data-size="XS"] .speech-bubble {
+  padding: 7px;
+  border-radius: 10px;
+  margin-bottom: 5px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-project {
+  font-size: 8px;
+  margin-bottom: 3px;
+  padding-bottom: 3px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-tool-badge {
+  font-size: 9px;
+  padding: 2px 6px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-preview {
+  font-size: 9px;
+  padding: 3px 5px;
+  margin-bottom: 5px;
+}
+
+[data-size="XS"] .speech-bubble .btn-allow,
+[data-size="XS"] .speech-bubble .btn-deny {
+  font-size: 10px;
+  padding: 4px 0;
+}
+
+[data-size="XS"] .speech-bubble .btn-always {
+  font-size: 8px;
 }
 
 /* ─── Animations ─── */

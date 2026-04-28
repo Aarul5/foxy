@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -27,6 +27,36 @@ import { mascotStore } from "./mascot-store";
 import { terminalFocus } from "./terminal-focus";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
+
+const MODEL_DISPLAY: Record<string, string> = {
+  opus: "Claude Opus 4.7",
+  "opus[1m]": "Claude Opus 4.7",
+  sonnet: "Claude Sonnet 4.6",
+  haiku: "Claude Haiku 4.5",
+};
+
+function formatModelName(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (MODEL_DISPLAY[lower]) return MODEL_DISPLAY[lower];
+  const m = lower.match(/claude[- ](opus|sonnet|haiku)[- ](\d+)[- ]?(\d*)/);
+  if (m) {
+    const [, family, major, minor] = m;
+    const ver = minor ? `${major}.${minor}` : major;
+    return `Claude ${family.charAt(0).toUpperCase() + family.slice(1)} ${ver}`;
+  }
+  return raw;
+}
+
+// Per-session model tracking (module-scope so initHookSystem can access it)
+const sessionModels = new Map<string, string>(); // hookSessionId → display name
+let defaultModel: string | null = null;
+
+function recomputeModel() {
+  const all = new Set<string>();
+  if (defaultModel) all.add(defaultModel);
+  for (const m of sessionModels.values()) all.add(m);
+  mascotEngine.setCurrentModel(all.size > 0 ? [...all].join(" · ") : null);
+}
 
 app.whenReady().then(() => {
   // Initialize audit logger first
@@ -177,6 +207,16 @@ app.whenReady().then(() => {
     sessionStore.cleanupStale();
   }, 30_000);
 
+  // Immediate cleanup when the system resumes from sleep/hibernate.
+  // Without this, sessions that were Working before sleep stay Working until
+  // the 30-second interval fires — making the mascot show "Working" on wake
+  // even when all Claude Code sessions finished long ago.
+  powerMonitor.on("resume", () => {
+    audit.appEvent("System resumed from sleep — running stale session cleanup");
+    permissionManager.cleanupExpired();
+    sessionStore.cleanupStale();
+  });
+
   // Mascot state → renderer
   mascotEngine.onChange((state) => {
     audit.mascot("Engine state changed → sending to renderer", {
@@ -196,19 +236,19 @@ app.whenReady().then(() => {
       ),
       nodeAssetPaths: state.nodeAssets
         ? {
-          localPath: state.nodeAssets.localPath || "(none)",
-          transparentImage: state.nodeAssets.transparentImage || "(none)",
-          image: state.nodeAssets.image || "(none)",
-        }
+            localPath: state.nodeAssets.localPath || "(none)",
+            transparentImage: state.nodeAssets.transparentImage || "(none)",
+            image: state.nodeAssets.image || "(none)",
+          }
         : "(no assets)",
       edgeAssetPaths: state.edgeAssets
         ? {
-          localVideoPath:
-            (state.edgeAssets as any).localVideoPath || "(none)",
-          transparentVideoWebm:
-            state.edgeAssets.transparentVideoWebm || "(none)",
-          video: state.edgeAssets.video || "(none)",
-        }
+            localVideoPath:
+              (state.edgeAssets as any).localVideoPath || "(none)",
+            transparentVideoWebm:
+              state.edgeAssets.transparentVideoWebm || "(none)",
+            video: state.edgeAssets.video || "(none)",
+          }
         : "(no assets)",
     });
     notchWindow.safeSend(IPC.MASCOT_STATE, state);
@@ -251,6 +291,26 @@ app.whenReady().then(() => {
   settingsManager.onChange((settings) => {
     notchWindow.safeSend(IPC.SETTINGS_CHANGED, settings);
   });
+
+  // Read default model from ~/.claude/settings.json, watch for changes
+  const claudeSettingsPath = path.join(
+    process.env.USERPROFILE || process.env.HOME || "",
+    ".claude",
+    "settings.json",
+  );
+  function applyClaudeModel() {
+    try {
+      const raw = fs.readFileSync(claudeSettingsPath, "utf-8");
+      const parsed = JSON.parse(raw);
+      const model = parsed.model as string | undefined;
+      defaultModel = model ? formatModelName(model) : null;
+      recomputeModel();
+    } catch {
+      // Settings file missing or unreadable
+    }
+  }
+  applyClaudeModel();
+  fs.watchFile(claudeSettingsPath, { interval: 5000 }, applyClaudeModel);
 
   // Hook system
   audit.appEvent("Initializing hook system");
@@ -416,6 +476,11 @@ async function initHookSystem(): Promise<void> {
       // This updates session status and triggers sessionStore.onChange → mascot engine
       if (event.session_id) {
         sessionStore.processHookEvent(event);
+        // When a session ends, clear its explicit model override
+        if (eventType === HookEventType.SessionEnd) {
+          sessionModels.delete(event.session_id);
+          recomputeModel();
+        }
       }
 
       // Notification store + mascot event trigger
@@ -505,6 +570,26 @@ async function initHookSystem(): Promise<void> {
       "mascotInput",
       (name: string, value: boolean | number) => {
         mascotEngine.setInput(name, value);
+      },
+    );
+
+    // Model override from /model endpoint or hook event auto-detection
+    hookHttpServer.on(
+      "modelOverride",
+      ({ model, sessionId }: { model: string | null; sessionId?: string }) => {
+        const display = model ? formatModelName(model) : null;
+        if (sessionId) {
+          if (display) {
+            sessionModels.set(sessionId, display);
+          } else {
+            sessionModels.delete(sessionId);
+          }
+        } else {
+          // No session_id: treat as global default override
+          defaultModel = display;
+        }
+        recomputeModel();
+        audit.hook("modelOverride", { model, sessionId, display });
       },
     );
 
