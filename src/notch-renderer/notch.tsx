@@ -107,6 +107,8 @@ function MascotApp() {
   const [activeBuffer, setActiveBuffer] = useState<"A" | "B">("A");
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+  const [usagePercent, setUsagePercent] = useState<number | null>(null);
+  const [worryMode, setWorryMode] = useState(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -163,10 +165,25 @@ function MascotApp() {
       },
     );
 
+    // Usage tracking
+    window.notchy.getUsageState().then((s: any) => {
+      if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
+      if (s?.worryMode != null) setWorryMode(s.worryMode);
+    });
+    const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
+      if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
+      if (s?.worryMode != null) setWorryMode(s.worryMode);
+    });
+    const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
+      setWorryMode(wm),
+    );
+
     return () => {
       unsubMascot();
       unsubPerm();
       unsubSettings();
+      unsubUsage();
+      unsubWorry();
     };
   }, []);
 
@@ -433,7 +450,10 @@ function MascotApp() {
     : undefined;
 
   return (
-    <div className="mascot-app" data-size={sizeInfo?.sizeKey}>
+    <div
+      className={`mascot-app${worryMode ? " worry-mode" : ""}`}
+      data-size={sizeInfo?.sizeKey}
+    >
       {/* Speech bubble — above mascot */}
       {topPerm && (
         <SpeechBubble
@@ -551,11 +571,59 @@ function MascotApp() {
         )}
       </div>
 
-      {mascotState.currentModel && (
-        <div className="mascot-model-label" title={mascotState.currentModel}>
-          {mascotState.currentModel}
-        </div>
-      )}
+      {/* Model label + LED usage meter */}
+      <div
+        className="mascot-model-label"
+        title={
+          usagePercent != null
+            ? `${mascotState.currentModel ?? "Claude"} · ${usagePercent.toFixed(1)}% of 5-hr block`
+            : (mascotState.currentModel ?? "")
+        }
+        onClick={
+          usagePercent != null
+            ? () => window.notchy.openUsagePanel()
+            : undefined
+        }
+        style={usagePercent != null ? { cursor: "pointer" } : undefined}
+      >
+        {usagePercent != null && <LedMeter percent={usagePercent} />}
+        <span>
+          {mascotState.currentModel ?? (usagePercent != null ? "Claude" : "")}
+          {usagePercent != null && (
+            <span className="led-meter-pct">
+              &nbsp;·&nbsp;{usagePercent.toFixed(0)}%
+            </span>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ─── LED Meter component ─────────────────────────────────────────────────────
+
+function LedMeter({ percent }: { percent: number }) {
+  const SEGMENTS = 10;
+  const filled = Math.min(SEGMENTS, Math.round((percent / 100) * SEGMENTS));
+
+  const segmentColor = (i: number): string => {
+    // i is 0-indexed from left
+    const position = (i + 1) / SEGMENTS; // 0.1 → 1.0
+    if (position <= 0.5) return "var(--led-green, #22c55e)";
+    if (position <= 0.7) return "var(--led-yellow, #facc15)";
+    if (position <= 0.85) return "var(--led-orange, #f97316)";
+    return "var(--led-red, #ef4444)";
+  };
+
+  return (
+    <div className="led-meter">
+      {Array.from({ length: SEGMENTS }, (_, i) => (
+        <span
+          key={i}
+          className="led-segment"
+          style={i < filled ? { background: segmentColor(i) } : undefined}
+        />
+      ))}
     </div>
   );
 }

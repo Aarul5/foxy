@@ -8,6 +8,7 @@ import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
 import { mascotStore } from "./mascot-store";
 import { notchWindow } from "./notch-window";
+import { usageStore } from "./usage/usage-store";
 
 export function registerIpcHandlers(): void {
   // --- Window size info ---
@@ -17,7 +18,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());
 
   ipcMain.on(IPC.SETTINGS_SET, (_e, key: string, value: unknown) => {
-    settingsManager.set(key as keyof typeof settingsManager extends never ? string : any, value as any);
+    settingsManager.set(
+      key as keyof typeof settingsManager extends never ? string : any,
+      value as any,
+    );
   });
 
   // --- Hooks ---
@@ -138,4 +142,35 @@ export function registerIpcHandlers(): void {
     if (removed) mascotEngine.loadConfig(mascotStore.getActiveMascot());
     return { success: removed };
   });
+
+  // --- Usage tracking ---
+  ipcMain.handle(IPC.USAGE_GET_STATE, () => usageStore.getState());
+
+  ipcMain.handle(IPC.USAGE_REFRESH, async () => {
+    await usageStore.refresh();
+    return usageStore.getState();
+  });
+
+  ipcMain.on(IPC.USAGE_OPEN_PANEL, () => usageStore.openPanel());
+
+  ipcMain.on(
+    IPC.USAGE_SET_POLLING,
+    (_e, enabled: boolean, intervalActive?: number, intervalIdle?: number) => {
+      usageStore.setPolling(enabled, intervalActive, intervalIdle);
+    },
+  );
+
+  ipcMain.on(IPC.USAGE_SET_BASELINE, (_e, mode: "auto" | number) => {
+    usageStore.setBaseline(mode);
+  });
+
+  ipcMain.on(
+    IPC.USAGE_SET_QUIET_HOURS,
+    (_e, enabled: boolean, from?: string, to?: string) => {
+      usageStore.setQuietHours(enabled, from, to);
+    },
+  );
+
+  ipcMain.on(IPC.USAGE_SNOOZE, () => usageStore.snooze());
+  ipcMain.on(IPC.USAGE_CLEAR_SNOOZE, () => usageStore.clearSnooze());
 }

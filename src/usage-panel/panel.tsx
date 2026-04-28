@@ -1,0 +1,632 @@
+import { useState, useEffect, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import "./panel.css";
+
+// ─── Types (mirrored from main/usage/types.ts — no shared import across renderer boundary) ──
+
+interface TokenCounts {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  costUSD: number;
+}
+
+interface ProjectBreakdown extends TokenCounts {
+  projectKey: string;
+  projectName: string;
+}
+
+interface ModelBreakdown extends TokenCounts {
+  model: string;
+  displayName: string;
+}
+
+interface ToolBreakdown {
+  toolName: string;
+  callCount: number;
+}
+
+interface TimelinePoint extends TokenCounts {
+  date: string;
+}
+
+interface AggregatedBreakdown {
+  projects: ProjectBreakdown[];
+  models: ModelBreakdown[];
+  tools: ToolBreakdown[];
+  cacheEffectiveness: number;
+  timeline: TimelinePoint[];
+  totals: TokenCounts;
+}
+
+interface UsageState {
+  currentBlock: {
+    id: string;
+    startTime: number;
+    endTime: number;
+    totalTokens: number;
+    costUSD: number;
+  } | null;
+  currentPercent: number;
+  blockResetAt: number | null;
+  baseline: number;
+  burnRate: { tokensPerMinute: number; costPerHour: number } | null;
+  projection: {
+    projectedTotalTokens: number;
+    projectedTotalCost: number;
+  } | null;
+  etaTo90: number | null;
+  breakdown: AggregatedBreakdown;
+  usageLimitResetTime: number | null;
+  lastRefreshed: number;
+  worryMode: boolean;
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function fmt(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function fmtCost(usd: number): string {
+  if (usd < 0.01) return "<$0.01";
+  return `$${usd.toFixed(2)}`;
+}
+
+function fmtCountdown(targetMs: number): string {
+  const diff = targetMs - Date.now();
+  if (diff <= 0) return "now";
+  const totalMins = Math.ceil(diff / 60_000);
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function fmtTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+// ─── LED Bar ──────────────────────────────────────────────────────────────────
+
+function LedBar({ percent, height = 6 }: { percent: number; height?: number }) {
+  const clamped = Math.min(100, percent);
+  const color =
+    clamped >= 90
+      ? "#ef4444"
+      : clamped >= 75
+        ? "#f97316"
+        : clamped >= 50
+          ? "#facc15"
+          : "#22c55e";
+  return (
+    <div className="led-bar-track" style={{ height }}>
+      <div
+        className="led-bar-fill"
+        style={{ width: `${clamped}%`, background: color }}
+      />
+    </div>
+  );
+}
+
+// ─── Tabs ─────────────────────────────────────────────────────────────────────
+
+type Tab =
+  | "overview"
+  | "projects"
+  | "models"
+  | "cache"
+  | "tools"
+  | "timeline"
+  | "settings";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "projects", label: "Projects" },
+  { id: "models", label: "Models" },
+  { id: "cache", label: "Cache" },
+  { id: "tools", label: "Tools" },
+  { id: "timeline", label: "Timeline" },
+  { id: "settings", label: "Settings" },
+];
+
+// ─── Overview tab ─────────────────────────────────────────────────────────────
+
+function OverviewTab({ state }: { state: UsageState }) {
+  const {
+    currentPercent,
+    blockResetAt,
+    burnRate,
+    projection,
+    etaTo90,
+    usageLimitResetTime,
+    breakdown,
+  } = state;
+
+  return (
+    <div className="tab-content">
+      {/* Limit reached banner */}
+      {usageLimitResetTime && usageLimitResetTime > Date.now() && (
+        <div className="banner banner-error">
+          🔴 Usage limit reached — resets in {fmtCountdown(usageLimitResetTime)}{" "}
+          ({fmtTime(usageLimitResetTime)})
+        </div>
+      )}
+
+      {/* Block gauge */}
+      <div className="card">
+        <div className="card-header">
+          <span className="card-title">5-hour block</span>
+          <span className="card-subtitle">
+            {blockResetAt
+              ? `resets in ${fmtCountdown(blockResetAt)}`
+              : "no active block"}
+          </span>
+        </div>
+        <LedBar percent={currentPercent} height={8} />
+        <div className="gauge-labels">
+          <span
+            className="pct-label"
+            style={{
+              color:
+                currentPercent >= 90
+                  ? "#ef4444"
+                  : currentPercent >= 75
+                    ? "#f97316"
+                    : "#facc15",
+            }}
+          >
+            {currentPercent.toFixed(1)}%
+          </span>
+          <span className="dim">
+            {fmt(state.currentBlock?.totalTokens ?? 0)} tokens ·{" "}
+            {fmtCost(state.currentBlock?.costUSD ?? 0)}
+          </span>
+        </div>
+      </div>
+
+      {/* Burn rate + projection */}
+      {burnRate && (
+        <div className="card">
+          <div className="card-title">Burn rate</div>
+          <div className="stat-row">
+            <StatItem
+              label="Tokens / min"
+              value={fmt(Math.round(burnRate.tokensPerMinute))}
+            />
+            <StatItem
+              label="Cost / hour"
+              value={fmtCost(burnRate.costPerHour)}
+            />
+            {projection && (
+              <StatItem
+                label="Projected total"
+                value={`${fmt(projection.projectedTotalTokens)} · ${fmtCost(projection.projectedTotalCost)}`}
+              />
+            )}
+          </div>
+          {etaTo90 && etaTo90 > Date.now() && (
+            <div className="eta-row">⏱ 90% in ~{fmtCountdown(etaTo90)}</div>
+          )}
+        </div>
+      )}
+
+      {/* 14-day totals */}
+      <div className="card">
+        <div className="card-title">Last 14 days</div>
+        <div className="stat-row">
+          <StatItem
+            label="Total tokens"
+            value={fmt(breakdown.totals.totalTokens)}
+          />
+          <StatItem label="Input" value={fmt(breakdown.totals.inputTokens)} />
+          <StatItem label="Output" value={fmt(breakdown.totals.outputTokens)} />
+          <StatItem
+            label="Total cost"
+            value={fmtCost(breakdown.totals.costUSD)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="stat-item">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">{value}</div>
+    </div>
+  );
+}
+
+// ─── Projects tab ─────────────────────────────────────────────────────────────
+
+function ProjectsTab({ projects }: { projects: ProjectBreakdown[] }) {
+  if (projects.length === 0)
+    return <EmptyState message="No project data yet" />;
+  const max = projects[0]?.totalTokens ?? 1;
+  return (
+    <div className="tab-content">
+      {projects.map((p) => (
+        <div key={p.projectKey} className="row-item">
+          <div className="row-header">
+            <span className="row-name" title={p.projectKey}>
+              {p.projectName}
+            </span>
+            <span className="row-meta">
+              {fmt(p.totalTokens)} · {fmtCost(p.costUSD)}
+            </span>
+          </div>
+          <LedBar percent={(p.totalTokens / max) * 100} height={4} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Models tab ───────────────────────────────────────────────────────────────
+
+function ModelsTab({ models }: { models: ModelBreakdown[] }) {
+  if (models.length === 0) return <EmptyState message="No model data yet" />;
+  const max = models[0]?.totalTokens ?? 1;
+  return (
+    <div className="tab-content">
+      {models.map((m) => (
+        <div key={m.model} className="row-item">
+          <div className="row-header">
+            <span className="row-name">{m.displayName}</span>
+            <span className="row-meta">
+              {fmt(m.totalTokens)} · {fmtCost(m.costUSD)}
+            </span>
+          </div>
+          <LedBar percent={(m.totalTokens / max) * 100} height={4} />
+          <div className="token-split">
+            <span>↑ {fmt(m.inputTokens)} in</span>
+            <span>↓ {fmt(m.outputTokens)} out</span>
+            <span>📦 {fmt(m.cacheReadTokens)} cached</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Cache tab ────────────────────────────────────────────────────────────────
+
+function CacheTab({ breakdown }: { breakdown: AggregatedBreakdown }) {
+  const eff = breakdown.cacheEffectiveness;
+  const { cacheReadTokens, cacheCreationTokens, inputTokens, totalTokens } =
+    breakdown.totals;
+  const savedTokens = cacheReadTokens; // reads avoided re-sending
+  const effPct = (eff * 100).toFixed(1);
+
+  return (
+    <div className="tab-content">
+      <div className="card">
+        <div className="card-header">
+          <span className="card-title">Cache effectiveness</span>
+          <span className="card-subtitle">{effPct}%</span>
+        </div>
+        <LedBar percent={eff * 100} height={8} />
+        <div className="dim" style={{ marginTop: 6, fontSize: 11 }}>
+          {effPct}% of input tokens served from cache
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-title">Cache stats (14 days)</div>
+        <div className="stat-row">
+          <StatItem label="Cache reads" value={fmt(cacheReadTokens)} />
+          <StatItem label="Cache writes" value={fmt(cacheCreationTokens)} />
+          <StatItem label="Direct input" value={fmt(inputTokens)} />
+          <StatItem label="Tokens saved" value={fmt(savedTokens)} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Tools tab ────────────────────────────────────────────────────────────────
+
+function ToolsTab({ tools }: { tools: ToolBreakdown[] }) {
+  if (tools.length === 0)
+    return (
+      <EmptyState message="No tool data yet — tool calls are tracked from new sessions" />
+    );
+  const max = tools[0]?.callCount ?? 1;
+  return (
+    <div className="tab-content">
+      {tools.map((t) => (
+        <div key={t.toolName} className="row-item">
+          <div className="row-header">
+            <span className="row-name mono">{t.toolName}</span>
+            <span className="row-meta">{t.callCount} calls</span>
+          </div>
+          <LedBar percent={(t.callCount / max) * 100} height={4} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Timeline tab ─────────────────────────────────────────────────────────────
+
+function TimelineTab({ timeline }: { timeline: TimelinePoint[] }) {
+  if (timeline.length === 0)
+    return <EmptyState message="No timeline data yet" />;
+  const maxTokens = Math.max(...timeline.map((t) => t.totalTokens), 1);
+  return (
+    <div className="tab-content">
+      <div className="card">
+        <div className="card-title">Daily token usage (last 14 days)</div>
+        <div className="sparkline">
+          {timeline.map((point) => {
+            const pct = (point.totalTokens / maxTokens) * 100;
+            return (
+              <div
+                key={point.date}
+                className="spark-col"
+                title={`${point.date}: ${fmt(point.totalTokens)} tokens · ${fmtCost(point.costUSD)}`}
+              >
+                <div
+                  className="spark-bar"
+                  style={{ height: `${Math.max(4, pct)}%` }}
+                />
+                <div className="spark-date">{point.date.slice(5)}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-title">Daily breakdown</div>
+        {[...timeline].reverse().map((point) => (
+          <div key={point.date} className="day-row">
+            <span className="day-date">{point.date}</span>
+            <span className="day-tokens">{fmt(point.totalTokens)}</span>
+            <span className="day-cost dim">{fmtCost(point.costUSD)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Settings tab ─────────────────────────────────────────────────────────────
+
+function SettingsTab() {
+  const [pollingEnabled, setPollingEnabled] = useState(true);
+  const [activeInterval, setActiveInterval] = useState(30);
+  const [idleInterval, setIdleInterval] = useState(120);
+  const [baselineMode, setBaselineMode] = useState<"auto" | number>("auto");
+  const [quietEnabled, setQuietEnabled] = useState(false);
+  const [quietFrom, setQuietFrom] = useState("22:00");
+  const [quietTo, setQuietTo] = useState("09:00");
+
+  const applyPolling = () => {
+    window.notchy.setUsagePolling(pollingEnabled, activeInterval, idleInterval);
+  };
+
+  const applyBaseline = () => {
+    window.notchy.setUsageBaseline(baselineMode);
+  };
+
+  const applyQuietHours = () => {
+    window.notchy.setUsageQuietHours(quietEnabled, quietFrom, quietTo);
+  };
+
+  return (
+    <div className="tab-content settings-tab">
+      <div className="card">
+        <div className="card-title">Polling</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={pollingEnabled}
+            onChange={(e) => setPollingEnabled(e.target.checked)}
+          />
+          Enable live polling
+        </label>
+        <div className="setting-row">
+          <label>Active interval (s)</label>
+          <input
+            type="number"
+            className="num-input"
+            value={activeInterval}
+            min={10}
+            max={300}
+            onChange={(e) => setActiveInterval(Number(e.target.value))}
+          />
+        </div>
+        <div className="setting-row">
+          <label>Idle interval (s)</label>
+          <input
+            type="number"
+            className="num-input"
+            value={idleInterval}
+            min={30}
+            max={600}
+            onChange={(e) => setIdleInterval(Number(e.target.value))}
+          />
+        </div>
+        <button className="btn-apply" onClick={applyPolling}>
+          Apply
+        </button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Baseline (= 100%)</div>
+        <div className="setting-row">
+          <select
+            className="sel-input"
+            value={String(baselineMode)}
+            onChange={(e) =>
+              setBaselineMode(
+                e.target.value === "auto" ? "auto" : Number(e.target.value),
+              )
+            }
+          >
+            <option value="auto">Auto (max of prior blocks)</option>
+            <option value="200000">200k tokens</option>
+            <option value="500000">500k tokens</option>
+            <option value="1000000">1M tokens</option>
+            <option value="7000000">7M tokens</option>
+          </select>
+        </div>
+        <button className="btn-apply" onClick={applyBaseline}>
+          Apply
+        </button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Quiet hours (no notifications)</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={quietEnabled}
+            onChange={(e) => setQuietEnabled(e.target.checked)}
+          />
+          Enable quiet hours
+        </label>
+        <div className="setting-row">
+          <label>From</label>
+          <input
+            type="time"
+            className="time-input"
+            value={quietFrom}
+            onChange={(e) => setQuietFrom(e.target.value)}
+          />
+          <label>To</label>
+          <input
+            type="time"
+            className="time-input"
+            value={quietTo}
+            onChange={(e) => setQuietTo(e.target.value)}
+          />
+        </div>
+        <button className="btn-apply" onClick={applyQuietHours}>
+          Apply
+        </button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Alerts</div>
+        <button
+          className="btn-secondary"
+          onClick={() => window.notchy.snoozeUsage()}
+        >
+          Snooze alerts 1 hour
+        </button>
+        <button
+          className="btn-secondary"
+          style={{ marginLeft: 8 }}
+          onClick={() => window.notchy.clearUsageSnooze()}
+        >
+          Clear snooze
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Shared ───────────────────────────────────────────────────────────────────
+
+function EmptyState({ message }: { message: string }) {
+  return <div className="empty-state">{message}</div>;
+}
+
+// ─── App ──────────────────────────────────────────────────────────────────────
+
+function App() {
+  const [state, setState] = useState<UsageState | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>("overview");
+  const [lastRefreshed, setLastRefreshed] = useState<number | null>(null);
+
+  const refresh = useCallback(async () => {
+    const s = await window.notchy.refreshUsage();
+    if (s) {
+      setState(s);
+      setLastRefreshed(Date.now());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!window.notchy) return;
+
+    window.notchy.getUsageState().then((s: UsageState | null) => {
+      if (s) {
+        setState(s);
+        setLastRefreshed(s.lastRefreshed);
+      }
+    });
+
+    const unsub = window.notchy.onUsageStateUpdated((s: UsageState) => {
+      setState(s);
+      setLastRefreshed(s.lastRefreshed);
+    });
+
+    return unsub;
+  }, []);
+
+  return (
+    <div className="app">
+      <header className="app-header">
+        <div className="header-left">
+          <span className="header-title">Usage</span>
+          {state?.blockResetAt && (
+            <span className="header-subtitle">
+              block resets in {fmtCountdown(state.blockResetAt)}
+            </span>
+          )}
+        </div>
+        <button className="btn-refresh" onClick={refresh} title="Refresh now">
+          ↻
+        </button>
+      </header>
+
+      <nav className="tab-bar">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            className={`tab-btn${activeTab === t.id ? " active" : ""}`}
+            onClick={() => setActiveTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="tab-body">
+        {!state ? (
+          <EmptyState message="Loading usage data…" />
+        ) : activeTab === "overview" ? (
+          <OverviewTab state={state} />
+        ) : activeTab === "projects" ? (
+          <ProjectsTab projects={state.breakdown.projects} />
+        ) : activeTab === "models" ? (
+          <ModelsTab models={state.breakdown.models} />
+        ) : activeTab === "cache" ? (
+          <CacheTab breakdown={state.breakdown} />
+        ) : activeTab === "tools" ? (
+          <ToolsTab tools={state.breakdown.tools} />
+        ) : activeTab === "timeline" ? (
+          <TimelineTab timeline={state.breakdown.timeline} />
+        ) : (
+          <SettingsTab />
+        )}
+      </main>
+
+      {lastRefreshed && (
+        <footer className="app-footer">Updated {fmtTime(lastRefreshed)}</footer>
+      )}
+    </div>
+  );
+}
+
+const root = createRoot(document.getElementById("root")!);
+root.render(<App />);

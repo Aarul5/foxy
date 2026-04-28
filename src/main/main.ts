@@ -27,6 +27,7 @@ import { mascotStore } from "./mascot-store";
 import { terminalFocus } from "./terminal-focus";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
+import { usageStore } from "./usage/usage-store";
 
 const MODEL_DISPLAY: Record<string, string> = {
   opus: "Claude Opus 4.7",
@@ -316,9 +317,21 @@ app.whenReady().then(() => {
   audit.appEvent("Initializing hook system");
   initHookSystem();
 
+  // Usage tracking — initialise after notchWindow exists so usageStore can push IPC
+  const win = notchWindow.getWindow();
+  if (win) {
+    usageStore.init(win).catch((err) => {
+      audit.appError("UsageStore init failed", { error: String(err) });
+    });
+  }
+
+  // Restart usage polling when session activity changes (active ↔ idle rate switch)
+  sessionStore.onChange(() => usageStore.restartPolling());
+
   // Cleanup on quit
   app.on("before-quit", () => {
     audit.appEvent("before-quit fired — cleaning up");
+    usageStore.destroy();
     destroyTray();
     allowSleep();
     unregisterGlobalShortcuts();

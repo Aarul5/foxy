@@ -156,7 +156,7 @@ body,
 .mascot-model-label {
   margin-top: 3px;
   margin-bottom: 4px;
-  padding: 2px 8px;
+  padding: 3px 8px;
   font-size: 8px;
   font-weight: 600;
   letter-spacing: 0.3px;
@@ -166,11 +166,62 @@ body,
   backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.1);
   max-width: 90%;
+  text-align: center;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  user-select: none;
+}
+
+.mascot-model-label span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: center;
+  max-width: 100%;
+}
+
+.led-meter-pct {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+/* ─── LED meter (10 segment VU bar) ─── */
+.led-meter {
+  display: flex;
+  gap: 1.5px;
+  align-items: center;
+}
+
+.led-segment {
+  width: 6px;
+  height: 5px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.4s ease;
   flex-shrink: 0;
+}
+
+/* ─── Worry mode (≥90%) — subtle red tint on the label ─── */
+.worry-mode .mascot-model-label {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(127, 29, 29, 0.5);
+}
+
+.worry-mode .led-meter-pct {
+  color: #ef4444;
+}
+
+/* ─── XS size overrides for LED meter ─── */
+[data-size="XS"] .led-segment {
+  width: 5px;
+  height: 4px;
+}
+
+[data-size="XS"] .mascot-model-label {
+  padding: 2px 6px;
+  font-size: 7px;
 }
 
 /* ─── Alert pulse ring ─── */

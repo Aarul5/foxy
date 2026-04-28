@@ -9,6 +9,8 @@ import { mascotEngine } from "./mascot-engine";
 import { hookManager } from "./hooks/hook-manager";
 import { settingsManager } from "./settings-manager";
 import { CliProvider } from "../shared/types";
+import { usageStore } from "./usage/usage-store";
+import { usagePersistence } from "./usage/usage-persistence";
 
 let tray: Tray | null = null;
 
@@ -353,6 +355,75 @@ function updateTrayMenu(): void {
           },
         },
       ],
+    },
+
+    // Usage tracking
+    {
+      label: "Usage",
+      submenu: (() => {
+        const state = usageStore.getState();
+        const p = usagePersistence.get();
+        const pct = state ? `${state.currentPercent.toFixed(1)}%` : "—";
+        const resetLabel = (() => {
+          if (!state?.blockResetAt) return "Block: —";
+          const mins = Math.round((state.blockResetAt - Date.now()) / 60_000);
+          if (mins <= 0) return "Block: resetting…";
+          const h = Math.floor(mins / 60);
+          const m = mins % 60;
+          return `Block resets in ${h > 0 ? `${h}h ` : ""}${m}m`;
+        })();
+
+        return [
+          { label: `Block usage: ${pct}`, enabled: false },
+          { label: resetLabel, enabled: false },
+          { type: "separator" as const },
+          {
+            label: "Usage details…",
+            click: () => usageStore.openPanel(),
+          },
+          { type: "separator" as const },
+          {
+            label: p.pollingEnabled ? "✓ Live polling" : "  Live polling",
+            click: () => {
+              usageStore.setPolling(!p.pollingEnabled);
+              updateTrayMenu();
+            },
+          },
+          {
+            label: "Snooze alerts 1h",
+            click: () => usageStore.snooze(),
+          },
+          {
+            label: "Baseline",
+            submenu: [
+              {
+                label: "Auto (max of prior blocks)",
+                type: "radio" as const,
+                checked: p.baselineMode === "auto",
+                click: () => usageStore.setBaseline("auto"),
+              },
+              {
+                label: "200k tokens",
+                type: "radio" as const,
+                checked: p.baselineMode === 200_000,
+                click: () => usageStore.setBaseline(200_000),
+              },
+              {
+                label: "500k tokens",
+                type: "radio" as const,
+                checked: p.baselineMode === 500_000,
+                click: () => usageStore.setBaseline(500_000),
+              },
+              {
+                label: "1M tokens",
+                type: "radio" as const,
+                checked: p.baselineMode === 1_000_000,
+                click: () => usageStore.setBaseline(1_000_000),
+              },
+            ],
+          },
+        ];
+      })(),
     },
 
     { type: "separator" },

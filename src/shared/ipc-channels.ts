@@ -41,4 +41,17 @@ export const IPC = {
   MASCOT_CLICKED: "mascot:clicked",
   MASCOT_HOVER: "mascot:hover",
   MASCOT_DRAG_MOVE: "mascot:drag-move",
+
+  // ─── Usage tracking (ccusage integration) ─────────────────────────────────
+  USAGE_STATE_UPDATED: "usage:state-updated", // main → renderer (push)
+  USAGE_GET_STATE: "usage:get-state", // renderer → main (pull)
+  USAGE_REFRESH: "usage:refresh", // renderer → main (manual refresh)
+  USAGE_OPEN_PANEL: "usage:open-panel", // renderer → main
+  USAGE_SET_POLLING: "usage:set-polling", // renderer → main
+  USAGE_SET_BASELINE: "usage:set-baseline", // renderer → main
+  USAGE_SET_QUIET_HOURS: "usage:set-quiet-hours",
+  USAGE_SNOOZE: "usage:snooze",
+  USAGE_CLEAR_SNOOZE: "usage:clear-snooze",
+  USAGE_THRESHOLD_EVENT: "usage:threshold-event", // main → renderer
+  USAGE_WORRY_MODE: "usage:worry-mode", // main → renderer
 } as const;
