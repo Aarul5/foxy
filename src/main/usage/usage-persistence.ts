@@ -81,6 +81,10 @@ class UsagePersistence {
         ) {
           this.data.baselineMode = "auto";
         }
+        // Migration: highestObservedBlockCost is no longer used in baseline
+        // calculation (switched to p75 in block-engine). Reset any stale value
+        // that could have been anchored to an outlier session.
+        this.data.highestObservedBlockCost = 0;
       }
     } catch {
       // Corrupted file — start fresh

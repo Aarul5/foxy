@@ -198,8 +198,10 @@ class UsageStore {
     const autoBaselineCost = deriveAutoBaselineCost(allBlocks);
     const baselineCostUSD = (() => {
       if (p.baselineMode === "auto") {
-        // Use the greater of: max prior block cost, or our highest ever observed
-        return Math.max(autoBaselineCost, p.highestObservedBlockCost);
+        // p75 of prior block costs — see deriveAutoBaselineCost for rationale.
+        // Do NOT mix in highestObservedBlockCost: that field can get stuck at an
+        // outlier value from a single mega-session and permanently inflate the baseline.
+        return autoBaselineCost;
       }
       // Manual mode: p.baselineMode is a USD amount (e.g. 5, 10, 20)
       return p.baselineMode as number;
@@ -218,13 +220,6 @@ class UsageStore {
       projection?.projectedTotalCost ?? activeBlock?.costUSD ?? 0;
     const currentPercent =
       baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
-
-    // Track highest observed block cost for auto-baseline calibration
-    if (activeBlock && activeBlock.costUSD > p.highestObservedBlockCost) {
-      usagePersistence.update({
-        highestObservedBlockCost: activeBlock.costUSD,
-      });
-    }
 
     // ETA to 90% — cost-based: how long until block.costUSD reaches 90% of budget
     const eta90 = (() => {

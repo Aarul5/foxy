@@ -301,20 +301,26 @@ export function deriveAutoBaseline(blocks: UsageBlock[]): number {
 }
 
 /**
- * Derive the cost-based auto-baseline: max costUSD of any non-active, non-gap block.
+ * Derive the cost-based auto-baseline: 75th-percentile costUSD of prior blocks.
  * Returns 0 when no prior cost data is available (caller should fall back or prompt user).
  *
- * This is more accurate than the token-based baseline because:
- *  - Cache-creation tokens (huge numbers, cheap per token) don't inflate it
- *  - Different model prices are naturally factored in
- *  - Matches Anthropic's own cost-weighted limit tracking
+ * Uses p75 instead of max to avoid anchoring on outlier heavy sessions — a single
+ * abnormally expensive block can otherwise inflate the baseline 4-5× and make the
+ * current-block percentage look artificially low.
+ *
+ * Note: Anthropic's internal "5-hour limit" uses proprietary usage weighting and
+ * will never match our cost-based approximation exactly. Manual presets ($5/$10/$20)
+ * are more reliable if you know your plan limit.
  */
 export function deriveAutoBaselineCost(blocks: UsageBlock[]): number {
   const priorBlocks = blocks.filter(
     (b) => !b.isActive && !b.isGap && b.costUSD > 0,
   );
   if (priorBlocks.length === 0) return 0;
-  return Math.max(...priorBlocks.map((b) => b.costUSD));
+  const costs = priorBlocks.map((b) => b.costUSD).sort((a, b) => a - b);
+  // 75th percentile: robust against the top-quartile outlier sessions
+  const idx = Math.floor(costs.length * 0.75);
+  return costs[Math.min(idx, costs.length - 1)];
 }
 
 // ─── ETA calculation ──────────────────────────────────────────────────────────
