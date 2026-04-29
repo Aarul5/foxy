@@ -63,8 +63,12 @@ function createBlock(
   sessionDurationMs: number,
   now: number,
   limitResetTime: number | null,
+  /** When a block is cut short by a limit-reset boundary, pass the reset
+   *  time here so endTime (and therefore isActive) reflects the real cutoff
+   *  rather than the theoretical startTime + 5h window. */
+  forcedEndTime?: number,
 ): UsageBlock {
-  const endTime = startTime + sessionDurationMs;
+  const endTime = forcedEndTime ?? startTime + sessionDurationMs;
   const actualEndTime =
     entries.length > 0 ? entries[entries.length - 1].timestamp : null;
   const sums = sumTokens(entries);
@@ -81,7 +85,7 @@ function createBlock(
 
   // Propagate usage-limit reset time if any entry has it
   const blockLimitReset =
-    limitResetTime && limitResetTime > startTime && limitResetTime < endTime
+    limitResetTime && limitResetTime > startTime && limitResetTime <= endTime
       ? limitResetTime
       : null;
 
@@ -159,11 +163,23 @@ export function identifyBlocks(
     const timeSinceBlockStart = entry.timestamp - blockStartTime;
     const timeSinceLastEntry = entry.timestamp - lastEntry.timestamp;
 
+    // Force a block boundary at limitResetTime: if this entry is the first one
+    // AFTER the reset and the current block started BEFORE the reset, the block
+    // must end at the reset point — not at startTime+5h. This prevents pre-reset
+    // usage and post-reset usage being merged into a single block (which makes
+    // the percentage appear > 100% and "stuck" after Anthropic resets).
+    const crossesLimitReset =
+      limitResetTime != null &&
+      entry.timestamp >= limitResetTime &&
+      blockStartTime < limitResetTime &&
+      lastEntry.timestamp < limitResetTime;
+
     if (
+      crossesLimitReset ||
       timeSinceBlockStart > sessionDurationMs ||
       timeSinceLastEntry > sessionDurationMs
     ) {
-      // Close current block
+      // Close current block — if cut by limit reset, use that as the end time
       blocks.push(
         createBlock(
           blockStartTime,
@@ -171,6 +187,7 @@ export function identifyBlocks(
           sessionDurationMs,
           now,
           limitResetTime,
+          crossesLimitReset ? limitResetTime : undefined,
         ),
       );
 
@@ -184,8 +201,10 @@ export function identifyBlocks(
         if (gap) blocks.push(gap);
       }
 
-      // Start new block
-      blockStartTime = floorToUTCHour(entry.timestamp);
+      // Start new block — align to limitResetTime when splitting there
+      blockStartTime = crossesLimitReset
+        ? floorToUTCHour(limitResetTime!)
+        : floorToUTCHour(entry.timestamp);
       blockEntries = [entry];
     } else {
       blockEntries.push(entry);
