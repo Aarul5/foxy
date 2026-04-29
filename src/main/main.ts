@@ -537,6 +537,14 @@ async function initHookSystem(): Promise<void> {
           // Without this, a prompt that ends without tool use leaves the
           // mascot stuck in Thinking forever.
           mascotEngine.setSystemInputs({ isCompacting: false });
+        // Fall through to trigger usage refresh below.
+        // eslint-disable-next-line no-fallthrough
+        case HookEventType.PostToolUse:
+          // A response or tool use just completed — the JSONL entry for this
+          // call is now on disk. Refresh immediately so model changes (e.g.
+          // switching from Haiku → Sonnet mid-session) appear within seconds
+          // rather than waiting for the next 30 s polling tick.
+          usageStore.refresh().catch(() => {});
           break;
         case HookEventType.Notification:
           handleNotificationEvent(event);
