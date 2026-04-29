@@ -109,6 +109,7 @@ function MascotApp() {
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
   const [activeModel, setActiveModel] = useState<string | null>(null);
+  const [showUsage, setShowUsage] = useState(true); // default true until persisted value arrives
   const [worryMode, setWorryMode] = useState(false);
 
   // Show loading video for 5 seconds on cold start only
@@ -170,11 +171,12 @@ function MascotApp() {
     window.notchy.getUsageState().then((s: any) => {
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
+      if (s?.showUsage != null) setShowUsage(s.showUsage);
       setActiveModel(s?.activeModel ?? null);
     });
     const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
-      // s === null means usage display was disabled — clear everything
       if (s == null) {
+        // Legacy / safety: null means clear everything
         setUsagePercent(null);
         setActiveModel(null);
         setWorryMode(false);
@@ -182,6 +184,7 @@ function MascotApp() {
       }
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
+      if (s?.showUsage != null) setShowUsage(s.showUsage);
       setActiveModel(s?.activeModel ?? null);
     });
     const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
@@ -582,36 +585,34 @@ function MascotApp() {
       </div>
 
       {/* Model label + LED usage meter.
-          activeModel: actual model from the most-recent JSONL entry while a
-          session is Working/Waiting — authoritative, hides when all sessions idle.
-          Falls back to mascotState.currentModel (from ~/.claude/settings.json)
-          only when usage tracking hasn't provided a value yet. */}
-      {(usagePercent != null || activeModel != null) &&
+          Model label: shown whenever activeModel is non-null (session is active),
+          regardless of the showUsage flag — disabling usage only hides the LED.
+          LED meter + percentage: only shown when showUsage is enabled. */}
+      {(activeModel != null || (showUsage && usagePercent != null)) &&
         (() => {
           const modelDisplay = activeModel
             ? formatModelName(activeModel)
             : (mascotState.currentModel ?? "Claude");
+          const ledVisible = showUsage && usagePercent != null;
           return (
             <div
               className="mascot-model-label"
               title={
-                usagePercent != null
-                  ? `${modelDisplay} · ${usagePercent.toFixed(1)}% of 5-hr block`
+                ledVisible
+                  ? `${modelDisplay} · ${usagePercent!.toFixed(1)}% of 5-hr block`
                   : modelDisplay
               }
               onClick={
-                usagePercent != null
-                  ? () => window.notchy.openUsagePanel()
-                  : undefined
+                ledVisible ? () => window.notchy.openUsagePanel() : undefined
               }
-              style={usagePercent != null ? { cursor: "pointer" } : undefined}
+              style={ledVisible ? { cursor: "pointer" } : undefined}
             >
-              {usagePercent != null && <LedMeter percent={usagePercent} />}
+              {ledVisible && <LedMeter percent={usagePercent!} />}
               <span>
                 {modelDisplay}
-                {usagePercent != null && (
+                {ledVisible && (
                   <span className="led-meter-pct">
-                    &nbsp;·&nbsp;{usagePercent.toFixed(0)}%
+                    &nbsp;·&nbsp;{usagePercent!.toFixed(0)}%
                   </span>
                 )}
               </span>

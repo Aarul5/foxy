@@ -98,6 +98,10 @@ export interface UsageState {
    *  entry in the active block, non-null only while a session is Working/Waiting.
    *  The renderer formats this for display. null = no active session. */
   activeModel: string | null;
+  /** Mirror of UsagePersistenceData.showUsage — lets the renderer gate the
+   *  LED meter + percentage without needing a separate IPC channel. The model
+   *  label is shown independently of this flag. */
+  showUsage: boolean;
 }
 
 export interface UsagePersistenceData {

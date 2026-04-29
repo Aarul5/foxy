@@ -63,6 +63,7 @@ interface UsageState {
   lastRefreshed: number;
   worryMode: boolean;
   activeModel: string | null;
+  showUsage: boolean;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -408,8 +409,18 @@ function TimelineTab({ timeline }: { timeline: TimelinePoint[] }) {
 
 // ─── Settings tab ─────────────────────────────────────────────────────────────
 
-function SettingsTab() {
-  const [showUsage, setShowUsage] = useState(true);
+function SettingsTab({
+  persistedShowUsage = true,
+}: {
+  persistedShowUsage?: boolean;
+}) {
+  const [showUsage, setShowUsage] = useState(persistedShowUsage);
+
+  // Sync checkbox when the persisted value changes (e.g. toggled via tray menu
+  // while the panel is open, or on initial state load).
+  useEffect(() => {
+    setShowUsage(persistedShowUsage);
+  }, [persistedShowUsage]);
   const [pollingEnabled, setPollingEnabled] = useState(true);
   const [activeInterval, setActiveInterval] = useState(30);
   const [idleInterval, setIdleInterval] = useState(120);
@@ -652,7 +663,7 @@ function App() {
         ) : activeTab === "timeline" ? (
           <TimelineTab timeline={state.breakdown.timeline} />
         ) : (
-          <SettingsTab />
+          <SettingsTab persistedShowUsage={state?.showUsage ?? true} />
         )}
       </main>
 

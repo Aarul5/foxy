@@ -300,6 +300,7 @@ class UsageStore {
       claudePathsFound: this.claudePaths,
       worryMode,
       activeModel,
+      showUsage: p.showUsage,
     };
 
     const prevState = this.state;
@@ -454,21 +455,12 @@ class UsageStore {
   // ── IPC broadcast ───────────────────────────────────────────────────────────
 
   private broadcast(state: UsageState): void {
-    const p = usagePersistence.get();
-    // Only push to the notch overlay when usage display is enabled.
-    // The detail panel always receives updates regardless.
-    if (p.showUsage) {
-      this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, state);
-    }
+    // Always push full state to the notch — it reads state.showUsage to gate
+    // the LED meter independently while keeping the model label visible.
+    this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, state);
     if (this.panelWin && !this.panelWin.isDestroyed()) {
       this.panelWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
     }
-  }
-
-  /** Clear usage display in the notch (sends null to wipe LED meter + model). */
-  private clearNotchDisplay(): void {
-    this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, null);
-    this.notchWin?.webContents.send(IPC.USAGE_WORRY_MODE, false);
   }
 
   // ── Settings mutations ──────────────────────────────────────────────────────
@@ -490,12 +482,10 @@ class UsageStore {
 
   setShowUsage(enabled: boolean): void {
     usagePersistence.update({ showUsage: enabled });
-    if (!enabled) {
-      this.clearNotchDisplay();
-    } else if (this.state) {
-      // Re-push current state so the notch reflects immediately
-      this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, this.state);
-    }
+    // Recompute so the new showUsage value is broadcast in state immediately.
+    // The notch renderer gates the LED on state.showUsage; the model label is
+    // shown independently, so there is no need to clear the notch on disable.
+    this.recompute();
   }
 
   setBaseline(mode: "auto" | number): void {
