@@ -221,23 +221,19 @@ class UsageStore {
     const currentPercent =
       baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
 
-    // Active model — two-tier lookup:
+    // Active model — per-session lookup via _sessionKey = hookSessionId = JSONL filename UUID.
+    // For each Working/WaitingForInput session, find its most-recent JSONL entry by matching
+    // _sessionKey to the hook session_id. This gives correct multi-session display
+    // ("Claude Sonnet 4.6 · Claude Opus 4.7") without mixing sessions.
     //
-    // Tier 1 (preferred): per-session via _sessionKey = hookSessionId = JSONL filename UUID.
-    //   For each Working/WaitingForInput session, find its most-recent JSONL entry by
-    //   matching _sessionKey to the hook session_id. This gives correct multi-session
-    //   display ("Claude Sonnet 4.6 · Claude Opus 4.7") and never mixes sessions.
-    //
-    // Tier 2 (fallback): block-wide most-recent-model.
-    //   Used when Tier 1 finds no entries — e.g. a brand-new session whose JSONL
-    //   file was written after the last cold load and incremental refresh hasn't
-    //   landed yet, or a very short session with no tool calls. Shows the most
-    //   recent model anywhere in the active block so the label isn't blank.
-    //   Disappears only when there are genuinely no active sessions.
+    // Fallback: if Tier 1 finds no entries for a session (rare race where hook fires a
+    // few milliseconds before the JSONL assistant entry is flushed to disk), search entries
+    // written in the last 90 seconds only. Using a tight window prevents stale entries from
+    // hours-old sessions in the same 5-hour block from poisoning the display.
+    const FALLBACK_WINDOW_MS = 90 * 1000; // 90 s — covers any JSONL write delay
     const activeHookIds = sessionStore.getActiveHookSessionIds();
     let activeModel: string | null = null;
     if (activeHookIds.length > 0) {
-      // Tier 1 — per-session
       const perSessionModels = new Set<string>();
       for (const hookId of activeHookIds) {
         const entry = [...this.allEntries]
@@ -248,16 +244,12 @@ class UsageStore {
 
       if (perSessionModels.size > 0) {
         activeModel = [...perSessionModels].join(" · ");
-      } else if (activeBlock) {
-        // Tier 2 — block-wide fallback (JSONL entries not yet in allEntries for
-        // the active sessions, e.g. new file written after last cold/incremental load)
+      } else {
+        // Fallback: tight 90-second window so we never show a model from a
+        // session that ended hours ago in the same block
+        const cutoff = now - FALLBACK_WINDOW_MS;
         const fallback = [...this.allEntries]
-          .filter(
-            (e) =>
-              e.timestamp >= activeBlock.startTime &&
-              e.timestamp < activeBlock.endTime &&
-              e.model,
-          )
+          .filter((e) => e.timestamp >= cutoff && e.model)
           .sort((a, b) => b.timestamp - a.timestamp)[0];
         activeModel = fallback?.model ?? null;
       }
