@@ -464,7 +464,7 @@ function MascotApp() {
 
   return (
     <div
-      className={`mascot-app${worryMode ? " worry-mode" : ""}`}
+      className={`mascot-app${worryMode && showUsage ? " worry-mode" : ""}`}
       data-size={sizeInfo?.sizeKey}
     >
       {/* Speech bubble — above mascot */}
