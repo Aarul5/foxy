@@ -221,24 +221,45 @@ class UsageStore {
     const currentPercent =
       baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
 
-    // Active model — per-session lookup using _sessionKey = hookSessionId = JSONL filename UUID.
-    // For each Working/WaitingForInput session, find the most recent JSONL entry from
-    // that session's own file (matched by _sessionKey). Collecting across all active
-    // sessions gives correct multi-session display (e.g. "Claude Sonnet 4.6 · Claude Opus 4.7")
-    // and ensures the model shown is always for a session that is actually active right now.
+    // Active model — two-tier lookup:
+    //
+    // Tier 1 (preferred): per-session via _sessionKey = hookSessionId = JSONL filename UUID.
+    //   For each Working/WaitingForInput session, find its most-recent JSONL entry by
+    //   matching _sessionKey to the hook session_id. This gives correct multi-session
+    //   display ("Claude Sonnet 4.6 · Claude Opus 4.7") and never mixes sessions.
+    //
+    // Tier 2 (fallback): block-wide most-recent-model.
+    //   Used when Tier 1 finds no entries — e.g. a brand-new session whose JSONL
+    //   file was written after the last cold load and incremental refresh hasn't
+    //   landed yet, or a very short session with no tool calls. Shows the most
+    //   recent model anywhere in the active block so the label isn't blank.
+    //   Disappears only when there are genuinely no active sessions.
     const activeHookIds = sessionStore.getActiveHookSessionIds();
     let activeModel: string | null = null;
     if (activeHookIds.length > 0) {
+      // Tier 1 — per-session
       const perSessionModels = new Set<string>();
       for (const hookId of activeHookIds) {
-        // _sessionKey is the filename UUID which equals the hook session_id
         const entry = [...this.allEntries]
           .filter((e) => e._sessionKey === hookId && e.model)
           .sort((a, b) => b.timestamp - a.timestamp)[0];
         if (entry?.model) perSessionModels.add(entry.model);
       }
+
       if (perSessionModels.size > 0) {
         activeModel = [...perSessionModels].join(" · ");
+      } else if (activeBlock) {
+        // Tier 2 — block-wide fallback (JSONL entries not yet in allEntries for
+        // the active sessions, e.g. new file written after last cold/incremental load)
+        const fallback = [...this.allEntries]
+          .filter(
+            (e) =>
+              e.timestamp >= activeBlock.startTime &&
+              e.timestamp < activeBlock.endTime &&
+              e.model,
+          )
+          .sort((a, b) => b.timestamp - a.timestamp)[0];
+        activeModel = fallback?.model ?? null;
       }
     }
 
