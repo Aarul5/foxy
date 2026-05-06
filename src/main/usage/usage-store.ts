@@ -221,29 +221,25 @@ class UsageStore {
     const currentPercent =
       baselineCostUSD > 0 ? (currentCost / baselineCostUSD) * 100 : 0;
 
-    // Active model — most recent model used in the current block, but only shown
-    // while at least one session is actively Working or WaitingForInput.
-    // This gives the renderer accurate per-session model info instead of the
-    // stale default read from ~/.claude/settings.json.
-    const hasActiveSession = sessionStore
-      .getSessions()
-      .some(
-        (s) =>
-          s.status === TerminalStatus.Working ||
-          s.status === TerminalStatus.WaitingForInput,
-      );
+    // Active model — per-session lookup using _sessionKey = hookSessionId = JSONL filename UUID.
+    // For each Working/WaitingForInput session, find the most recent JSONL entry from
+    // that session's own file (matched by _sessionKey). Collecting across all active
+    // sessions gives correct multi-session display (e.g. "Claude Sonnet 4.6 · Claude Opus 4.7")
+    // and ensures the model shown is always for a session that is actually active right now.
+    const activeHookIds = sessionStore.getActiveHookSessionIds();
     let activeModel: string | null = null;
-    if (hasActiveSession && activeBlock) {
-      // Walk back through block entries to find the most recent one with a model
-      const lastModelEntry = [...this.allEntries]
-        .filter(
-          (e) =>
-            e.timestamp >= activeBlock.startTime &&
-            e.timestamp < activeBlock.endTime &&
-            e.model,
-        )
-        .sort((a, b) => b.timestamp - a.timestamp)[0];
-      activeModel = lastModelEntry?.model ?? null;
+    if (activeHookIds.length > 0) {
+      const perSessionModels = new Set<string>();
+      for (const hookId of activeHookIds) {
+        // _sessionKey is the filename UUID which equals the hook session_id
+        const entry = [...this.allEntries]
+          .filter((e) => e._sessionKey === hookId && e.model)
+          .sort((a, b) => b.timestamp - a.timestamp)[0];
+        if (entry?.model) perSessionModels.add(entry.model);
+      }
+      if (perSessionModels.size > 0) {
+        activeModel = [...perSessionModels].join(" · ");
+      }
     }
 
     // ETA to 90% — cost-based: how long until block.costUSD reaches 90% of budget

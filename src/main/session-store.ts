@@ -211,6 +211,31 @@ class SessionStore {
     return this.hookSessionMap.size;
   }
 
+  /**
+   * Return the hook session IDs (= Claude Code session_id = JSONL filename UUID)
+   * for every session that is currently Working or WaitingForInput.
+   *
+   * These IDs are the same string that appears in UsageEntry._sessionKey, so
+   * usage-store can correlate JSONL entries to specific active sessions without
+   * any new JSONL parsing.
+   */
+  getActiveHookSessionIds(): string[] {
+    const activeInternalIds = new Set(
+      this.sessions
+        .filter(
+          (s) =>
+            s.status === TerminalStatus.Working ||
+            s.status === TerminalStatus.WaitingForInput,
+        )
+        .map((s) => s.id),
+    );
+    const result: string[] = [];
+    for (const [hookId, internalId] of this.hookSessionMap) {
+      if (activeInternalIds.has(internalId)) result.push(hookId);
+    }
+    return result;
+  }
+
   removeSession(id: string): void {
     const session = this.sessions.find((s) => s.id === id);
     if (session?.projectPath) {
