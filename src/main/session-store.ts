@@ -48,6 +48,13 @@ class SessionStore {
   private hookSessionMap = new Map<string, string>();
   /** Track last activity per session for stale detection */
   private lastActivity = new Map<string, number>();
+  /**
+   * Internal session IDs that have a prompt in-flight (UserPromptSubmit
+   * received but Stop/SessionEnd not yet fired). Used by getActiveHookSessionIds
+   * so the model label stays visible during the thinking phase and for
+   * sessions that produce a direct response without any tool calls.
+   */
+  private pendingPromptSessions = new Set<string>();
 
   constructor() {
     this.filePath = path.join(app.getPath("userData"), SESSIONS_FILE);
@@ -155,6 +162,18 @@ class SessionStore {
       session.generation++;
     }
 
+    // Track pending prompt sessions (keep model visible during thinking phase).
+    // UserPromptSubmit → session enters thinking state; Stop/SessionEnd → done.
+    if (eventType === HookEventType.UserPromptSubmit) {
+      this.pendingPromptSessions.add(session.id);
+    } else if (
+      eventType === HookEventType.Stop ||
+      eventType === HookEventType.StopFailure ||
+      eventType === HookEventType.SessionEnd
+    ) {
+      this.pendingPromptSessions.delete(session.id);
+    }
+
     // Remove ended sessions after a delay
     if (eventType === HookEventType.SessionEnd) {
       this.hookSessionMap.delete(hookSessionId);
@@ -229,6 +248,10 @@ class SessionStore {
         )
         .map((s) => s.id),
     );
+    // Also include sessions with a prompt in-flight (thinking phase — no tool calls yet)
+    for (const id of this.pendingPromptSessions) {
+      activeInternalIds.add(id);
+    }
     const result: string[] = [];
     for (const [hookId, internalId] of this.hookSessionMap) {
       if (activeInternalIds.has(internalId)) result.push(hookId);
@@ -241,6 +264,7 @@ class SessionStore {
     if (session?.projectPath) {
       this.dismissedProjects.add(session.projectPath);
     }
+    this.pendingPromptSessions.delete(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
     if (this.activeSessionId === id) {
       this.activeSessionId =
@@ -312,6 +336,7 @@ class SessionStore {
           `[SessionStore] Removing stale session "${s.projectName}" (status=${s.status}, inactive=${Math.round(inactiveMs / 1000)}s)`,
         );
         this.lastActivity.delete(s.id);
+        this.pendingPromptSessions.delete(s.id);
         // Remove from hook map
         for (const [hookId, internalId] of this.hookSessionMap) {
           if (internalId === s.id) {

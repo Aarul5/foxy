@@ -512,8 +512,11 @@ async function initHookSystem(): Promise<void> {
       // Handle thinking/compacting state (not tracked per-session in session store)
       switch (eventType) {
         case HookEventType.UserPromptSubmit:
-          // User submitted a prompt — Claude is now "thinking" (generating response)
+          // User submitted a prompt — Claude is now "thinking" (generating response).
+          // Refresh usage immediately so the model label appears during the thinking
+          // phase (before any tool calls flush a JSONL entry for this session).
           mascotEngine.setSystemInputs({ isCompacting: true });
+          usageStore.refresh().catch(() => {});
           break;
         case HookEventType.PreToolUse:
           // Tool use starting — Claude is now "working", no longer just thinking
