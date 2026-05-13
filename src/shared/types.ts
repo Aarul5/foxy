@@ -230,7 +230,7 @@ export interface MaskoCollection {
   items: MaskoItem[];
 }
 
-export type OverlaySize = "XS" | "S" | "M" | "L" | "XL";
+export type OverlaySize = "XXS" | "XS" | "S" | "M" | "L" | "XL";
 
 export interface TerminalSession {
   id: string;

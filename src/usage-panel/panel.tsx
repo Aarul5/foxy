@@ -66,6 +66,15 @@ interface UsageState {
   showUsage: boolean;
 }
 
+interface UsageSettings {
+  pollingEnabled: boolean;
+  pollingIntervalActive: number;
+  pollingIntervalIdle: number;
+  baselineMode: "auto" | number;
+  quietHours: { enabled: boolean; from: string; to: string } | null;
+  showModelInfo: boolean;
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmt(n: number): string {
@@ -411,23 +420,54 @@ function TimelineTab({ timeline }: { timeline: TimelinePoint[] }) {
 
 function SettingsTab({
   persistedShowUsage = true,
+  settings,
 }: {
   persistedShowUsage?: boolean;
+  settings?: UsageSettings | null;
 }) {
   const [showUsage, setShowUsage] = useState(persistedShowUsage);
+  const [showModelInfo, setShowModelInfo] = useState(
+    settings?.showModelInfo ?? true,
+  );
 
   // Sync checkbox when the persisted value changes (e.g. toggled via tray menu
   // while the panel is open, or on initial state load).
   useEffect(() => {
     setShowUsage(persistedShowUsage);
   }, [persistedShowUsage]);
-  const [pollingEnabled, setPollingEnabled] = useState(true);
-  const [activeInterval, setActiveInterval] = useState(30);
-  const [idleInterval, setIdleInterval] = useState(120);
-  const [baselineMode, setBaselineMode] = useState<"auto" | number>("auto");
-  const [quietEnabled, setQuietEnabled] = useState(false);
-  const [quietFrom, setQuietFrom] = useState("22:00");
-  const [quietTo, setQuietTo] = useState("09:00");
+
+  const [pollingEnabled, setPollingEnabled] = useState(
+    settings?.pollingEnabled ?? true,
+  );
+  const [activeInterval, setActiveInterval] = useState(
+    settings?.pollingIntervalActive ?? 30,
+  );
+  const [idleInterval, setIdleInterval] = useState(
+    settings?.pollingIntervalIdle ?? 120,
+  );
+  const [baselineMode, setBaselineMode] = useState<"auto" | number>(
+    settings?.baselineMode ?? "auto",
+  );
+  const [quietEnabled, setQuietEnabled] = useState(
+    settings?.quietHours?.enabled ?? false,
+  );
+  const [quietFrom, setQuietFrom] = useState(
+    settings?.quietHours?.from ?? "22:00",
+  );
+  const [quietTo, setQuietTo] = useState(settings?.quietHours?.to ?? "09:00");
+
+  // Sync form when settings first arrive from async IPC fetch
+  useEffect(() => {
+    if (!settings) return;
+    setShowModelInfo(settings.showModelInfo ?? true);
+    setPollingEnabled(settings.pollingEnabled);
+    setActiveInterval(settings.pollingIntervalActive);
+    setIdleInterval(settings.pollingIntervalIdle);
+    setBaselineMode(settings.baselineMode);
+    setQuietEnabled(settings.quietHours?.enabled ?? false);
+    setQuietFrom(settings.quietHours?.from ?? "22:00");
+    setQuietTo(settings.quietHours?.to ?? "09:00");
+  }, [settings]);
 
   const applyPolling = () => {
     window.notchy.setUsagePolling(pollingEnabled, activeInterval, idleInterval);
@@ -455,6 +495,17 @@ function SettingsTab({
             }}
           />
           Show usage meter in notch
+        </label>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={showModelInfo}
+            onChange={(e) => {
+              setShowModelInfo(e.target.checked);
+              window.notchy.setUsageShowModel(e.target.checked);
+            }}
+          />
+          Show model name in notch
         </label>
       </div>
 
@@ -590,6 +641,7 @@ function EmptyState({ message }: { message: string }) {
 
 function App() {
   const [state, setState] = useState<UsageState | null>(null);
+  const [settings, setSettings] = useState<UsageSettings | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [lastRefreshed, setLastRefreshed] = useState<number | null>(null);
 
@@ -609,6 +661,10 @@ function App() {
         setState(s);
         setLastRefreshed(s.lastRefreshed);
       }
+    });
+
+    window.notchy.getUsageSettings().then((s: UsageSettings | null) => {
+      if (s) setSettings(s);
     });
 
     const unsub = window.notchy.onUsageStateUpdated((s: UsageState) => {
@@ -663,7 +719,10 @@ function App() {
         ) : activeTab === "timeline" ? (
           <TimelineTab timeline={state.breakdown.timeline} />
         ) : (
-          <SettingsTab persistedShowUsage={state?.showUsage ?? true} />
+          <SettingsTab
+            persistedShowUsage={state?.showUsage ?? true}
+            settings={settings}
+          />
         )}
       </main>
 

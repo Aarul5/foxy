@@ -160,6 +160,7 @@ class HookHttpServer extends EventEmitter {
             "permissionRequest",
             event,
             (approved: boolean, output?: any) => {
+              if (res.writableEnded) return;
               const response: any = {};
               if (output) {
                 response.hookSpecificOutput = output;

@@ -11,6 +11,7 @@ app.on("before-quit", () => {
 
 // Base mascot sizes (without bubble)
 const BASE_SIZES: Record<string, { width: number; height: number }> = {
+  XXS: { width: 70, height: 105 },
   XS: { width: 100, height: 150 },
   S: { width: 150, height: 220 },
   M: { width: 220, height: 320 },
@@ -20,6 +21,7 @@ const BASE_SIZES: Record<string, { width: number; height: number }> = {
 
 // Extra height added when speech bubble is visible
 const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
+  XXS: 170,
   XS: 185,
   S: 170,
   M: 190,
@@ -29,6 +31,7 @@ const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
 
 // Bubble width scales with overlay size
 const BUBBLE_WIDTH: Record<string, number> = {
+  XXS: 100,
   XS: 120,
   S: 160,
   M: 200,

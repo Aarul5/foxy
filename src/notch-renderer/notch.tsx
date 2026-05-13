@@ -110,6 +110,7 @@ function MascotApp() {
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
   const [activeModel, setActiveModel] = useState<string | null>(null);
   const [showUsage, setShowUsage] = useState(true); // default true until persisted value arrives
+  const [showModelInfo, setShowModelInfo] = useState(true); // default true until persisted value arrives
   const [worryMode, setWorryMode] = useState(false);
 
   // Show loading video for 5 seconds on cold start only
@@ -172,6 +173,7 @@ function MascotApp() {
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
       if (s?.showUsage != null) setShowUsage(s.showUsage);
+      if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
       setActiveModel(s?.activeModel ?? null);
     });
     const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
@@ -185,6 +187,7 @@ function MascotApp() {
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
       if (s?.showUsage != null) setShowUsage(s.showUsage);
+      if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
       setActiveModel(s?.activeModel ?? null);
     });
     const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
@@ -585,23 +588,26 @@ function MascotApp() {
       </div>
 
       {/* Model label + LED usage meter.
-          Model label: shown whenever activeModel is non-null (session is active),
-          regardless of the showUsage flag — disabling usage only hides the LED.
+          Model label: shown when showModelInfo is enabled and a session is active.
           LED meter + percentage: only shown when showUsage is enabled. */}
-      {(activeModel != null || (showUsage && usagePercent != null)) &&
+      {((showModelInfo && activeModel != null) ||
+        (showUsage && usagePercent != null)) &&
         (() => {
-          const modelDisplay = activeModel
-            ? formatModelName(activeModel)
-            : (mascotState.currentModel ?? "Claude");
+          const modelDisplay =
+            showModelInfo && activeModel ? formatModelName(activeModel) : null;
           const ledVisible = showUsage && usagePercent != null;
+          const titleStr =
+            modelDisplay && ledVisible
+              ? `${modelDisplay} · ${usagePercent!.toFixed(1)}% of 5-hr block`
+              : modelDisplay
+                ? modelDisplay
+                : ledVisible
+                  ? `${usagePercent!.toFixed(1)}% of 5-hr block`
+                  : "";
           return (
             <div
               className="mascot-model-label"
-              title={
-                ledVisible
-                  ? `${modelDisplay} · ${usagePercent!.toFixed(1)}% of 5-hr block`
-                  : modelDisplay
-              }
+              title={titleStr}
               onClick={
                 ledVisible ? () => window.notchy.openUsagePanel() : undefined
               }
@@ -612,7 +618,8 @@ function MascotApp() {
                 {modelDisplay}
                 {ledVisible && (
                   <span className="led-meter-pct">
-                    &nbsp;·&nbsp;{usagePercent!.toFixed(0)}%
+                    {modelDisplay && <>&nbsp;·&nbsp;</>}
+                    {usagePercent!.toFixed(0)}%
                   </span>
                 )}
               </span>

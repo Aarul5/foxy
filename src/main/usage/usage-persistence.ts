@@ -13,6 +13,7 @@ const FILENAME = "notchy-usage.json";
 
 const DEFAULTS: UsagePersistenceData = {
   showUsage: true,
+  showModelInfo: true,
   baselineMode: "auto",
   pollingEnabled: true,
   pollingIntervalActive: 30, // seconds

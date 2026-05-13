@@ -145,6 +145,7 @@ export function registerIpcHandlers(): void {
 
   // --- Usage tracking ---
   ipcMain.handle(IPC.USAGE_GET_STATE, () => usageStore.getState());
+  ipcMain.handle(IPC.USAGE_GET_SETTINGS, () => usageStore.getSettings());
 
   ipcMain.handle(IPC.USAGE_REFRESH, async () => {
     await usageStore.refresh();
@@ -175,5 +176,8 @@ export function registerIpcHandlers(): void {
   ipcMain.on(IPC.USAGE_CLEAR_SNOOZE, () => usageStore.clearSnooze());
   ipcMain.on(IPC.USAGE_SET_SHOW, (_e, enabled: boolean) =>
     usageStore.setShowUsage(enabled),
+  );
+  ipcMain.on(IPC.USAGE_SET_SHOW_MODEL, (_e, enabled: boolean) =>
+    usageStore.setShowModelInfo(enabled),
   );
 }

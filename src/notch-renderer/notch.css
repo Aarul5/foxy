@@ -213,6 +213,17 @@ body,
   color: #ef4444;
 }
 
+/* ─── XXS size overrides for LED meter ─── */
+[data-size="XXS"] .led-segment {
+  width: 4px;
+  height: 3px;
+}
+
+[data-size="XXS"] .mascot-model-label {
+  padding: 1px 4px;
+  font-size: 6px;
+}
+
 /* ─── XS size overrides for LED meter ─── */
 [data-size="XS"] .led-segment {
   width: 5px;
@@ -416,6 +427,54 @@ body,
   color: #9ca3af;
   text-align: center;
   margin-top: 6px;
+}
+
+/* ─── XXS size overrides — minimal footprint ─── */
+[data-size="XXS"] .mascot-state-badge {
+  font-size: 7px;
+  padding: 1px 5px;
+  margin-top: 2px;
+}
+
+[data-size="XXS"] .mascot-model-label {
+  font-size: 6px;
+  padding: 1px 4px;
+  margin-top: 1px;
+  margin-bottom: 1px;
+  border-radius: 5px;
+}
+
+[data-size="XXS"] .speech-bubble {
+  padding: 5px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-project {
+  font-size: 7px;
+  margin-bottom: 2px;
+  padding-bottom: 2px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-tool-badge {
+  font-size: 8px;
+  padding: 1px 5px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-preview {
+  font-size: 8px;
+  padding: 2px 4px;
+  margin-bottom: 4px;
+}
+
+[data-size="XXS"] .speech-bubble .btn-allow,
+[data-size="XXS"] .speech-bubble .btn-deny {
+  font-size: 9px;
+  padding: 3px 0;
+}
+
+[data-size="XXS"] .speech-bubble .btn-always {
+  font-size: 7px;
 }
 
 /* ─── XS size overrides — tighter spacing for the compact footprint ─── */

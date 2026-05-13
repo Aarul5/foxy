@@ -9,7 +9,7 @@
  *  - Coordinate the "worry mode" mascot modifier at 90%
  */
 
-import { Notification, BrowserWindow, ipcMain, shell } from "electron";
+import { Notification, BrowserWindow } from "electron";
 import type {
   UsageEntry,
   UsageState,
@@ -24,7 +24,6 @@ import {
   calculateBurnRate,
   projectBlockUsage,
   deriveAutoBaselineCost,
-  etaToPercent,
 } from "./block-engine";
 import { calculateCost } from "./pricing";
 import { buildBreakdown } from "./aggregator";
@@ -104,6 +103,18 @@ class UsageStore {
 
   getState(): UsageState | null {
     return this.state;
+  }
+
+  getSettings() {
+    const p = usagePersistence.get();
+    return {
+      pollingEnabled: p.pollingEnabled,
+      pollingIntervalActive: p.pollingIntervalActive,
+      pollingIntervalIdle: p.pollingIntervalIdle,
+      baselineMode: p.baselineMode,
+      quietHours: p.quietHours,
+      showModelInfo: p.showModelInfo ?? true,
+    };
   }
 
   // ── Polling ─────────────────────────────────────────────────────────────────
@@ -282,6 +293,7 @@ class UsageStore {
         : null;
 
     const worryMode = currentPercent >= 90;
+    const showModelInfo = p.showModelInfo ?? true;
 
     // Persist latest limit message
     if (
@@ -310,6 +322,7 @@ class UsageStore {
       worryMode,
       activeModel,
       showUsage: p.showUsage,
+      showModelInfo,
     };
 
     const prevState = this.state;
@@ -329,7 +342,9 @@ class UsageStore {
 
     // Trigger worry-mode mascot modifier if changed
     if (prevState?.worryMode !== worryMode) {
-      this.notchWin?.webContents.send(IPC.USAGE_WORRY_MODE, worryMode);
+      if (this.notchWin && !this.notchWin.isDestroyed()) {
+        this.notchWin.webContents.send(IPC.USAGE_WORRY_MODE, worryMode);
+      }
     }
   }
 
@@ -396,7 +411,9 @@ class UsageStore {
     }
 
     // Also send to notch renderer as an in-app event
-    this.notchWin?.webContents.send(IPC.USAGE_THRESHOLD_EVENT, event);
+    if (this.notchWin && !this.notchWin.isDestroyed()) {
+      this.notchWin.webContents.send(IPC.USAGE_THRESHOLD_EVENT, event);
+    }
   }
 
   // ── Detail panel ────────────────────────────────────────────────────────────
@@ -466,7 +483,9 @@ class UsageStore {
   private broadcast(state: UsageState): void {
     // Always push full state to the notch — it reads state.showUsage to gate
     // the LED meter independently while keeping the model label visible.
-    this.notchWin?.webContents.send(IPC.USAGE_STATE_UPDATED, state);
+    if (this.notchWin && !this.notchWin.isDestroyed()) {
+      this.notchWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
+    }
     if (this.panelWin && !this.panelWin.isDestroyed()) {
       this.panelWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
     }
@@ -487,6 +506,11 @@ class UsageStore {
       ...(intervalIdle !== undefined && { pollingIntervalIdle: intervalIdle }),
     });
     this.startPolling();
+  }
+
+  setShowModelInfo(enabled: boolean): void {
+    usagePersistence.update({ showModelInfo: enabled });
+    this.recompute();
   }
 
   setShowUsage(enabled: boolean): void {

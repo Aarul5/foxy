@@ -53,6 +53,8 @@ export const IPC = {
   USAGE_SNOOZE: "usage:snooze",
   USAGE_CLEAR_SNOOZE: "usage:clear-snooze",
   USAGE_SET_SHOW: "usage:set-show", // renderer → main (toggle show/hide)
+  USAGE_SET_SHOW_MODEL: "usage:set-show-model", // renderer → main (toggle model label)
+  USAGE_GET_SETTINGS: "usage:get-settings", // renderer → main (pull mutable settings)
   USAGE_THRESHOLD_EVENT: "usage:threshold-event", // main → renderer
   USAGE_WORRY_MODE: "usage:worry-mode", // main → renderer
 } as const;

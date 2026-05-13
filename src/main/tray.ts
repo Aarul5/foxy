@@ -324,15 +324,26 @@ function updateTrayMenu(): void {
         },
         {
           label: "Overlay Size",
-          submenu: (["XS", "S", "M", "L", "XL"] as const).map((size) => ({
-            label: size,
-            type: "radio" as const,
-            checked: settingsManager.get("overlaySize") === size,
-            click: () => {
-              settingsManager.set("overlaySize", size);
-              notchWindow.resize(size);
-            },
-          })),
+          submenu: (["XXS", "XS", "S", "M", "L", "XL"] as const).map(
+            (size) => ({
+              label: size,
+              type: "radio" as const,
+              checked: settingsManager.get("overlaySize") === size,
+              click: () => {
+                settingsManager.set("overlaySize", size);
+                notchWindow.resize(size);
+              },
+            }),
+          ),
+        },
+        {
+          label: "Show Model Name",
+          type: "checkbox" as const,
+          checked: usagePersistence.get().showModelInfo ?? true,
+          click: (menuItem: Electron.MenuItem) => {
+            usageStore.setShowModelInfo(menuItem.checked);
+            updateTrayMenu();
+          },
         },
         {
           label: settingsManager.get("notificationSoundsEnabled")

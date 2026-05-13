@@ -102,11 +102,15 @@ export interface UsageState {
    *  LED meter + percentage without needing a separate IPC channel. The model
    *  label is shown independently of this flag. */
   showUsage: boolean;
+  /** Mirror of UsagePersistenceData.showModelInfo — gates the model name label. */
+  showModelInfo: boolean;
 }
 
 export interface UsagePersistenceData {
   /** Whether to show the LED usage meter and model label in the notch overlay. */
   showUsage: boolean;
+  /** Whether to show the active model name in the notch overlay. */
+  showModelInfo: boolean;
   /** "auto" = calibrate from max cost of prior blocks; number = USD budget per 5-hour block */
   baselineMode: "auto" | number;
   pollingEnabled: boolean;

@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld("notchy", {
 
   // ─── Usage tracking ────────────────────────────────────────────────────────
   getUsageState: () => ipcRenderer.invoke(IPC.USAGE_GET_STATE),
+  getUsageSettings: () => ipcRenderer.invoke(IPC.USAGE_GET_SETTINGS),
   refreshUsage: () => ipcRenderer.invoke(IPC.USAGE_REFRESH),
   openUsagePanel: () => ipcRenderer.send(IPC.USAGE_OPEN_PANEL),
   setUsagePolling: (enabled: boolean, active?: number, idle?: number) =>
@@ -97,6 +98,8 @@ contextBridge.exposeInMainWorld("notchy", {
   clearUsageSnooze: () => ipcRenderer.send(IPC.USAGE_CLEAR_SNOOZE),
   setUsageShow: (enabled: boolean) =>
     ipcRenderer.send(IPC.USAGE_SET_SHOW, enabled),
+  setUsageShowModel: (enabled: boolean) =>
+    ipcRenderer.send(IPC.USAGE_SET_SHOW_MODEL, enabled),
   onUsageStateUpdated: (fn: (state: any) => void) => {
     const handler = (_e: any, state: any) => fn(state);
     ipcRenderer.on(IPC.USAGE_STATE_UPDATED, handler);
