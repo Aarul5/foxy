@@ -299,7 +299,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
   httpPort: 49152,
-  overlaySize: "M",
+  overlaySize: "XS",
   activeMascot: "default",
   notificationSoundsEnabled: true,
   snoozedUntil: null,

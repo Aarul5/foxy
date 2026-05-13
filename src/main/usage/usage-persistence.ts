@@ -12,8 +12,8 @@ import type { UsagePersistenceData } from "./types";
 const FILENAME = "foxy-usage.json";
 
 const DEFAULTS: UsagePersistenceData = {
-  showUsage: true,
-  showModelInfo: true,
+  showUsage: false,
+  showModelInfo: false,
   baselineMode: "auto",
   pollingEnabled: true,
   pollingIntervalActive: 30, // seconds

@@ -7,7 +7,7 @@ import { assetCache } from "./asset-cache";
 
 const DEFAULT_MASCOT: MascotConfig = {
   version: "2.0",
-  name: "Foxy Default",
+  name: "Sprouty",
   initialNode: "idle",
   autoPlay: true,
   sourceFormat: "foxy",
