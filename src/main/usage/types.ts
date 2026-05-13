@@ -107,9 +107,9 @@ export interface UsageState {
 }
 
 export interface UsagePersistenceData {
-  /** Whether to show the LED usage meter and model label in the notch overlay. */
+  /** Whether to show the LED usage meter and model label in the Foxy overlay. */
   showUsage: boolean;
-  /** Whether to show the active model name in the notch overlay. */
+  /** Whether to show the active model name in the Foxy overlay. */
   showModelInfo: boolean;
   /** "auto" = calibrate from max cost of prior blocks; number = USD budget per 5-hour block */
   baselineMode: "auto" | number;

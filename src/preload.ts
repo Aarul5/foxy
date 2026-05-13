@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
 
-contextBridge.exposeInMainWorld("notchy", {
+contextBridge.exposeInMainWorld("foxy", {
   // ─── Window ──────────────────────────────────────────────
   getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
   setBubbleExpanded: (expanded: boolean) =>
@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld("notchy", {
   mascotDragMove: (deltaX: number, deltaY: number) =>
     ipcRenderer.send(IPC.MASCOT_DRAG_MOVE, deltaX, deltaY),
 
-  // ─── Notch status (legacy, used by mascot state mapping) ──
+  // ─── Overlay status (legacy, used by mascot state mapping) ──
   onNotchStatus: (fn: (status: string) => void) => {
     const handler = (_e: any, status: string) => fn(status);
     ipcRenderer.on(IPC.NOTCH_STATUS, handler);

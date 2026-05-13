@@ -26,7 +26,7 @@ class NotificationStore {
   constructor() {
     this.filePath = path.join(
       app.getPath("userData"),
-      "notchy-notifications.json",
+      "foxy-notifications.json",
     );
     this.load();
   }

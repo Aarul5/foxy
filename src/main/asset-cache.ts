@@ -5,7 +5,7 @@ import * as https from "https";
 import * as http from "http";
 import { MascotConfig, MascotAssets } from "../shared/types";
 
-const CACHE_DIR_NAME = "notchy-asset-cache";
+const CACHE_DIR_NAME = "foxy-asset-cache";
 
 class AssetCache {
   private cacheDir: string;

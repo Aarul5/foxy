@@ -8,7 +8,7 @@ import {
 } from '../shared/types';
 
 /**
- * Converts a Masko.ai JSON export into Notchy's MascotConfig format.
+ * Converts a Masko.ai JSON export into Foxy's MascotConfig format.
  *
  * Masko items come in two flavours:
  *   - State items: have `image`/`transparent_image`, name is a single state ("Idle", "Working")

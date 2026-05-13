@@ -132,7 +132,7 @@ class HookHttpServer extends EventEmitter {
 
   private handleHealth(res: http.ServerResponse): void {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: "ok", port: this.port, app: "notchy" }));
+    res.end(JSON.stringify({ status: "ok", port: this.port, app: "foxy" }));
   }
 
   private handleHook(

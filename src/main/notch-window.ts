@@ -98,7 +98,9 @@ export class NotchWindow {
       if (savedPos?.x != null && savedPos?.y != null) {
         this.anchorPos = { x: savedPos.x, y: savedPos.y };
       } else {
-        // Default: bottom-right corner of the PRIMARY display
+        // Default: bottom-right corner of the PRIMARY display.
+        // The x formula in create() shifts the window left by extraW/2 when
+        // the bubble is wider than the mascot, so the mascot always stays put.
         const primary = screen.getPrimaryDisplay();
         const pwa = primary.workArea;
         this.anchorPos = {
@@ -144,10 +146,13 @@ export class NotchWindow {
       Math.min(this.anchorPos.y, workArea.y + workArea.height - base.height),
     );
 
-    // Window top-left: anchor is the mascot's top-left, but when bubble
-    // is showing the window is taller — the extra height goes ABOVE the mascot
+    // Window top-left: anchor is the mascot's top-left.
+    // Extra height goes ABOVE the mascot (bubble grows up).
+    // Extra width (bubble wider than mascot) is split equally left/right
+    // so the mascot — centered by CSS — stays at the same screen position.
     const extraH = height - base.height;
-    const x = this.anchorPos.x;
+    const extraW = Math.max(0, width - base.width);
+    const x = this.anchorPos.x - Math.round(extraW / 2);
     const y = this.anchorPos.y - extraH;
 
     audit.window("Creating BrowserWindow", {
@@ -458,9 +463,10 @@ export class NotchWindow {
       winLeft = Math.max(wa.x, Math.min(winLeft, wa.x + wa.width - winW));
       winTop = Math.max(wa.y, Math.min(winTop, wa.y + wa.height - winH));
 
-      // Anchor = mascot top-left. Window y = anchor.y - extraH, so anchor.y
-      // is the window top plus the bubble's extra (above-mascot) height.
-      this.anchorPos = { x: winLeft, y: winTop + extraH };
+      // Anchor = mascot top-left. Window y = anchor.y - extraH.
+      // Window x = anchor.x - extraW/2, so anchor.x = winLeft + extraW/2.
+      const extraWExpand = Math.round((winW - base.width) / 2);
+      this.anchorPos = { x: winLeft + extraWExpand, y: winTop + extraH };
       audit.window("setBubbleExpanded(true) — centered window", {
         from: this.preExpandAnchorPos,
         anchor: this.anchorPos,
@@ -512,7 +518,13 @@ export class NotchWindow {
     const bounds = this.window.getBounds();
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
     const extraH = Math.max(0, bounds.height - base.height);
-    this.anchorPos = { x: bounds.x, y: bounds.y + extraH };
+    // Recover the mascot's left-edge anchor: if the window was wider than base
+    // due to the bubble, it was shifted left by extraW/2 — add that back.
+    const extraW = Math.max(0, bounds.width - base.width);
+    this.anchorPos = {
+      x: bounds.x + Math.round(extraW / 2),
+      y: bounds.y + extraH,
+    };
     audit.window("updateAnchorFromWindow", {
       boundsY: bounds.y,
       boundsH: bounds.height,

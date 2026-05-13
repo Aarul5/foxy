@@ -1,7 +1,7 @@
 {
-  "name": "notchy",
-  "version": "1.3.0",
-  "description": "Claude Code in your screen's notch — for Windows",
+  "name": "foxy",
+  "version": "2.0.0",
+  "description": "Foxy — your friendly desktop mascot companion for Claude Code",
   "main": "dist/main/main/main.js",
   "scripts": {
     "dev": "npm run dev:kill && concurrently \"npm run dev:mascot\" \"npm run dev:main\"",
@@ -22,7 +22,7 @@
     "electron",
     "terminal",
     "claude",
-    "notch"
+    "fox"
   ],
   "author": "ArulJothy J",
   "license": "MIT",
@@ -46,8 +46,8 @@
     "vite": "^6.0.0"
   },
   "build": {
-    "appId": "com.notchy.app",
-    "productName": "Notchy",
+    "appId": "com.foxy.app",
+    "productName": "Foxy",
     "directories": {
       "output": "release"
     },

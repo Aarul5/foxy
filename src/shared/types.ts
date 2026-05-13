@@ -190,8 +190,8 @@ export interface MascotConfig {
   nodes: MascotNode[];
   edges: MascotEdge[];
   inputs?: MascotInput[];
-  /** Source format: 'notchy' (native) or 'masko' (imported from masko.ai) */
-  sourceFormat?: "notchy" | "masko";
+  /** Source format: 'foxy' (native) or 'masko' (imported from masko.ai) */
+  sourceFormat?: "foxy" | "masko";
   /** Original Masko JSON (preserved for re-export) */
   rawMaskoJson?: any;
 }
@@ -256,7 +256,7 @@ export interface CliIntegrationStatus {
 }
 
 /**
- * Which runtime Claude Code uses to execute Notchy's hook sender.
+ * Which runtime Claude Code uses to execute Foxy's hook sender.
  *  - "node": runs the .mjs script via `node` (requires Node.js on PATH)
  *  - "powershell": runs the .ps1 script via PowerShell (built into Windows)
  *
@@ -299,7 +299,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
   httpPort: 49152,
-  overlaySize: "M",
+  overlaySize: "XS",
   activeMascot: "default",
   notificationSoundsEnabled: true,
   snoozedUntil: null,
