@@ -98,11 +98,14 @@ export class NotchWindow {
       if (savedPos?.x != null && savedPos?.y != null) {
         this.anchorPos = { x: savedPos.x, y: savedPos.y };
       } else {
-        // Default: bottom-right corner of the PRIMARY display
+        // Default: bottom-right corner of the PRIMARY display, offset enough
+        // that the speech bubble fits without clipping the right edge.
         const primary = screen.getPrimaryDisplay();
         const pwa = primary.workArea;
+        const bubbleW = BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
+        const effectiveW = Math.max(base.width, bubbleW + 20);
         this.anchorPos = {
-          x: pwa.x + pwa.width - base.width - 20,
+          x: pwa.x + pwa.width - effectiveW - 20,
           y: pwa.y + pwa.height - base.height - 20,
         };
       }
