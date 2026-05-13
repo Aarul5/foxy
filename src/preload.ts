@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld("foxy", {
   mascotDragMove: (deltaX: number, deltaY: number) =>
     ipcRenderer.send(IPC.MASCOT_DRAG_MOVE, deltaX, deltaY),
 
-  // ─── Notch status (legacy, used by mascot state mapping) ──
+  // ─── Overlay status (legacy, used by mascot state mapping) ──
   onNotchStatus: (fn: (status: string) => void) => {
     const handler = (_e: any, status: string) => fn(status);
     ipcRenderer.on(IPC.NOTCH_STATUS, handler);

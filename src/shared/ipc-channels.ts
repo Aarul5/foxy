@@ -1,5 +1,5 @@
 export const IPC = {
-  // Notch window
+  // Overlay window
   NOTCH_STATUS: "notch:status",
   NOTCH_CLICK: "notch:click",
 

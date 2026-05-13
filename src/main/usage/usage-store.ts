@@ -5,7 +5,7 @@
  *  - Cold-load all JSONL on startup, then poll incrementally
  *  - Compute blocks, burn rate, projection, breakdown on every refresh
  *  - Detect threshold crossings and fire OS notifications
- *  - Publish UsageState via IPC to the notch renderer and detail panel
+ *  - Publish UsageState via IPC to the Foxy overlay and detail panel
  *  - Coordinate the "worry mode" mascot modifier at 90%
  */
 
@@ -52,14 +52,14 @@ class UsageStore {
   private dedupSeen = new Set<string>();
   private claudePaths: string[] = [];
   private pollingTimer: NodeJS.Timeout | null = null;
-  private notchWin: BrowserWindow | null = null;
+  private mascotWin: BrowserWindow | null = null;
   private panelWin: BrowserWindow | null = null;
   private limitResetTime: number | null = null;
 
   // ── Initialisation ──────────────────────────────────────────────────────────
 
-  async init(notchWindow: BrowserWindow): Promise<void> {
-    this.notchWin = notchWindow;
+  async init(mascotWindow: BrowserWindow): Promise<void> {
+    this.mascotWin = mascotWindow;
 
     this.claudePaths = await getClaudePaths();
     if (this.claudePaths.length === 0) {
@@ -342,8 +342,8 @@ class UsageStore {
 
     // Trigger worry-mode mascot modifier if changed
     if (prevState?.worryMode !== worryMode) {
-      if (this.notchWin && !this.notchWin.isDestroyed()) {
-        this.notchWin.webContents.send(IPC.USAGE_WORRY_MODE, worryMode);
+      if (this.mascotWin && !this.mascotWin.isDestroyed()) {
+        this.mascotWin.webContents.send(IPC.USAGE_WORRY_MODE, worryMode);
       }
     }
   }
@@ -410,9 +410,9 @@ class UsageStore {
       // Notifications may not be available on all Windows configurations
     }
 
-    // Also send to notch renderer as an in-app event
-    if (this.notchWin && !this.notchWin.isDestroyed()) {
-      this.notchWin.webContents.send(IPC.USAGE_THRESHOLD_EVENT, event);
+    // Also send to Foxy overlay as an in-app event
+    if (this.mascotWin && !this.mascotWin.isDestroyed()) {
+      this.mascotWin.webContents.send(IPC.USAGE_THRESHOLD_EVENT, event);
     }
   }
 
@@ -481,10 +481,10 @@ class UsageStore {
   // ── IPC broadcast ───────────────────────────────────────────────────────────
 
   private broadcast(state: UsageState): void {
-    // Always push full state to the notch — it reads state.showUsage to gate
+    // Always push full state to Foxy — it reads state.showUsage to gate
     // the LED meter independently while keeping the model label visible.
-    if (this.notchWin && !this.notchWin.isDestroyed()) {
-      this.notchWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
+    if (this.mascotWin && !this.mascotWin.isDestroyed()) {
+      this.mascotWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
     }
     if (this.panelWin && !this.panelWin.isDestroyed()) {
       this.panelWin.webContents.send(IPC.USAGE_STATE_UPDATED, state);
@@ -516,8 +516,8 @@ class UsageStore {
   setShowUsage(enabled: boolean): void {
     usagePersistence.update({ showUsage: enabled });
     // Recompute so the new showUsage value is broadcast in state immediately.
-    // The notch renderer gates the LED on state.showUsage; the model label is
-    // shown independently, so there is no need to clear the notch on disable.
+    // Foxy gates the LED on state.showUsage; the model label is
+    // shown independently, so there is no need to clear the overlay on disable.
     this.recompute();
   }
 
@@ -549,7 +549,7 @@ class UsageStore {
   destroy(): void {
     this.stopPolling();
     this.panelWin = null;
-    this.notchWin = null;
+    this.mascotWin = null;
   }
 }
 

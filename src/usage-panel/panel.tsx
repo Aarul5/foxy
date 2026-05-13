@@ -494,7 +494,7 @@ function SettingsTab({
               window.foxy.setUsageShow(e.target.checked);
             }}
           />
-          Show usage meter in notch
+          Show usage meter in overlay
         </label>
         <label className="setting-row">
           <input
@@ -505,7 +505,7 @@ function SettingsTab({
               window.foxy.setUsageShowModel(e.target.checked);
             }}
           />
-          Show model name in notch
+          Show model name in overlay
         </label>
       </div>
 
