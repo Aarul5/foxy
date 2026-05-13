@@ -530,23 +530,32 @@ body,
   cursor: pointer;
 }
 
-/* ─── Expanded bubble: full-detail scrollable view ─── */
+/* ─── Expanded bubble: fills available vertical space ─── */
+.speech-bubble.expanded {
+  display: flex;
+  flex-direction: column;
+  cursor: default;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ─── Full-detail view — grows to fill window, scrolls only if truly needed ─── */
 .bubble-details {
-  margin-bottom: 8px;
-  max-height: 200px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  margin-bottom: 8px;
+  background: #f0f4f8;
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 10px 12px;
   user-select: text;
   cursor: auto;
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: #b0bec5 transparent;
 }
 
 .bubble-detail-row {
-  margin-bottom: 6px;
+  margin-bottom: 10px;
 }
 
 .bubble-detail-row:last-child {
@@ -557,26 +566,29 @@ body,
   display: block;
   font-size: 9px;
   font-weight: 700;
-  color: #6b7280;
+  color: #64748b;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 2px;
+  letter-spacing: 0.6px;
+  margin-bottom: 4px;
 }
 
 .bubble-detail-value {
   margin: 0;
-  font-size: 9px;
+  padding: 8px 10px;
+  font-size: 10px;
   font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
   color: #1e293b;
   white-space: pre-wrap;
-  word-break: break-all;
-  background: transparent;
-  line-height: 1.4;
+  word-break: break-word;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  line-height: 1.5;
 }
 
 .bubble-detail-empty {
-  font-size: 9px;
-  color: #9ca3af;
+  font-size: 10px;
+  color: #94a3b8;
   font-style: italic;
 }
 

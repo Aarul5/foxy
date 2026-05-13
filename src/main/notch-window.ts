@@ -11,22 +11,22 @@ app.on("before-quit", () => {
 
 // Extra height for expanded bubble (full tool input view)
 const BUBBLE_EXPANDED_EXTRA_HEIGHT: Record<string, number> = {
-  XXS: 320,
-  XS: 370,
-  S: 390,
-  M: 420,
-  L: 440,
-  XL: 460,
+  XXS: 400,
+  XS: 440,
+  S: 480,
+  M: 520,
+  L: 560,
+  XL: 600,
 };
 
-// Width for expanded bubble — wide enough to show formatted JSON
+// Width for expanded bubble — wide enough to show long commands without wrapping
 const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
-  XXS: 200,
-  XS: 240,
-  S: 280,
-  M: 320,
-  L: 360,
-  XL: 400,
+  XXS: 260,
+  XS: 310,
+  S: 370,
+  M: 440,
+  L: 500,
+  XL: 560,
 };
 
 // Base mascot sizes (without bubble)
