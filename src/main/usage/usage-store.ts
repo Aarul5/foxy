@@ -429,7 +429,7 @@ class UsageStore {
       height: 580,
       minWidth: 360,
       minHeight: 400,
-      title: "Notchy — Usage",
+      title: "Foxy — Usage",
       backgroundColor: "#0f1117",
       webPreferences: {
         // From dist/main/main/usage/ → up 3 levels → dist/ → preload.js

@@ -3,9 +3,9 @@ import * as fs from "fs";
 import * as path from "path";
 
 /**
- * Comprehensive audit logger for Notchy.
+ * Comprehensive audit logger for Foxy.
  * Writes ALL app events to a timestamped log file in the userData directory.
- * Log file: %APPDATA%/notchy/audit-YYYY-MM-DD.log
+ * Log file: %APPDATA%/foxy/audit-YYYY-MM-DD.log
  *
  * Categories:
  *   WINDOW   — create, show, hide, destroy, move, resize, recreate

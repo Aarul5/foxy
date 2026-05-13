@@ -1,5 +1,5 @@
 /**
- * Thin read/write wrapper for notchy-usage.json in Electron's userData directory.
+ * Thin read/write wrapper for foxy-usage.json in Electron's userData directory.
  * Keeps user settings (baseline, polling, quiet hours, snooze, fired thresholds)
  * across app restarts.
  */
@@ -9,7 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { UsagePersistenceData } from "./types";
 
-const FILENAME = "notchy-usage.json";
+const FILENAME = "foxy-usage.json";
 
 const DEFAULTS: UsagePersistenceData = {
   showUsage: true,

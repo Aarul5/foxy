@@ -33,7 +33,7 @@ export function createTray(): Tray {
   }
 
   tray = new Tray(icon);
-  tray.setToolTip("Notchy — Claude Code Mascot");
+  tray.setToolTip("Foxy — Claude Code Mascot");
 
   tray.on("click", () => {
     const win = notchWindow.getWindow();
@@ -490,7 +490,7 @@ function updateTrayMenu(): void {
 
     { type: "separator" },
     {
-      label: "Quit Notchy",
+      label: "Quit Foxy",
       click: () => app.quit(),
     },
   ];

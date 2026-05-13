@@ -27,7 +27,7 @@ class PermissionManager {
   constructor() {
     this.historyPath = path.join(
       app.getPath("userData"),
-      "notchy-approval-history.json",
+      "foxy-approval-history.json",
     );
     this.loadHistory();
   }

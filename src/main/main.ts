@@ -62,7 +62,7 @@ function recomputeModel() {
 app.whenReady().then(() => {
   // Initialize audit logger first
   audit.init();
-  audit.appEvent("app.whenReady() fired — starting Notchy");
+  audit.appEvent("app.whenReady() fired — starting Foxy");
 
   registerIpcHandlers();
   audit.appEvent("IPC handlers registered");

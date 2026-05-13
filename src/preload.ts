@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
 
-contextBridge.exposeInMainWorld("notchy", {
+contextBridge.exposeInMainWorld("foxy", {
   // ─── Window ──────────────────────────────────────────────
   getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
   setBubbleExpanded: (expanded: boolean) =>

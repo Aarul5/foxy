@@ -7,10 +7,10 @@ import { assetCache } from "./asset-cache";
 
 const DEFAULT_MASCOT: MascotConfig = {
   version: "2.0",
-  name: "Notchy Default",
+  name: "Foxy Default",
   initialNode: "idle",
   autoPlay: true,
-  sourceFormat: "notchy",
+  sourceFormat: "foxy",
   nodes: [
     { id: "idle", name: "Idle" },
     { id: "working", name: "Working" },
@@ -80,7 +80,7 @@ class MascotStore {
   private storePath: string;
 
   constructor() {
-    this.storePath = path.join(app.getPath("userData"), "notchy-mascots");
+    this.storePath = path.join(app.getPath("userData"), "foxy-mascots");
     this.ensureDir();
     this.load();
   }
@@ -93,7 +93,7 @@ class MascotStore {
     return Array.from(this.mascots.entries()).map(([name, config]) => ({
       name,
       isActive: name === this.activeMascotName,
-      sourceFormat: config.sourceFormat || "notchy",
+      sourceFormat: config.sourceFormat || "foxy",
     }));
   }
 
@@ -114,7 +114,7 @@ class MascotStore {
     return false;
   }
 
-  /** Import a Notchy-native mascot config (no asset caching) */
+  /** Import a Foxy-native mascot config (no asset caching) */
   importMascotSync(config: MascotConfig): void {
     const name = config.name || "custom-" + Date.now();
     this.mascots.set(name, config);
@@ -168,7 +168,7 @@ class MascotStore {
     return config;
   }
 
-  /** Import from a JSON file path (auto-detects Masko vs Notchy format) */
+  /** Import from a JSON file path (auto-detects Masko vs Foxy format) */
   async importFromFile(filePath: string): Promise<MascotConfig> {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
 
@@ -180,7 +180,7 @@ class MascotStore {
       return this.importMascot(raw);
     } else {
       throw new Error(
-        "Unrecognized mascot format. Expected Masko collection or Notchy config.",
+        "Unrecognized mascot format. Expected Masko collection or Foxy config.",
       );
     }
   }
