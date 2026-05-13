@@ -22,6 +22,7 @@ body,
   width: 100%;
   height: 100%;
   background: transparent !important;
+  min-width: 0;
 }
 
 /* ─── Mascot character ─── */
@@ -530,13 +531,16 @@ body,
   cursor: pointer;
 }
 
-/* ─── Expanded bubble: fills available vertical space ─── */
+/* ─── Expanded bubble: fills full window width + available vertical space ─── */
 .speech-bubble.expanded {
   display: flex;
   flex-direction: column;
   cursor: default;
   flex: 1;
   min-height: 0;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
 }
 
 /* ─── Full-detail view — grows to fill window, scrolls only if truly needed ─── */

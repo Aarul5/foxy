@@ -770,7 +770,7 @@ function SpeechBubble({
   return (
     <div
       className={`speech-bubble${isExpanded ? " expanded" : ""}`}
-      style={{ width: bubbleWidth }}
+      style={isExpanded ? undefined : { width: bubbleWidth }}
       onClick={onToggleExpand}
     >
       {/* Project name — shows which terminal session */}
