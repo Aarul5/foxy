@@ -284,10 +284,13 @@ process.stdin.on("end", () => {
       let data = "";
       res.on("data", (chunk) => (data += chunk));
       res.on("end", () => {
+        // Always write the response JSON to stdout so Claude Code can parse
+        // the permissionDecision. Exit 2 is defense-in-depth for deny so
+        // older Claude Code versions that rely on exit codes still block.
+        process.stdout.write(data);
         if (data.includes('"deny"')) {
           process.exit(2);
         }
-        process.stdout.write(data);
         process.exit(0);
       });
     },

@@ -11,22 +11,24 @@ app.on("before-quit", () => {
 
 // Extra height for expanded bubble (full tool input view)
 const BUBBLE_EXPANDED_EXTRA_HEIGHT: Record<string, number> = {
-  XXS: 400,
-  XS: 440,
-  S: 480,
-  M: 520,
-  L: 560,
-  XL: 600,
+  XXS: 480,
+  XS: 520,
+  S: 560,
+  M: 600,
+  L: 640,
+  XL: 680,
 };
 
-// Width for expanded bubble — wide enough to show long commands without wrapping
+// Width for expanded bubble — large enough to show full Windows paths,
+// long git commands, and multi-line bash here-docs without wrapping every word.
+// These are intentionally wide; the user wants the full content visible at once.
 const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
-  XXS: 260,
-  XS: 310,
-  S: 370,
-  M: 440,
-  L: 500,
-  XL: 560,
+  XXS: 420,
+  XS: 480,
+  S: 540,
+  M: 620,
+  L: 680,
+  XL: 740,
 };
 
 // Base mascot sizes (without bubble)
@@ -77,6 +79,13 @@ export class NotchWindow {
    * whether the bubble is showing or not.
    */
   private anchorPos: { x: number; y: number } | null = null;
+
+  /**
+   * Pre-expand anchor — saved when the bubble expands and the mascot is
+   * temporarily moved toward screen center so the upward-growing bubble
+   * stays on-screen. Restored when the bubble collapses.
+   */
+  private preExpandAnchorPos: { x: number; y: number } | null = null;
 
   create(hidden = false): BrowserWindow {
     this.currentSizeKey = settingsManager.get("overlaySize") || "M";
@@ -410,22 +419,67 @@ export class NotchWindow {
     };
   }
 
-  /** Expand or collapse the bubble in-place (no window recreate). */
+  /** Expand or collapse the bubble. On Windows, transparent frameless windows
+   *  cannot be resized via setBounds — the window must be destroyed and
+   *  recreated. Same approach as setBubbleVisible.
+   *
+   *  On expand: temporarily moves the mascot toward the horizontal center of
+   *  its current display, with Y clamped so the upward-growing bubble fits.
+   *  On collapse: restores the pre-expand anchor. */
   setBubbleExpanded(expanded: boolean): void {
     if (!this.window || this.window.isDestroyed()) return;
-    if (!this.anchorPos) return;
     if (this.isExpanded === expanded) return;
 
+    if (expanded && this.anchorPos) {
+      this.preExpandAnchorPos = { ...this.anchorPos };
+      const display = screen.getDisplayNearestPoint({
+        x: this.anchorPos.x,
+        y: this.anchorPos.y,
+      });
+      const wa = display.workArea;
+      const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+      const extraH =
+        BUBBLE_EXPANDED_EXTRA_HEIGHT[this.currentSizeKey] ||
+        BUBBLE_EXPANDED_EXTRA_HEIGHT.M;
+      const expandedBubbleW =
+        BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M;
+
+      // Total window dimensions when expanded — must match getEffectiveSize().
+      const winW = Math.max(base.width, expandedBubbleW + 20);
+      const winH = base.height + extraH;
+
+      // Center the WINDOW on the work area. The mascot is centered inside the
+      // window by CSS, so centering the window also visually centers the
+      // mascot — but using base.width here would leave the wider window
+      // extending off to one side, which is the bug we just hit.
+      let winLeft = wa.x + Math.round((wa.width - winW) / 2);
+      let winTop = wa.y + Math.round((wa.height - winH) / 2);
+      // Clamp so the window stays inside the work area on every edge.
+      winLeft = Math.max(wa.x, Math.min(winLeft, wa.x + wa.width - winW));
+      winTop = Math.max(wa.y, Math.min(winTop, wa.y + wa.height - winH));
+
+      // Anchor = mascot top-left. Window y = anchor.y - extraH, so anchor.y
+      // is the window top plus the bubble's extra (above-mascot) height.
+      this.anchorPos = { x: winLeft, y: winTop + extraH };
+      audit.window("setBubbleExpanded(true) — centered window", {
+        from: this.preExpandAnchorPos,
+        anchor: this.anchorPos,
+        winSize: { width: winW, height: winH },
+        workArea: wa,
+      });
+    } else if (!expanded && this.preExpandAnchorPos) {
+      audit.window("setBubbleExpanded(false) — restoring pre-expand anchor", {
+        from: this.anchorPos,
+        to: this.preExpandAnchorPos,
+      });
+      this.anchorPos = this.preExpandAnchorPos;
+      this.preExpandAnchorPos = null;
+    }
+
     this.isExpanded = expanded;
-    const { width, height } = this.getEffectiveSize();
-    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
-    const extraH = height - base.height;
-    this.window.setBounds({
-      x: this.anchorPos.x,
-      y: this.anchorPos.y - extraH,
-      width,
-      height,
-    });
+    // Pass useStoredAnchor=true so recreate doesn't overwrite the centered/
+    // restored anchor we just set by reading the current (stale) window bounds.
+    this.recreateWithCurrentState(true);
   }
 
   setLastLoadUrl(url: string): void {
@@ -468,7 +522,9 @@ export class NotchWindow {
     });
   }
 
-  private async recreateWithCurrentState(): Promise<void> {
+  private async recreateWithCurrentState(
+    useStoredAnchor = false,
+  ): Promise<void> {
     if (!this.window || this.window.isDestroyed()) {
       audit.log("WINDOW", "WARN", "recreate skipped: window null/destroyed");
       return;
@@ -479,8 +535,12 @@ export class NotchWindow {
     }
     this.isRecreating = true;
 
-    // Update anchor from current window position before any async work
-    this.updateAnchorFromWindow();
+    // Update anchor from current window position before any async work,
+    // unless the caller (e.g. setBubbleExpanded) has explicitly set the
+    // anchor to a centered/restored position that must not be overwritten.
+    if (!useStoredAnchor) {
+      this.updateAnchorFromWindow();
+    }
 
     const currentUrl = this.lastLoadUrl || this.window.webContents.getURL();
     const oldBounds = this.window.getBounds();
@@ -565,7 +625,9 @@ export class NotchWindow {
     if (this.positionSaveTimer) clearTimeout(this.positionSaveTimer);
     this.positionSaveTimer = setTimeout(() => {
       if (!this.anchorPos) return;
-      // Always save the anchor position (stable, never drifts)
+      // While the bubble is expanded the mascot is temporarily centered;
+      // don't persist that position over the user's actual saved one.
+      if (this.isExpanded) return;
       settingsManager.set("mascotPosition", {
         x: this.anchorPos.x,
         y: this.anchorPos.y,

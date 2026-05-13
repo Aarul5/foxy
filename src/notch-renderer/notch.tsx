@@ -139,10 +139,12 @@ function MascotApp() {
       return;
     }
 
-    // Load size info
+    // Load size info — also restore isBubbleExpanded from main process,
+    // since the window recreate (for resize) tears down React state.
     window.notchy.getSizeInfo().then((info: SizeInfo) => {
       console.log("[AUDIT:RENDER] getSizeInfo returned:", JSON.stringify(info));
       setSizeInfo(info);
+      setIsBubbleExpanded(info.isExpanded || false);
     });
 
     // Load auto-approve setting
@@ -350,8 +352,11 @@ function MascotApp() {
   const handleToggleExpand = useCallback(() => {
     setIsBubbleExpanded((prev) => {
       const next = !prev;
+      // The window is recreated by main (transparent windows on Windows
+      // can't be resized in place). The new renderer will read isExpanded
+      // back from getSizeInfo on mount, so this optimistic update is just
+      // for the brief moment before the swap.
       window.notchy?.setBubbleExpanded(next);
-      window.notchy?.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
       return next;
     });
   }, []);
@@ -399,16 +404,21 @@ function MascotApp() {
     }
   }, [mascotState, videoPlaying, imgError]);
 
-  // Collapse the expanded bubble when the top permission changes (new alert)
+  // Collapse the expanded bubble when the top permission changes (new alert).
+  // Skip the first-mount transition: on initial mount the ref is undefined,
+  // and we should NOT treat that as a change (would needlessly recreate the
+  // window right after the renderer already mounted in its expanded state).
   useEffect(() => {
     const newTopId = permissions[0]?.id;
-    if (newTopId !== topPermIdRef.current) {
+    const oldId = topPermIdRef.current;
+    if (newTopId !== oldId) {
       topPermIdRef.current = newTopId;
-      setIsBubbleExpanded(false);
-      window.notchy?.setBubbleExpanded(false);
-      window.notchy?.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
+      if (oldId !== undefined && isBubbleExpanded) {
+        setIsBubbleExpanded(false);
+        window.notchy?.setBubbleExpanded(false);
+      }
     }
-  }, [permissions]);
+  }, [permissions, isBubbleExpanded]);
 
   // AUDIT: log permission changes
   useEffect(() => {

@@ -531,31 +531,25 @@ body,
   cursor: pointer;
 }
 
-/* ─── Expanded bubble: fills full window width + available vertical space ─── */
+/* ─── Expanded bubble: fills full window width, sizes to content height ─── */
 .speech-bubble.expanded {
   display: flex;
   flex-direction: column;
   cursor: default;
-  flex: 1;
-  min-height: 0;
   width: 100%;
   max-width: none;
   box-sizing: border-box;
 }
 
-/* ─── Full-detail view — grows to fill window, scrolls only if truly needed ─── */
+/* ─── Full-detail view — sizes to content; remaining window area stays
+       transparent so the bubble matches the data, not the window ─── */
 .bubble-details {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
   margin-bottom: 8px;
   background: #f0f4f8;
   border-radius: 8px;
   padding: 10px 12px;
   user-select: text;
   cursor: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #b0bec5 transparent;
 }
 
 .bubble-detail-row {
