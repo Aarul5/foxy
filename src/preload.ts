@@ -4,6 +4,8 @@ import { IPC } from "./shared/ipc-channels";
 contextBridge.exposeInMainWorld("notchy", {
   // ─── Window ──────────────────────────────────────────────
   getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
+  setBubbleExpanded: (expanded: boolean) =>
+    ipcRenderer.send(IPC.WINDOW_SET_BUBBLE_EXPANDED, expanded),
 
   // ─── Settings ─────────────────────────────────────────────
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),

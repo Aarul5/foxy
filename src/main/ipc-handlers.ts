@@ -13,6 +13,9 @@ import { usageStore } from "./usage/usage-store";
 export function registerIpcHandlers(): void {
   // --- Window size info ---
   ipcMain.handle(IPC.WINDOW_SIZE_INFO, () => notchWindow.getSizeInfo());
+  ipcMain.on(IPC.WINDOW_SET_BUBBLE_EXPANDED, (_e, expanded: boolean) => {
+    notchWindow.setBubbleExpanded(expanded);
+  });
 
   // --- Settings ---
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());

@@ -42,6 +42,7 @@ interface SizeInfo {
   baseHeight: number;
   bubbleWidth: number;
   hasBubble: boolean;
+  isExpanded: boolean;
 }
 
 const NODE_COLORS: Record<string, string> = {
@@ -107,6 +108,8 @@ function MascotApp() {
   const [activeBuffer, setActiveBuffer] = useState<"A" | "B">("A");
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+  const topPermIdRef = useRef<string | undefined>(undefined);
+  const [isBubbleExpanded, setIsBubbleExpanded] = useState(false);
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
   const [activeModel, setActiveModel] = useState<string | null>(null);
   const [showUsage, setShowUsage] = useState(true); // default true until persisted value arrives
@@ -344,6 +347,15 @@ function MascotApp() {
     dragRef.current = null;
   }, []);
 
+  const handleToggleExpand = useCallback(() => {
+    setIsBubbleExpanded((prev) => {
+      const next = !prev;
+      window.notchy?.setBubbleExpanded(next);
+      window.notchy?.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
+      return next;
+    });
+  }, []);
+
   // AUDIT: log ALL renderer state changes to console (piped to audit log via main process)
   useEffect(() => {
     if (mascotState) {
@@ -386,6 +398,17 @@ function MascotApp() {
       console.log("[AUDIT:RENDER] mascotState is NULL — waiting for data");
     }
   }, [mascotState, videoPlaying, imgError]);
+
+  // Collapse the expanded bubble when the top permission changes (new alert)
+  useEffect(() => {
+    const newTopId = permissions[0]?.id;
+    if (newTopId !== topPermIdRef.current) {
+      topPermIdRef.current = newTopId;
+      setIsBubbleExpanded(false);
+      window.notchy?.setBubbleExpanded(false);
+      window.notchy?.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
+    }
+  }, [permissions]);
 
   // AUDIT: log permission changes
   useEffect(() => {
@@ -478,6 +501,8 @@ function MascotApp() {
           autoApprove={autoApprove}
           autoApproveDelay={autoApproveDelay}
           bubbleWidth={bubbleWidth}
+          isExpanded={isBubbleExpanded}
+          onToggleExpand={handleToggleExpand}
           onAllow={(id) => window.notchy.permissionAction(id, "approve")}
           onDeny={(id) => window.notchy.permissionAction(id, "deny")}
           onDismiss={(id) => window.notchy.permissionAction(id, "defer")}
@@ -690,6 +715,8 @@ function SpeechBubble({
   autoApprove,
   autoApproveDelay,
   bubbleWidth,
+  isExpanded,
+  onToggleExpand,
   onAllow,
   onDeny,
   onDismiss,
@@ -699,6 +726,8 @@ function SpeechBubble({
   autoApprove: boolean;
   autoApproveDelay: number;
   bubbleWidth: number;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
   onAllow: (id: string) => void;
   onDeny: (id: string) => void;
   onDismiss: (id: string) => void;
@@ -726,30 +755,62 @@ function SpeechBubble({
     };
   }, [autoApprove, autoApproveDelay, permission.id]);
 
-  const handleAllow = () => {
+  const handleAllow = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (timerRef.current) clearInterval(timerRef.current);
     onAllow(permission.id);
   };
 
-  const handleDeny = () => {
+  const handleDeny = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (timerRef.current) clearInterval(timerRef.current);
     onDeny(permission.id);
   };
 
   return (
-    <div className="speech-bubble" style={{ width: bubbleWidth }}>
+    <div
+      className={`speech-bubble${isExpanded ? " expanded" : ""}`}
+      style={{ width: bubbleWidth }}
+      onClick={onToggleExpand}
+    >
       {/* Project name — shows which terminal session */}
       {permission.projectName && (
         <div className="bubble-project">{permission.projectName}</div>
       )}
 
-      {/* Top row: tool badge + close */}
+      {/* Top row: tool badge + expand toggle + close */}
       <div className="bubble-top">
         <span className="bubble-tool-badge">{permission.toolName}</span>
         <div className="bubble-top-actions">
           <button
             className="bubble-icon-btn"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand();
+            }}
+            title={isExpanded ? "Collapse" : "Expand details"}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {isExpanded ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <polyline points="6 9 12 15 18 9" />
+              )}
+            </svg>
+          </button>
+          <button
+            className="bubble-icon-btn"
+            onClick={(e) => {
+              e.stopPropagation();
               if (timerRef.current) clearInterval(timerRef.current);
               onDismiss(permission.id);
             }}
@@ -771,10 +832,34 @@ function SpeechBubble({
         </div>
       </div>
 
-      {/* Command preview */}
-      {permission.inputPreview && permission.inputPreview !== "{}" && (
-        <div className="bubble-preview" title={permission.inputPreview}>
-          {permission.inputPreview}
+      {/* Collapsed: command preview */}
+      {!isExpanded &&
+        permission.inputPreview &&
+        permission.inputPreview !== "{}" && (
+          <div className="bubble-preview" title={permission.inputPreview}>
+            {permission.inputPreview}
+          </div>
+        )}
+
+      {/* Expanded: full tool input details */}
+      {isExpanded && (
+        <div className="bubble-details" onClick={(e) => e.stopPropagation()}>
+          {Object.entries(permission.toolInput).length > 0 ? (
+            Object.entries(permission.toolInput).map(([key, value]) => {
+              const strValue =
+                typeof value === "string"
+                  ? value
+                  : JSON.stringify(value, null, 2);
+              return (
+                <div key={key} className="bubble-detail-row">
+                  <span className="bubble-detail-key">{key}</span>
+                  <pre className="bubble-detail-value">{strValue}</pre>
+                </div>
+              );
+            })
+          ) : (
+            <span className="bubble-detail-empty">No input parameters</span>
+          )}
         </div>
       )}
 
@@ -796,7 +881,13 @@ function SpeechBubble({
       </div>
 
       {/* Always allow */}
-      <button className="btn-always" onClick={handleAllow}>
+      <button
+        className="btn-always"
+        onClick={(e) => {
+          e.stopPropagation();
+          onAllow(permission.id);
+        }}
+      >
         Always allow in this project
       </button>
 

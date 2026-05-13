@@ -29,6 +29,7 @@ export const IPC = {
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",
+  WINDOW_SET_BUBBLE_EXPANDED: "window:set-bubble-expanded",
 
   // Mascot
   MASCOT_STATE: "mascot:state",

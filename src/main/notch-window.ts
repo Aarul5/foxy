@@ -9,6 +9,26 @@ app.on("before-quit", () => {
   isQuitting = true;
 });
 
+// Extra height for expanded bubble (full tool input view)
+const BUBBLE_EXPANDED_EXTRA_HEIGHT: Record<string, number> = {
+  XXS: 320,
+  XS: 370,
+  S: 390,
+  M: 420,
+  L: 440,
+  XL: 460,
+};
+
+// Width for expanded bubble — wide enough to show formatted JSON
+const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
+  XXS: 200,
+  XS: 240,
+  S: 280,
+  M: 320,
+  L: 360,
+  XL: 400,
+};
+
 // Base mascot sizes (without bubble)
 const BASE_SIZES: Record<string, { width: number; height: number }> = {
   XXS: { width: 70, height: 105 },
@@ -46,6 +66,7 @@ export class NotchWindow {
   private ipcRegistered = false;
   private currentSizeKey = "M";
   private hasBubble = false;
+  private isExpanded = false;
   private lastLoadUrl = "";
   private bubbleDebounce: ReturnType<typeof setTimeout> | null = null;
   private isRecreating = false;
@@ -373,15 +394,38 @@ export class NotchWindow {
     baseHeight: number;
     bubbleWidth: number;
     hasBubble: boolean;
+    isExpanded: boolean;
   } {
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const bubbleWidth = this.isExpanded
+      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
       sizeKey: this.currentSizeKey,
       baseWidth: base.width,
       baseHeight: base.height,
-      bubbleWidth: BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M,
+      bubbleWidth,
       hasBubble: this.hasBubble,
+      isExpanded: this.isExpanded,
     };
+  }
+
+  /** Expand or collapse the bubble in-place (no window recreate). */
+  setBubbleExpanded(expanded: boolean): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    if (!this.anchorPos) return;
+    if (this.isExpanded === expanded) return;
+
+    this.isExpanded = expanded;
+    const { width, height } = this.getEffectiveSize();
+    const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const extraH = height - base.height;
+    this.window.setBounds({
+      x: this.anchorPos.x,
+      y: this.anchorPos.y - extraH,
+      width,
+      height,
+    });
   }
 
   setLastLoadUrl(url: string): void {
@@ -390,18 +434,17 @@ export class NotchWindow {
 
   private getEffectiveSize(): { width: number; height: number } {
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
-    const extraH = this.hasBubble
-      ? BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M
-      : 0;
-    const bubbleW = BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
-    // Only expand width when the bubble is actually visible — keeps XS and S
-    // at their compact base widths when idle, preventing the mascot character
-    // from growing unexpectedly large due to the bubble's wider footprint.
-    const effectiveWidth = this.hasBubble
-      ? Math.max(base.width, bubbleW + 20)
-      : base.width;
+    if (!this.hasBubble) return base;
+
+    const extraH = this.isExpanded
+      ? BUBBLE_EXPANDED_EXTRA_HEIGHT[this.currentSizeKey] ||
+        BUBBLE_EXPANDED_EXTRA_HEIGHT.M
+      : BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M;
+    const bubbleW = this.isExpanded
+      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
-      width: effectiveWidth,
+      width: Math.max(base.width, bubbleW + 20),
       height: base.height + extraH,
     };
   }
