@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -19,7 +19,7 @@ import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { allowSleep } from "./sleep-prevention";
 import { hookHttpServer } from "./http-server";
-import { hookInstaller } from "./hook-installer";
+import { hookManager } from "./hooks/hook-manager";
 import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
@@ -27,6 +27,37 @@ import { mascotStore } from "./mascot-store";
 import { terminalFocus } from "./terminal-focus";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
+import { usageStore } from "./usage/usage-store";
+
+const MODEL_DISPLAY: Record<string, string> = {
+  opus: "Claude Opus 4.7",
+  "opus[1m]": "Claude Opus 4.7",
+  sonnet: "Claude Sonnet 4.6",
+  haiku: "Claude Haiku 4.5",
+};
+
+function formatModelName(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (MODEL_DISPLAY[lower]) return MODEL_DISPLAY[lower];
+  const m = lower.match(/claude[- ](opus|sonnet|haiku)[- ](\d+)[- ]?(\d*)/);
+  if (m) {
+    const [, family, major, minor] = m;
+    const ver = minor ? `${major}.${minor}` : major;
+    return `Claude ${family.charAt(0).toUpperCase() + family.slice(1)} ${ver}`;
+  }
+  return raw;
+}
+
+// Per-session model tracking (module-scope so initHookSystem can access it)
+const sessionModels = new Map<string, string>(); // hookSessionId → display name
+let defaultModel: string | null = null;
+
+function recomputeModel() {
+  const all = new Set<string>();
+  if (defaultModel) all.add(defaultModel);
+  for (const m of sessionModels.values()) all.add(m);
+  mascotEngine.setCurrentModel(all.size > 0 ? [...all].join(" · ") : null);
+}
 
 app.whenReady().then(() => {
   // Initialize audit logger first
@@ -134,18 +165,26 @@ app.whenReady().then(() => {
     const hasWorking = sessions.some(
       (s) => s.status === TerminalStatus.Working,
     );
-    const hasWaiting = sessions.some(
-      (s) => s.status === TerminalStatus.WaitingForInput,
-    );
+    // isIdle = no sessions actively working.
+    // WaitingForInput (PermissionRequest/Elicitation) is handled separately by isAlert,
+    // so it should NOT prevent the mascot from going idle.
     const inputs = {
       isWorking: hasWorking,
-      isIdle: !hasWorking && !hasWaiting,
+      isIdle: !hasWorking,
       isAlert: permissionManager.hasPending(),
       sessionCount: sessionStore.getHookSessionCount(),
     };
+    // DIAGNOSTIC: log every session's status so we can trace what's contributing
+    const sessionDetails = sessions.map((s) => ({
+      id: s.id.slice(0, 8),
+      status: s.status,
+      project: s.projectName,
+      hasStarted: s.hasStarted,
+    }));
     audit.mascot("sessionStore.onChange → setSystemInputs", {
       totalSessions: sessions.length,
       ...inputs,
+      sessions: sessionDetails,
     });
     mascotEngine.setSystemInputs(inputs);
   });
@@ -168,6 +207,16 @@ app.whenReady().then(() => {
     permissionManager.cleanupExpired();
     sessionStore.cleanupStale();
   }, 30_000);
+
+  // Immediate cleanup when the system resumes from sleep/hibernate.
+  // Without this, sessions that were Working before sleep stay Working until
+  // the 30-second interval fires — making the mascot show "Working" on wake
+  // even when all Claude Code sessions finished long ago.
+  powerMonitor.on("resume", () => {
+    audit.appEvent("System resumed from sleep — running stale session cleanup");
+    permissionManager.cleanupExpired();
+    sessionStore.cleanupStale();
+  });
 
   // Mascot state → renderer
   mascotEngine.onChange((state) => {
@@ -221,11 +270,14 @@ app.whenReady().then(() => {
     if (hasPending) {
       mascotEngine.setSystemInputs({ isAlert: true });
     } else {
-      // Permission resolved — clear alert and transition to working
+      // Permission resolved — clear alert, let session state drive working/idle
+      const hasWorking = sessionStore
+        .getSessions()
+        .some((s) => s.status === TerminalStatus.Working);
       mascotEngine.setSystemInputs({
         isAlert: false,
-        isWorking: true,
-        isIdle: false,
+        isWorking: hasWorking,
+        isIdle: !hasWorking,
       });
     }
     notchWindow.safeSend(IPC.PERMISSION_CHANGED, queue);
@@ -241,13 +293,45 @@ app.whenReady().then(() => {
     notchWindow.safeSend(IPC.SETTINGS_CHANGED, settings);
   });
 
+  // Read default model from ~/.claude/settings.json, watch for changes
+  const claudeSettingsPath = path.join(
+    process.env.USERPROFILE || process.env.HOME || "",
+    ".claude",
+    "settings.json",
+  );
+  function applyClaudeModel() {
+    try {
+      const raw = fs.readFileSync(claudeSettingsPath, "utf-8");
+      const parsed = JSON.parse(raw);
+      const model = parsed.model as string | undefined;
+      defaultModel = model ? formatModelName(model) : null;
+      recomputeModel();
+    } catch {
+      // Settings file missing or unreadable
+    }
+  }
+  applyClaudeModel();
+  fs.watchFile(claudeSettingsPath, { interval: 5000 }, applyClaudeModel);
+
   // Hook system
   audit.appEvent("Initializing hook system");
   initHookSystem();
 
+  // Usage tracking — initialise after notchWindow exists so usageStore can push IPC
+  const win = notchWindow.getWindow();
+  if (win) {
+    usageStore.init(win).catch((err) => {
+      audit.appError("UsageStore init failed", { error: String(err) });
+    });
+  }
+
+  // Restart usage polling when session activity changes (active ↔ idle rate switch)
+  sessionStore.onChange(() => usageStore.restartPolling());
+
   // Cleanup on quit
   app.on("before-quit", () => {
     audit.appEvent("before-quit fired — cleaning up");
+    usageStore.destroy();
     destroyTray();
     allowSleep();
     unregisterGlobalShortcuts();
@@ -258,94 +342,109 @@ app.whenReady().then(() => {
 });
 
 async function loadMascotWithBundledFallback(): Promise<void> {
-  // If user already has a non-default mascot active, use it
-  const mascots = mascotStore.listMascots();
-  const hasCustom = mascots.some((m) => m.name !== "default");
+  const assetsDir = path.join(__dirname, "..", "..", "..", "assets");
+  const bundledMascots = [
+    { file: "stitch-gemini-3d.json", label: "Stitch" },
+    { file: "sprouty.json", label: "Sprouty" },
+    { file: "jackson.json", label: "Jackson" },
+    { file: "Neko.json", label: "Neko" },
+    { file: "Otto.json", label: "Otto" },
+    { file: "Maya.json", label: "Maya" },
+    { file: "Gloop.json", label: "Gloop" },
+    { file: "Clippy.json", label: "Clippy" },
+    { file: "Bubbles.json", label: "Bubbles" },
+  ];
+
+  const existingMascots = mascotStore.listMascots();
+  const existingNames = new Set(existingMascots.map((m) => m.name));
   audit.mascot("loadMascotWithBundledFallback", {
-    mascotCount: mascots.length,
-    names: mascots.map((m) => m.name),
-    hasCustom,
+    existingCount: existingMascots.length,
+    existingNames: [...existingNames],
   });
 
-  if (hasCustom) {
+  // Determine which bundled mascots are missing and need importing.
+  // We peek into each JSON to read its declared `name` so we match the
+  // same key the mascot store uses, regardless of the file name casing.
+  const toImport: Array<{ file: string; label: string; filePath: string }> = [];
+  for (const { file, label } of bundledMascots) {
+    const filePath = path.join(assetsDir, file);
+    if (!fs.existsSync(filePath)) {
+      audit.mascot(`Bundled mascot file not found: ${label}`, { filePath });
+      continue;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+      const declaredName = raw.name || label;
+      if (existingNames.has(declaredName)) {
+        audit.mascot(`Bundled mascot already imported: ${label}`, {
+          name: declaredName,
+        });
+        continue;
+      }
+      toImport.push({ file, label, filePath });
+    } catch (err: any) {
+      audit.appError(`Failed to read bundled mascot ${label}`, {
+        error: err.message,
+      });
+    }
+  }
+  audit.mascot("Bundled mascots to import", {
+    count: toImport.length,
+    labels: toImport.map((m) => m.label),
+  });
+
+  // If user already has mascots, restore their saved preference immediately
+  // while new bundled mascots import in the background.
+  const hasExisting = existingMascots.some((m) => m.name !== "default");
+  if (hasExisting) {
     const activeName = mascotStore.getActiveMascotName();
     const active = mascotStore.getActiveMascot();
     audit.mascot("Restoring saved mascot preference", {
       savedName: activeName,
       resolvedName: active.name,
-      match: activeName === active.name,
     });
     mascotEngine.loadConfig(active);
-    return;
-  }
-
-  // Auto-import all bundled mascots
-  const assetsDir = path.join(__dirname, "..", "..", "..", "assets");
-  const bundledMascots = [
-    { file: "stitch-gemini-3d.json", label: "Stitch" },
-    { file: "sprouty.json", label: "Sprouty" },
-  ];
-
-  // Use Stitch as the default active mascot on first run
-  const primaryPath = path.join(assetsDir, bundledMascots[0].file);
-  audit.mascot("Checking for bundled mascots", {
-    assetsDir,
-    mascots: bundledMascots.map((m) => ({
-      file: m.file,
-      exists: fs.existsSync(path.join(assetsDir, m.file)),
-    })),
-  });
-
-  if (fs.existsSync(primaryPath)) {
+  } else if (toImport.length > 0) {
+    // First run: load the first bundled mascot immediately from remote URLs
+    // so something is visible while background caching happens.
+    const primary = toImport[0];
     try {
-      // Load primary mascot (Stitch) immediately with remote URLs for instant display
-      const rawJson = JSON.parse(fs.readFileSync(primaryPath, "utf-8"));
+      const rawJson = JSON.parse(fs.readFileSync(primary.filePath, "utf-8"));
       mascotEngine.loadConfig(rawJson);
       audit.mascot("Primary mascot loaded (remote URLs)", {
         name: rawJson.name,
-        nodeCount: rawJson.nodes?.length,
-        edgeCount: rawJson.edges?.length,
       });
-
-      // Cache ALL bundled mascots in background
-      for (const { file, label } of bundledMascots) {
-        const filePath = path.join(assetsDir, file);
-        if (!fs.existsSync(filePath)) {
-          audit.mascot(`Bundled mascot not found: ${label}`, { filePath });
-          continue;
-        }
-        mascotStore
-          .importFromFile(filePath)
-          .then((cachedConfig) => {
-            audit.mascot(`Bundled mascot cached: ${label}`, {
-              name: cachedConfig.name,
-            });
-            // Activate the primary mascot once cached
-            if (file === bundledMascots[0].file) {
-              mascotStore.setActiveMascot(cachedConfig.name);
-              mascotEngine.loadConfig(cachedConfig);
-              audit.mascot("Primary mascot reloaded with cached local assets", {
-                name: cachedConfig.name,
-              });
-            }
-          })
-          .catch((err) => {
-            audit.appError(`Background caching failed for ${label}`, {
-              error: err.message,
-            });
-          });
-      }
-      return;
     } catch (err: any) {
-      audit.appError("Failed to import bundled mascots", {
-        error: err.message,
-      });
+      audit.appError("Failed to load primary mascot", { error: err.message });
     }
+  } else {
+    // Nothing to import and nothing in store — use default emoji
+    audit.mascot("Falling back to default emoji mascot");
+    mascotEngine.loadConfig(mascotStore.getActiveMascot());
+    return;
   }
 
-  // Fallback: load default emoji mascot
-  audit.mascot("Falling back to default emoji mascot");
-  mascotEngine.loadConfig(mascotStore.getActiveMascot());
+  // Import missing bundled mascots in background (caches remote assets locally)
+  for (const { file, label, filePath } of toImport) {
+    mascotStore
+      .importFromFile(filePath)
+      .then((cachedConfig) => {
+        audit.mascot(`Bundled mascot imported + cached: ${label}`, {
+          name: cachedConfig.name,
+        });
+        // If this is the primary mascot on first run, reload with cached assets
+        if (!hasExisting && file === toImport[0].file) {
+          mascotStore.setActiveMascot(cachedConfig.name);
+          mascotEngine.loadConfig(cachedConfig);
+          audit.mascot("Primary mascot reloaded with cached local assets", {
+            name: cachedConfig.name,
+          });
+        }
+      })
+      .catch((err) => {
+        audit.appError(`Import failed for ${label}`, { error: err.message });
+      });
+  }
 }
 
 function handleNotificationEvent(_event: any): void {
@@ -363,14 +462,9 @@ async function initHookSystem(): Promise<void> {
     settingsManager.set("httpPort", port);
     audit.hook("HTTP hook server started", { port });
 
-    if (settingsManager.get("claudeIntegration")) {
-      // Always call install() — it's idempotent and adds any new hook events
-      const installed = hookInstaller.install(port);
-      settingsManager.set("hookInstalled", installed);
-      audit.hook("Hook installer result", { installed, port });
-    } else {
-      audit.hook("Claude integration disabled — skipping hook install");
-    }
+    // Install hooks for all enabled CLI integrations
+    hookManager.installAll(port);
+    audit.hook("hookManager.installAll completed", { port });
 
     // Route hook events
     hookHttpServer.on("hookEvent", (event: any) => {
@@ -395,6 +489,11 @@ async function initHookSystem(): Promise<void> {
       // This updates session status and triggers sessionStore.onChange → mascot engine
       if (event.session_id) {
         sessionStore.processHookEvent(event);
+        // When a session ends, clear its explicit model override
+        if (eventType === HookEventType.SessionEnd) {
+          sessionModels.delete(event.session_id);
+          recomputeModel();
+        }
       }
 
       // Notification store + mascot event trigger
@@ -413,8 +512,11 @@ async function initHookSystem(): Promise<void> {
       // Handle thinking/compacting state (not tracked per-session in session store)
       switch (eventType) {
         case HookEventType.UserPromptSubmit:
-          // User submitted a prompt — Claude is now "thinking" (generating response)
+          // User submitted a prompt — Claude is now "thinking" (generating response).
+          // Refresh usage immediately so the model label appears during the thinking
+          // phase (before any tool calls flush a JSONL entry for this session).
           mascotEngine.setSystemInputs({ isCompacting: true });
+          usageStore.refresh().catch(() => {});
           break;
         case HookEventType.PreToolUse:
           // Tool use starting — Claude is now "working", no longer just thinking
@@ -429,6 +531,23 @@ async function initHookSystem(): Promise<void> {
           break;
         case HookEventType.PostCompact:
           mascotEngine.setSystemInputs({ isCompacting: false });
+          break;
+        case HookEventType.Stop:
+        case HookEventType.StopFailure:
+        case HookEventType.SessionEnd:
+          // Session ended — clear the Thinking flag so the mascot can
+          // transition back to Idle (Thinking→Idle requires isCompacting=false).
+          // Without this, a prompt that ends without tool use leaves the
+          // mascot stuck in Thinking forever.
+          mascotEngine.setSystemInputs({ isCompacting: false });
+        // Fall through to trigger usage refresh below.
+        // eslint-disable-next-line no-fallthrough
+        case HookEventType.PostToolUse:
+          // A response or tool use just completed — the JSONL entry for this
+          // call is now on disk. Refresh immediately so model changes (e.g.
+          // switching from Haiku → Sonnet mid-session) appear within seconds
+          // rather than waiting for the next 30 s polling tick.
+          usageStore.refresh().catch(() => {});
           break;
         case HookEventType.Notification:
           handleNotificationEvent(event);
@@ -475,6 +594,26 @@ async function initHookSystem(): Promise<void> {
       "mascotInput",
       (name: string, value: boolean | number) => {
         mascotEngine.setInput(name, value);
+      },
+    );
+
+    // Model override from /model endpoint or hook event auto-detection
+    hookHttpServer.on(
+      "modelOverride",
+      ({ model, sessionId }: { model: string | null; sessionId?: string }) => {
+        const display = model ? formatModelName(model) : null;
+        if (sessionId) {
+          if (display) {
+            sessionModels.set(sessionId, display);
+          } else {
+            sessionModels.delete(sessionId);
+          }
+        } else {
+          // No session_id: treat as global default override
+          defaultModel = display;
+        }
+        recomputeModel();
+        audit.hook("modelOverride", { model, sessionId, display });
       },
     );
 

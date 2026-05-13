@@ -1,3 +1,10 @@
+export enum CliProvider {
+  ClaudeCode = "claude-code",
+  Copilot = "copilot",
+  Codex = "codex",
+  Gemini = "gemini",
+}
+
 export enum TerminalStatus {
   Idle = "idle",
   Working = "working",
@@ -8,27 +15,43 @@ export enum TerminalStatus {
 
 // ─── Hook Event Types ─────────────────────────────────────────────
 export enum HookEventType {
+  // Core session events
   SessionStart = "SessionStart",
   SessionEnd = "SessionEnd",
   UserPromptSubmit = "UserPromptSubmit",
-  AssistantResponse = "AssistantResponse",
+  // Tool events
   PreToolUse = "PreToolUse",
   PostToolUse = "PostToolUse",
   PostToolUseFailure = "PostToolUseFailure",
+  // Permission events
   PermissionRequest = "PermissionRequest",
-  Notification = "Notification",
+  PermissionDenied = "PermissionDenied",
+  // Agent events
   SubagentStart = "SubagentStart",
   SubagentStop = "SubagentStop",
-  TaskCompleted = "TaskCompleted",
+  TeammateIdle = "TeammateIdle",
+  // Lifecycle events
   Stop = "Stop",
   StopFailure = "StopFailure",
+  TaskCreated = "TaskCreated",
+  TaskCompleted = "TaskCompleted",
+  Notification = "Notification",
+  // Compaction
   PreCompact = "PreCompact",
   PostCompact = "PostCompact",
+  // Interactive events
+  Elicitation = "Elicitation",
+  ElicitationResult = "ElicitationResult",
+  // Config / workspace events
+  Setup = "Setup",
   ConfigChange = "ConfigChange",
+  InstructionsLoaded = "InstructionsLoaded",
+  CwdChanged = "CwdChanged",
+  FileChanged = "FileChanged",
   WorktreeCreate = "WorktreeCreate",
   WorktreeRemove = "WorktreeRemove",
-  ExitPlanMode = "ExitPlanMode",
-  AskUserQuestion = "AskUserQuestion",
+  // Non-Claude events (used by other CLIs, mapped internally)
+  AssistantResponse = "AssistantResponse",
 }
 
 export interface HookEvent {
@@ -183,6 +206,8 @@ export interface MascotState {
   nodeAssets?: MascotAssets;
   /** Active edge's transition assets for renderer */
   edgeAssets?: MascotAssets;
+  /** Display name of the model in use (from ~/.claude/settings.json) */
+  currentModel?: string;
 }
 
 /** Masko.ai export format types */
@@ -205,7 +230,7 @@ export interface MaskoCollection {
   items: MaskoItem[];
 }
 
-export type OverlaySize = "S" | "M" | "L" | "XL";
+export type OverlaySize = "XXS" | "XS" | "S" | "M" | "L" | "XL";
 
 export interface TerminalSession {
   id: string;
@@ -225,11 +250,27 @@ export interface PersistedSession {
   workingDirectory: string;
 }
 
+export interface CliIntegrationStatus {
+  enabled: boolean;
+  installed: boolean;
+}
+
+/**
+ * Which runtime Claude Code uses to execute Notchy's hook sender.
+ *  - "node": runs the .mjs script via `node` (requires Node.js on PATH)
+ *  - "powershell": runs the .ps1 script via PowerShell (built into Windows)
+ *
+ * Default is "node". Users without Node.js on PATH can switch to
+ * "powershell" from the tray menu. Both scripts are always written so
+ * switching doesn't require a reinstall of files, only a settings.json
+ * rewrite.
+ */
+export type HookRuntime = "node" | "powershell";
+
 export interface AppSettings {
   showNotch: boolean;
-  claudeIntegration: boolean;
+  integrations: Record<string, CliIntegrationStatus>;
   globalHotkey: string;
-  hookInstalled: boolean;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -239,13 +280,24 @@ export interface AppSettings {
   mascotPosition: { x: number; y: number } | null;
   autoApproveEnabled: boolean;
   autoApproveDelay: number;
+  /** Runtime for Claude Code hook script (node | powershell) */
+  hookRuntime?: HookRuntime;
+  // Deprecated — migrated to integrations
+  claudeIntegration?: boolean;
+  hookInstalled?: boolean;
 }
+
+export const DEFAULT_INTEGRATIONS: Record<string, CliIntegrationStatus> = {
+  [CliProvider.ClaudeCode]: { enabled: true, installed: false },
+  [CliProvider.Copilot]: { enabled: false, installed: false },
+  [CliProvider.Codex]: { enabled: false, installed: false },
+  [CliProvider.Gemini]: { enabled: false, installed: false },
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   showNotch: true,
-  claudeIntegration: true,
+  integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
-  hookInstalled: false,
   httpPort: 49152,
   overlaySize: "M",
   activeMascot: "default",
@@ -255,4 +307,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mascotPosition: null,
   autoApproveEnabled: false,
   autoApproveDelay: 10,
+  hookRuntime: "node",
 };

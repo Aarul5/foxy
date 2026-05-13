@@ -4,6 +4,8 @@ import { IPC } from "./shared/ipc-channels";
 contextBridge.exposeInMainWorld("notchy", {
   // ─── Window ──────────────────────────────────────────────
   getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
+  setBubbleExpanded: (expanded: boolean) =>
+    ipcRenderer.send(IPC.WINDOW_SET_BUBBLE_EXPANDED, expanded),
 
   // ─── Settings ─────────────────────────────────────────────
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
@@ -82,4 +84,37 @@ contextBridge.exposeInMainWorld("notchy", {
     return () => ipcRenderer.removeListener(IPC.NOTCH_STATUS, handler);
   },
   notchClick: () => ipcRenderer.send(IPC.NOTCH_CLICK),
+
+  // ─── Usage tracking ────────────────────────────────────────────────────────
+  getUsageState: () => ipcRenderer.invoke(IPC.USAGE_GET_STATE),
+  getUsageSettings: () => ipcRenderer.invoke(IPC.USAGE_GET_SETTINGS),
+  refreshUsage: () => ipcRenderer.invoke(IPC.USAGE_REFRESH),
+  openUsagePanel: () => ipcRenderer.send(IPC.USAGE_OPEN_PANEL),
+  setUsagePolling: (enabled: boolean, active?: number, idle?: number) =>
+    ipcRenderer.send(IPC.USAGE_SET_POLLING, enabled, active, idle),
+  setUsageBaseline: (mode: "auto" | number) =>
+    ipcRenderer.send(IPC.USAGE_SET_BASELINE, mode),
+  setUsageQuietHours: (enabled: boolean, from?: string, to?: string) =>
+    ipcRenderer.send(IPC.USAGE_SET_QUIET_HOURS, enabled, from, to),
+  snoozeUsage: () => ipcRenderer.send(IPC.USAGE_SNOOZE),
+  clearUsageSnooze: () => ipcRenderer.send(IPC.USAGE_CLEAR_SNOOZE),
+  setUsageShow: (enabled: boolean) =>
+    ipcRenderer.send(IPC.USAGE_SET_SHOW, enabled),
+  setUsageShowModel: (enabled: boolean) =>
+    ipcRenderer.send(IPC.USAGE_SET_SHOW_MODEL, enabled),
+  onUsageStateUpdated: (fn: (state: any) => void) => {
+    const handler = (_e: any, state: any) => fn(state);
+    ipcRenderer.on(IPC.USAGE_STATE_UPDATED, handler);
+    return () => ipcRenderer.removeListener(IPC.USAGE_STATE_UPDATED, handler);
+  },
+  onUsageThresholdEvent: (fn: (event: any) => void) => {
+    const handler = (_e: any, event: any) => fn(event);
+    ipcRenderer.on(IPC.USAGE_THRESHOLD_EVENT, handler);
+    return () => ipcRenderer.removeListener(IPC.USAGE_THRESHOLD_EVENT, handler);
+  },
+  onUsageWorryMode: (fn: (worryMode: boolean) => void) => {
+    const handler = (_e: any, worryMode: boolean) => fn(worryMode);
+    ipcRenderer.on(IPC.USAGE_WORRY_MODE, handler);
+    return () => ipcRenderer.removeListener(IPC.USAGE_WORRY_MODE, handler);
+  },
 });

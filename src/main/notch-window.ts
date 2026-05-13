@@ -9,8 +9,32 @@ app.on("before-quit", () => {
   isQuitting = true;
 });
 
+// Extra height for expanded bubble (full tool input view)
+const BUBBLE_EXPANDED_EXTRA_HEIGHT: Record<string, number> = {
+  XXS: 480,
+  XS: 520,
+  S: 560,
+  M: 600,
+  L: 640,
+  XL: 680,
+};
+
+// Width for expanded bubble — large enough to show full Windows paths,
+// long git commands, and multi-line bash here-docs without wrapping every word.
+// These are intentionally wide; the user wants the full content visible at once.
+const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
+  XXS: 420,
+  XS: 480,
+  S: 540,
+  M: 620,
+  L: 680,
+  XL: 740,
+};
+
 // Base mascot sizes (without bubble)
 const BASE_SIZES: Record<string, { width: number; height: number }> = {
+  XXS: { width: 70, height: 105 },
+  XS: { width: 100, height: 150 },
   S: { width: 150, height: 220 },
   M: { width: 220, height: 320 },
   L: { width: 300, height: 420 },
@@ -19,6 +43,8 @@ const BASE_SIZES: Record<string, { width: number; height: number }> = {
 
 // Extra height added when speech bubble is visible
 const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
+  XXS: 170,
+  XS: 185,
   S: 170,
   M: 190,
   L: 200,
@@ -27,6 +53,8 @@ const BUBBLE_EXTRA_HEIGHT: Record<string, number> = {
 
 // Bubble width scales with overlay size
 const BUBBLE_WIDTH: Record<string, number> = {
+  XXS: 100,
+  XS: 120,
   S: 160,
   M: 200,
   L: 240,
@@ -40,6 +68,7 @@ export class NotchWindow {
   private ipcRegistered = false;
   private currentSizeKey = "M";
   private hasBubble = false;
+  private isExpanded = false;
   private lastLoadUrl = "";
   private bubbleDebounce: ReturnType<typeof setTimeout> | null = null;
   private isRecreating = false;
@@ -51,12 +80,17 @@ export class NotchWindow {
    */
   private anchorPos: { x: number; y: number } | null = null;
 
-  create(): BrowserWindow {
+  /**
+   * Pre-expand anchor — saved when the bubble expands and the mascot is
+   * temporarily moved toward screen center so the upward-growing bubble
+   * stays on-screen. Restored when the bubble collapses.
+   */
+  private preExpandAnchorPos: { x: number; y: number } | null = null;
+
+  create(hidden = false): BrowserWindow {
     this.currentSizeKey = settingsManager.get("overlaySize") || "M";
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
     const { width, height } = this.getEffectiveSize();
-    const display = screen.getPrimaryDisplay();
-    const workArea = display.workArea;
 
     // Load anchor from settings if we don't have one yet
     if (!this.anchorPos) {
@@ -64,13 +98,25 @@ export class NotchWindow {
       if (savedPos?.x != null && savedPos?.y != null) {
         this.anchorPos = { x: savedPos.x, y: savedPos.y };
       } else {
-        // Default: bottom-right corner
+        // Default: bottom-right corner of the PRIMARY display
+        const primary = screen.getPrimaryDisplay();
+        const pwa = primary.workArea;
         this.anchorPos = {
-          x: workArea.x + workArea.width - base.width - 20,
-          y: workArea.y + workArea.height - base.height - 20,
+          x: pwa.x + pwa.width - base.width - 20,
+          y: pwa.y + pwa.height - base.height - 20,
         };
       }
     }
+
+    // Resolve the display the mascot is CURRENTLY on (primary, secondary, etc.)
+    // using the saved/current anchor point. Previously this always used the
+    // primary display, which yanked the mascot back to monitor 1 whenever a
+    // permission bubble caused a window recreate on a secondary monitor.
+    const display = screen.getDisplayNearestPoint({
+      x: this.anchorPos.x,
+      y: this.anchorPos.y,
+    });
+    const workArea = display.workArea;
 
     audit.window("create() called", {
       sizeKey: this.currentSizeKey,
@@ -81,11 +127,14 @@ export class NotchWindow {
       hasBubble: this.hasBubble,
       anchorX: this.anchorPos?.x,
       anchorY: this.anchorPos?.y,
+      displayId: display.id,
       workArea: `${workArea.x},${workArea.y} ${workArea.width}x${workArea.height}`,
       displayBounds: `${display.bounds.width}x${display.bounds.height}`,
       scaleFactor: display.scaleFactor,
     });
-    // Clamp anchor so the mascot (base size) is always fully on screen
+
+    // Clamp anchor to the resolved display's work area (multi-monitor aware).
+    // Anchor stays on whatever monitor the user dragged the mascot to.
     this.anchorPos.x = Math.max(
       workArea.x,
       Math.min(this.anchorPos.x, workArea.x + workArea.width - base.width),
@@ -126,6 +175,7 @@ export class NotchWindow {
       focusable: true,
       hasShadow: false,
       roundedCorners: false,
+      show: !hidden,
       webPreferences: {
         preload: path.join(__dirname, "..", "..", "preload.js"),
         contextIsolation: true,
@@ -353,15 +403,83 @@ export class NotchWindow {
     baseHeight: number;
     bubbleWidth: number;
     hasBubble: boolean;
+    isExpanded: boolean;
   } {
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+    const bubbleWidth = this.isExpanded
+      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
       sizeKey: this.currentSizeKey,
       baseWidth: base.width,
       baseHeight: base.height,
-      bubbleWidth: BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M,
+      bubbleWidth,
       hasBubble: this.hasBubble,
+      isExpanded: this.isExpanded,
     };
+  }
+
+  /** Expand or collapse the bubble. On Windows, transparent frameless windows
+   *  cannot be resized via setBounds — the window must be destroyed and
+   *  recreated. Same approach as setBubbleVisible.
+   *
+   *  On expand: temporarily moves the mascot toward the horizontal center of
+   *  its current display, with Y clamped so the upward-growing bubble fits.
+   *  On collapse: restores the pre-expand anchor. */
+  setBubbleExpanded(expanded: boolean): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    if (this.isExpanded === expanded) return;
+
+    if (expanded && this.anchorPos) {
+      this.preExpandAnchorPos = { ...this.anchorPos };
+      const display = screen.getDisplayNearestPoint({
+        x: this.anchorPos.x,
+        y: this.anchorPos.y,
+      });
+      const wa = display.workArea;
+      const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
+      const extraH =
+        BUBBLE_EXPANDED_EXTRA_HEIGHT[this.currentSizeKey] ||
+        BUBBLE_EXPANDED_EXTRA_HEIGHT.M;
+      const expandedBubbleW =
+        BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M;
+
+      // Total window dimensions when expanded — must match getEffectiveSize().
+      const winW = Math.max(base.width, expandedBubbleW + 20);
+      const winH = base.height + extraH;
+
+      // Center the WINDOW on the work area. The mascot is centered inside the
+      // window by CSS, so centering the window also visually centers the
+      // mascot — but using base.width here would leave the wider window
+      // extending off to one side, which is the bug we just hit.
+      let winLeft = wa.x + Math.round((wa.width - winW) / 2);
+      let winTop = wa.y + Math.round((wa.height - winH) / 2);
+      // Clamp so the window stays inside the work area on every edge.
+      winLeft = Math.max(wa.x, Math.min(winLeft, wa.x + wa.width - winW));
+      winTop = Math.max(wa.y, Math.min(winTop, wa.y + wa.height - winH));
+
+      // Anchor = mascot top-left. Window y = anchor.y - extraH, so anchor.y
+      // is the window top plus the bubble's extra (above-mascot) height.
+      this.anchorPos = { x: winLeft, y: winTop + extraH };
+      audit.window("setBubbleExpanded(true) — centered window", {
+        from: this.preExpandAnchorPos,
+        anchor: this.anchorPos,
+        winSize: { width: winW, height: winH },
+        workArea: wa,
+      });
+    } else if (!expanded && this.preExpandAnchorPos) {
+      audit.window("setBubbleExpanded(false) — restoring pre-expand anchor", {
+        from: this.anchorPos,
+        to: this.preExpandAnchorPos,
+      });
+      this.anchorPos = this.preExpandAnchorPos;
+      this.preExpandAnchorPos = null;
+    }
+
+    this.isExpanded = expanded;
+    // Pass useStoredAnchor=true so recreate doesn't overwrite the centered/
+    // restored anchor we just set by reading the current (stale) window bounds.
+    this.recreateWithCurrentState(true);
   }
 
   setLastLoadUrl(url: string): void {
@@ -370,13 +488,17 @@ export class NotchWindow {
 
   private getEffectiveSize(): { width: number; height: number } {
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
-    const extraH = this.hasBubble
-      ? BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M
-      : 0;
-    const bubbleW = BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
-    const effectiveWidth = Math.max(base.width, bubbleW + 20);
+    if (!this.hasBubble) return base;
+
+    const extraH = this.isExpanded
+      ? BUBBLE_EXPANDED_EXTRA_HEIGHT[this.currentSizeKey] ||
+        BUBBLE_EXPANDED_EXTRA_HEIGHT.M
+      : BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M;
+    const bubbleW = this.isExpanded
+      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
-      width: effectiveWidth,
+      width: Math.max(base.width, bubbleW + 20),
       height: base.height + extraH,
     };
   }
@@ -400,7 +522,9 @@ export class NotchWindow {
     });
   }
 
-  private recreateWithCurrentState(): void {
+  private async recreateWithCurrentState(
+    useStoredAnchor = false,
+  ): Promise<void> {
     if (!this.window || this.window.isDestroyed()) {
       audit.log("WINDOW", "WARN", "recreate skipped: window null/destroyed");
       return;
@@ -411,13 +535,22 @@ export class NotchWindow {
     }
     this.isRecreating = true;
 
-    // Update anchor from current window position before destroying
-    this.updateAnchorFromWindow();
+    // Update anchor from current window position before any async work,
+    // unless the caller (e.g. setBubbleExpanded) has explicitly set the
+    // anchor to a centered/restored position that must not be overwritten.
+    if (!useStoredAnchor) {
+      this.updateAnchorFromWindow();
+    }
 
     const currentUrl = this.lastLoadUrl || this.window.webContents.getURL();
     const oldBounds = this.window.getBounds();
 
-    audit.window("recreateWithCurrentState START", {
+    // Keep old window visible during the load — remove close interception so
+    // it can be destroyed cleanly when we're ready to swap.
+    const oldWindow = this.window;
+    oldWindow.removeAllListeners("close");
+
+    audit.window("recreateWithCurrentState START (hidden)", {
       currentUrl,
       oldBounds,
       anchorPos: this.anchorPos,
@@ -425,34 +558,62 @@ export class NotchWindow {
       sizeKey: this.currentSizeKey,
     });
 
-    // Destroy old window
-    this.window.removeAllListeners("close");
-    this.window.destroy();
+    // Create new window hidden — old window stays visible while it loads.
+    // create() assigns to this.window, so null it first.
     this.window = null;
+    const newWin = this.create(true);
 
-    // Recreate — create() will use this.anchorPos and this.hasBubble
-    const newWin = this.create();
-    if (
-      currentUrl &&
-      (currentUrl.startsWith("http") || currentUrl.startsWith("file"))
-    ) {
-      audit.url("recreate → loadURL", { url: currentUrl });
-      newWin
-        .loadURL(currentUrl)
-        .then(() => {
-          audit.url("recreate → loadURL SUCCESS", { url: currentUrl });
-        })
-        .catch((err) => {
-          audit.urlError("recreate → loadURL FAILED", {
-            url: currentUrl,
-            error: err.message,
-          });
-        });
-    } else {
-      audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
-        currentUrl,
+    // Load URL and wait for first paint (ready-to-show), 3s timeout fallback
+    await new Promise<void>((resolve) => {
+      newWin.once("ready-to-show", () => {
+        audit.window("recreate: new window ready-to-show");
+        resolve();
       });
+      const fallback = setTimeout(() => {
+        audit.log(
+          "WINDOW",
+          "WARN",
+          "recreate: ready-to-show timeout — proceeding",
+        );
+        resolve();
+      }, 3000);
+      newWin.once("ready-to-show", () => clearTimeout(fallback));
+
+      if (
+        currentUrl &&
+        (currentUrl.startsWith("http") || currentUrl.startsWith("file"))
+      ) {
+        audit.url("recreate → loadURL (hidden)", { url: currentUrl });
+        newWin
+          .loadURL(currentUrl)
+          .then(() =>
+            audit.url("recreate → loadURL SUCCESS", { url: currentUrl }),
+          )
+          .catch((err) => {
+            audit.urlError("recreate → loadURL FAILED", {
+              url: currentUrl,
+              error: err.message,
+            });
+            resolve();
+          });
+      } else {
+        audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
+          currentUrl,
+        });
+        resolve();
+      }
+    });
+
+    // Atomic swap: destroy old (still visible), show new (already rendered).
+    // removeAllListeners() must come first — the 'closed' handler sets
+    // this.window = null, but this.window now points to the new window.
+    if (!oldWindow.isDestroyed()) {
+      oldWindow.removeAllListeners();
+      oldWindow.destroy();
     }
+    newWin.show();
+    newWin.setAlwaysOnTop(true, "floating");
+
     this.isRecreating = false;
     audit.window("recreateWithCurrentState DONE", {
       newBounds: newWin.getBounds(),
@@ -464,7 +625,9 @@ export class NotchWindow {
     if (this.positionSaveTimer) clearTimeout(this.positionSaveTimer);
     this.positionSaveTimer = setTimeout(() => {
       if (!this.anchorPos) return;
-      // Always save the anchor position (stable, never drifts)
+      // While the bubble is expanded the mascot is temporarily centered;
+      // don't persist that position over the user's actual saved one.
+      if (this.isExpanded) return;
       settingsManager.set("mascotPosition", {
         x: this.anchorPos.x,
         y: this.anchorPos.y,

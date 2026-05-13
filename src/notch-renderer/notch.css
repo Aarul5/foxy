@@ -22,6 +22,7 @@ body,
   width: 100%;
   height: 100%;
   background: transparent !important;
+  min-width: 0;
 }
 
 /* ─── Mascot character ─── */
@@ -70,7 +71,55 @@ body,
   height: 100%;
   object-fit: contain;
   pointer-events: none;
-  transition: opacity 0.15s ease;
+  /* Smooth crossfade between buffered video elements on edge change.
+     Duration stays in sync with the 220ms pause delay in notch.tsx. */
+  transition: opacity 0.2s ease-in-out;
+}
+
+/* ─── Loading spinner (transparent, shown during cold start) ─── */
+.mascot-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.mascot-loading-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #6c63ff;
+  opacity: 0.9;
+  animation: mascot-loading-pulse 1.2s ease-in-out infinite;
+  box-shadow: 0 0 20px rgba(108, 99, 255, 0.7);
+}
+
+.mascot-loading-dot:nth-child(2) {
+  animation-delay: 0.2s;
+  background: #8b82ff;
+  box-shadow: 0 0 20px rgba(139, 130, 255, 0.7);
+  margin: 0 6px;
+}
+
+.mascot-loading-dot:nth-child(3) {
+  animation-delay: 0.4s;
+  background: #a599ff;
+  box-shadow: 0 0 20px rgba(165, 153, 255, 0.7);
+}
+
+@keyframes mascot-loading-pulse {
+  0%,
+  80%,
+  100% {
+    transform: scale(0.6);
+    opacity: 0.4;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 /* ─── State label badge ─── */
@@ -102,6 +151,89 @@ body,
   border-radius: 50%;
   margin-left: 4px;
   vertical-align: middle;
+}
+
+/* ─── Model label — shown under the character ─── */
+.mascot-model-label {
+  margin-top: 3px;
+  margin-bottom: 4px;
+  padding: 3px 8px;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 8px;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  max-width: 90%;
+  text-align: center;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  user-select: none;
+}
+
+.mascot-model-label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.led-meter-pct {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+/* ─── LED meter (10 segment VU bar) ─── */
+.led-meter {
+  display: flex;
+  gap: 1.5px;
+  align-items: center;
+}
+
+.led-segment {
+  width: 6px;
+  height: 5px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.4s ease;
+  flex-shrink: 0;
+}
+
+/* ─── Worry mode (≥90%) — subtle red tint on the label ─── */
+.worry-mode .mascot-model-label {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(127, 29, 29, 0.5);
+}
+
+.worry-mode .led-meter-pct {
+  color: #ef4444;
+}
+
+/* ─── XXS size overrides for LED meter ─── */
+[data-size="XXS"] .led-segment {
+  width: 4px;
+  height: 3px;
+}
+
+[data-size="XXS"] .mascot-model-label {
+  padding: 1px 4px;
+  font-size: 6px;
+}
+
+/* ─── XS size overrides for LED meter ─── */
+[data-size="XS"] .led-segment {
+  width: 5px;
+  height: 4px;
+}
+
+[data-size="XS"] .mascot-model-label {
+  padding: 2px 6px;
+  font-size: 7px;
 }
 
 /* ─── Alert pulse ring ─── */
@@ -296,6 +428,166 @@ body,
   color: #9ca3af;
   text-align: center;
   margin-top: 6px;
+}
+
+/* ─── XXS size overrides — minimal footprint ─── */
+[data-size="XXS"] .mascot-state-badge {
+  font-size: 7px;
+  padding: 1px 5px;
+  margin-top: 2px;
+}
+
+[data-size="XXS"] .mascot-model-label {
+  font-size: 6px;
+  padding: 1px 4px;
+  margin-top: 1px;
+  margin-bottom: 1px;
+  border-radius: 5px;
+}
+
+[data-size="XXS"] .speech-bubble {
+  padding: 5px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-project {
+  font-size: 7px;
+  margin-bottom: 2px;
+  padding-bottom: 2px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-tool-badge {
+  font-size: 8px;
+  padding: 1px 5px;
+}
+
+[data-size="XXS"] .speech-bubble .bubble-preview {
+  font-size: 8px;
+  padding: 2px 4px;
+  margin-bottom: 4px;
+}
+
+[data-size="XXS"] .speech-bubble .btn-allow,
+[data-size="XXS"] .speech-bubble .btn-deny {
+  font-size: 9px;
+  padding: 3px 0;
+}
+
+[data-size="XXS"] .speech-bubble .btn-always {
+  font-size: 7px;
+}
+
+/* ─── XS size overrides — tighter spacing for the compact footprint ─── */
+[data-size="XS"] .mascot-state-badge {
+  font-size: 8px;
+  padding: 2px 7px;
+  margin-top: 3px;
+}
+
+[data-size="XS"] .mascot-model-label {
+  font-size: 7px;
+  padding: 1px 6px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+  border-radius: 6px;
+}
+
+[data-size="XS"] .speech-bubble {
+  padding: 7px;
+  border-radius: 10px;
+  margin-bottom: 5px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-project {
+  font-size: 8px;
+  margin-bottom: 3px;
+  padding-bottom: 3px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-tool-badge {
+  font-size: 9px;
+  padding: 2px 6px;
+}
+
+[data-size="XS"] .speech-bubble .bubble-preview {
+  font-size: 9px;
+  padding: 3px 5px;
+  margin-bottom: 5px;
+}
+
+[data-size="XS"] .speech-bubble .btn-allow,
+[data-size="XS"] .speech-bubble .btn-deny {
+  font-size: 10px;
+  padding: 4px 0;
+}
+
+[data-size="XS"] .speech-bubble .btn-always {
+  font-size: 8px;
+}
+
+/* ─── Expand affordance — pointer cursor on collapsed bubble ─── */
+.speech-bubble:not(.expanded) {
+  cursor: pointer;
+}
+
+/* ─── Expanded bubble: fills full window width, sizes to content height ─── */
+.speech-bubble.expanded {
+  display: flex;
+  flex-direction: column;
+  cursor: default;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+
+/* ─── Full-detail view — sizes to content; remaining window area stays
+       transparent so the bubble matches the data, not the window ─── */
+.bubble-details {
+  margin-bottom: 8px;
+  background: #f0f4f8;
+  border-radius: 8px;
+  padding: 10px 12px;
+  user-select: text;
+  cursor: auto;
+}
+
+.bubble-detail-row {
+  margin-bottom: 10px;
+}
+
+.bubble-detail-row:last-child {
+  margin-bottom: 0;
+}
+
+.bubble-detail-key {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 4px;
+}
+
+.bubble-detail-value {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 10px;
+  font-family: "Cascadia Code", "Fira Code", "Consolas", monospace;
+  color: #1e293b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  line-height: 1.5;
+}
+
+.bubble-detail-empty {
+  font-size: 10px;
+  color: #94a3b8;
+  font-style: italic;
 }
 
 /* ─── Animations ─── */

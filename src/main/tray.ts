@@ -6,8 +6,11 @@ import { notificationStore } from "./notification-store";
 import { permissionManager } from "./permission-manager";
 import { mascotStore } from "./mascot-store";
 import { mascotEngine } from "./mascot-engine";
-import { hookInstaller } from "./hook-installer";
+import { hookManager } from "./hooks/hook-manager";
 import { settingsManager } from "./settings-manager";
+import { CliProvider } from "../shared/types";
+import { usageStore } from "./usage/usage-store";
+import { usagePersistence } from "./usage/usage-persistence";
 
 let tray: Tray | null = null;
 
@@ -57,8 +60,6 @@ function updateTrayMenu(): void {
   const notifications = notificationStore.getAll().slice(0, 10);
   const pendingPerms = permissionManager.getQueue();
   const mascots = mascotStore.listMascots();
-  const hookStatus = hookInstaller.getStatus();
-
   // Status label
   const statusLabels: Record<string, string> = {
     idle: "Idle",
@@ -209,32 +210,102 @@ function updateTrayMenu(): void {
       ],
     },
 
-    // Hook system
+    // Integrations — per-provider enable/disable + install/uninstall
     {
-      label: "Hook System",
-      submenu: [
-        {
-          label: hookStatus.installed
-            ? "\u2713 Hooks installed"
-            : "Hooks not installed",
+      label: "Integrations",
+      submenu: hookManager.listProviders().map((p) => {
+        const integrations = settingsManager.get("integrations") ?? {};
+        const integration = integrations[p.id] ?? {
           enabled: false,
-        },
-        {
-          label: "Install Hooks",
-          click: () => {
-            const port = settingsManager.get("httpPort");
-            const ok = hookInstaller.install(port);
-            settingsManager.set("hookInstalled", ok);
+          installed: false,
+        };
+
+        const submenu: any[] = [
+          {
+            label: p.status.installed
+              ? "\u2713 Hooks installed"
+              : "Hooks not installed",
+            enabled: false,
           },
-        },
-        {
-          label: "Uninstall Hooks",
-          click: () => {
-            hookInstaller.uninstall();
-            settingsManager.set("hookInstalled", false);
+          {
+            label: integration.enabled ? "\u2713 Enabled" : "  Disabled",
+            click: () => {
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].enabled = !current[p.id].enabled;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
+            },
           },
-        },
-      ],
+          { type: "separator" as const },
+          {
+            label: "Install Hooks",
+            click: () => {
+              const port = settingsManager.get("httpPort");
+              const ok = hookManager.install(p.id, port);
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].installed = ok;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
+            },
+          },
+          {
+            label: "Uninstall Hooks",
+            click: () => {
+              hookManager.uninstall(p.id);
+              const current = settingsManager.get("integrations");
+              if (current[p.id]) {
+                current[p.id].installed = false;
+                settingsManager.set("integrations", current);
+              }
+              updateTrayMenu();
+            },
+          },
+        ];
+
+        // Claude Code gets a "Runtime" submenu to pick how the hook script
+        // is executed. Useful when Node.js isn't on the user's PATH.
+        if (p.id === CliProvider.ClaudeCode) {
+          const currentRuntime =
+            (settingsManager.get("hookRuntime") as string) || "node";
+          submenu.push(
+            { type: "separator" as const },
+            {
+              label: "Runtime",
+              submenu: [
+                {
+                  label: "Node.js (requires node on PATH)",
+                  type: "radio" as const,
+                  checked: currentRuntime === "node",
+                  click: () => {
+                    const port = settingsManager.get("httpPort");
+                    hookManager.setClaudeCodeRuntime("node", port);
+                    updateTrayMenu();
+                  },
+                },
+                {
+                  label: "PowerShell (built-in, no deps)",
+                  type: "radio" as const,
+                  checked: currentRuntime === "powershell",
+                  click: () => {
+                    const port = settingsManager.get("httpPort");
+                    hookManager.setClaudeCodeRuntime("powershell", port);
+                    updateTrayMenu();
+                  },
+                },
+              ],
+            },
+          );
+        }
+
+        return {
+          label: `${p.name}`,
+          submenu,
+        };
+      }),
     },
 
     // Settings
@@ -253,15 +324,26 @@ function updateTrayMenu(): void {
         },
         {
           label: "Overlay Size",
-          submenu: (["S", "M", "L", "XL"] as const).map((size) => ({
-            label: size,
-            type: "radio" as const,
-            checked: settingsManager.get("overlaySize") === size,
-            click: () => {
-              settingsManager.set("overlaySize", size);
-              notchWindow.resize(size);
-            },
-          })),
+          submenu: (["XXS", "XS", "S", "M", "L", "XL"] as const).map(
+            (size) => ({
+              label: size,
+              type: "radio" as const,
+              checked: settingsManager.get("overlaySize") === size,
+              click: () => {
+                settingsManager.set("overlaySize", size);
+                notchWindow.resize(size);
+              },
+            }),
+          ),
+        },
+        {
+          label: "Show Model Name",
+          type: "checkbox" as const,
+          checked: usagePersistence.get().showModelInfo ?? true,
+          click: (menuItem: Electron.MenuItem) => {
+            usageStore.setShowModelInfo(menuItem.checked);
+            updateTrayMenu();
+          },
         },
         {
           label: settingsManager.get("notificationSoundsEnabled")
@@ -284,6 +366,126 @@ function updateTrayMenu(): void {
           },
         },
       ],
+    },
+
+    // Usage tracking
+    {
+      label: "Usage",
+      submenu: (() => {
+        const state = usageStore.getState();
+        const p = usagePersistence.get();
+        const pct = state ? `${state.currentPercent.toFixed(1)}%` : "—";
+        const resetLabel = (() => {
+          if (!state?.blockResetAt) return "Block: —";
+          const mins = Math.round((state.blockResetAt - Date.now()) / 60_000);
+          if (mins <= 0) return "Block: resetting…";
+          const h = Math.floor(mins / 60);
+          const m = mins % 60;
+          return `Block resets in ${h > 0 ? `${h}h ` : ""}${m}m`;
+        })();
+
+        return [
+          { label: `Block usage: ${pct}`, enabled: false },
+          { label: resetLabel, enabled: false },
+          { type: "separator" as const },
+          {
+            label: "Usage details…",
+            click: () => usageStore.openPanel(),
+          },
+          { type: "separator" as const },
+          {
+            label: p.showUsage ? "✓ Show usage meter" : "  Show usage meter",
+            type: "checkbox" as const,
+            checked: p.showUsage,
+            click: () => {
+              usageStore.setShowUsage(!p.showUsage);
+              updateTrayMenu();
+            },
+          },
+          {
+            label: p.pollingEnabled ? "✓ Live polling" : "  Live polling",
+            click: () => {
+              usageStore.setPolling(!p.pollingEnabled);
+              updateTrayMenu();
+            },
+          },
+          {
+            label: "Snooze alerts 1h",
+            click: () => usageStore.snooze(),
+          },
+          {
+            label: "Baseline (5-hour budget)",
+            submenu: [
+              {
+                label: "Auto (calibrates from usage history)",
+                type: "radio" as const,
+                checked: p.baselineMode === "auto",
+                click: () => usageStore.setBaseline("auto"),
+              },
+              {
+                label: "$2 / block  (light use)",
+                type: "radio" as const,
+                checked: p.baselineMode === 2,
+                click: () => usageStore.setBaseline(2),
+              },
+              {
+                label: "$5 / block  (moderate)",
+                type: "radio" as const,
+                checked: p.baselineMode === 5,
+                click: () => usageStore.setBaseline(5),
+              },
+              {
+                label: "$10 / block  (heavy)",
+                type: "radio" as const,
+                checked: p.baselineMode === 10,
+                click: () => usageStore.setBaseline(10),
+              },
+              {
+                label: "$20 / block  (Claude Max)",
+                type: "radio" as const,
+                checked: p.baselineMode === 20,
+                click: () => usageStore.setBaseline(20),
+              },
+              {
+                label: "$25 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 25,
+                click: () => usageStore.setBaseline(25),
+              },
+              {
+                label: "$30 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 30,
+                click: () => usageStore.setBaseline(30),
+              },
+              {
+                label: "$35 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 35,
+                click: () => usageStore.setBaseline(35),
+              },
+              {
+                label: "$40 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 40,
+                click: () => usageStore.setBaseline(40),
+              },
+              {
+                label: "$45 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 45,
+                click: () => usageStore.setBaseline(45),
+              },
+              {
+                label: "$50 / block",
+                type: "radio" as const,
+                checked: p.baselineMode === 50,
+                click: () => usageStore.setBaseline(50),
+              },
+            ],
+          },
+        ];
+      })(),
     },
 
     { type: "separator" },

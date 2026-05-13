@@ -1,0 +1,251 @@
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
+import { HookEventType, CliProvider } from "../../shared/types";
+import { HookProvider, HookProviderStatus } from "./hook-provider";
+
+const COPILOT_DIR = path.join(os.homedir(), ".copilot", "hooks");
+const CONFIG_FILE = path.join(COPILOT_DIR, "hooks.json");
+const HOOK_SCRIPT = path.join(os.homedir(), ".copilot", "notchy-hook-sender.mjs");
+const BACKUP_SUFFIX = ".notchy-backup";
+
+// Copilot CLI hook events — camelCase top-level keys
+const HOOK_EVENTS: string[] = [
+  "sessionStart",
+  "sessionEnd",
+  "userPromptSubmitted",
+  "preToolUse",
+  "postToolUse",
+  "errorOccurred",
+];
+
+// preToolUse blocks to allow permission deny
+const BLOCKING_EVENTS = new Set(["preToolUse"]);
+const BLOCKING_TIMEOUT_SEC = 30;
+const DEFAULT_TIMEOUT_SEC = 10;
+
+class CopilotCliProvider implements HookProvider {
+  readonly providerId = CliProvider.Copilot;
+  readonly displayName = "GitHub Copilot CLI";
+
+  install(port: number): boolean {
+    try {
+      if (!fs.existsSync(COPILOT_DIR)) {
+        fs.mkdirSync(COPILOT_DIR, { recursive: true });
+      }
+
+      this.writeHookScript(port);
+
+      // Read existing config or create new
+      let config: any = {};
+      if (fs.existsSync(CONFIG_FILE)) {
+        const existing = fs.readFileSync(CONFIG_FILE, "utf-8");
+        fs.writeFileSync(CONFIG_FILE + BACKUP_SUFFIX, existing);
+        try {
+          config = JSON.parse(existing);
+        } catch {
+          config = {};
+        }
+      }
+
+      if (!config.version) {
+        config.version = 1;
+      }
+
+      const hookCommand = `node "${HOOK_SCRIPT.replace(/\\/g, "/")}"`;
+
+      for (const eventType of HOOK_EVENTS) {
+        if (!config[eventType]) {
+          config[eventType] = [];
+        }
+
+        const hookArray = config[eventType] as any[];
+        const hasNotchy = hookArray.some((entry: any) =>
+          entry.command?.includes("notchy-hook-sender") ||
+          entry.bash?.includes("notchy-hook-sender"),
+        );
+
+        if (!hasNotchy) {
+          const timeoutSec = BLOCKING_EVENTS.has(eventType)
+            ? BLOCKING_TIMEOUT_SEC
+            : DEFAULT_TIMEOUT_SEC;
+          hookArray.push({
+            type: "command",
+            command: hookCommand,
+            timeoutSec,
+          });
+        }
+      }
+
+      fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+      console.log(
+        "[CopilotCliProvider] Hooks installed (port " + port + ")",
+      );
+      return true;
+    } catch (err) {
+      console.error("[CopilotCliProvider] Failed to install hooks:", err);
+      return false;
+    }
+  }
+
+  uninstall(): boolean {
+    try {
+      if (fs.existsSync(CONFIG_FILE)) {
+        const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
+
+        for (const eventType of HOOK_EVENTS) {
+          if (Array.isArray(config[eventType])) {
+            config[eventType] = config[eventType].filter(
+              (entry: any) =>
+                !entry.command?.includes("notchy-hook-sender") &&
+                !entry.bash?.includes("notchy-hook-sender"),
+            );
+            if (config[eventType].length === 0) {
+              delete config[eventType];
+            }
+          }
+        }
+
+        fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+      }
+
+      if (fs.existsSync(HOOK_SCRIPT)) {
+        try {
+          fs.unlinkSync(HOOK_SCRIPT);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const legacySh = HOOK_SCRIPT.replace('.mjs', '.sh');
+      if (fs.existsSync(legacySh)) {
+        try { fs.unlinkSync(legacySh); } catch { /* ignore */ }
+      }
+
+      console.log("[CopilotCliProvider] Hooks uninstalled");
+      return true;
+    } catch (err) {
+      console.error("[CopilotCliProvider] Failed to uninstall hooks:", err);
+      return false;
+    }
+  }
+
+  updatePort(port: number): void {
+    this.writeHookScript(port);
+    console.log("[CopilotCliProvider] Hook script updated to port " + port);
+  }
+
+  isInstalled(): boolean {
+    try {
+      if (!fs.existsSync(CONFIG_FILE)) return false;
+      const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf-8"));
+
+      return HOOK_EVENTS.some(
+        (eventType) =>
+          Array.isArray(config[eventType]) &&
+          config[eventType].some((entry: any) =>
+            entry.command?.includes("notchy-hook-sender") ||
+            entry.bash?.includes("notchy-hook-sender"),
+          ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  reinstall(port: number): boolean {
+    this.uninstall();
+    return this.install(port);
+  }
+
+  getStatus(): HookProviderStatus {
+    return {
+      installed: this.isInstalled(),
+      scriptExists: fs.existsSync(HOOK_SCRIPT),
+      configExists: fs.existsSync(CONFIG_FILE),
+    };
+  }
+
+  private writeHookScript(port: number): void {
+    const script = `#!/usr/bin/env node
+// Notchy Hook Sender — sends Copilot CLI hook events to Notchy desktop app
+// Auto-generated by Notchy. Do not edit manually.
+import { request } from "node:http";
+
+const PORT = ${port};
+const URL = \`http://127.0.0.1:\${PORT}/hook\`;
+
+let body = "";
+process.stdin.setEncoding("utf-8");
+process.stdin.on("data", (chunk) => (body += chunk));
+process.stdin.on("end", () => {
+  if (!body.trim()) process.exit(0);
+
+  let parsed;
+  try { parsed = JSON.parse(body); } catch { process.exit(0); }
+
+  // Detect event name (Copilot uses camelCase hookEventName or hook_event_name)
+  const rawEvent = parsed.hookEventName || parsed.hook_event_name || "";
+
+  // Map Copilot camelCase event names to Notchy PascalCase
+  const eventMap = {
+    sessionStart: "SessionStart",
+    sessionEnd: "SessionEnd",
+    userPromptSubmitted: "UserPromptSubmit",
+    preToolUse: "PreToolUse",
+    postToolUse: "PostToolUse",
+    errorOccurred: "Notification",
+  };
+  const mappedEvent = eventMap[rawEvent] || rawEvent;
+
+  // Normalize camelCase fields to snake_case
+  if (parsed.toolName && !parsed.tool_name) { parsed.tool_name = parsed.toolName; delete parsed.toolName; }
+  if (parsed.toolArgs && !parsed.tool_input) { parsed.tool_input = parsed.toolArgs; delete parsed.toolArgs; }
+  if (parsed.sessionId && !parsed.session_id) { parsed.session_id = parsed.sessionId; delete parsed.sessionId; }
+  if (parsed.toolUseId && !parsed.tool_use_id) { parsed.tool_use_id = parsed.toolUseId; delete parsed.toolUseId; }
+  if (parsed.toolResponse && !parsed.tool_response) { parsed.tool_response = parsed.toolResponse; delete parsed.toolResponse; }
+
+  parsed.cli_provider = "copilot";
+  parsed.hook_event_name = mappedEvent;
+
+  const payload = JSON.stringify(parsed);
+  const isBlocking = rawEvent === "preToolUse";
+  const timeout = isBlocking ? 30000 : 5000;
+
+  const urlObj = new globalThis.URL(URL);
+  const req = request({
+    hostname: urlObj.hostname,
+    port: urlObj.port,
+    path: urlObj.pathname,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    timeout,
+  }, (res) => {
+    if (!isBlocking) process.exit(0);
+    let data = "";
+    res.on("data", (chunk) => (data += chunk));
+    res.on("end", () => {
+      if (data.includes('"deny"')) {
+        process.stdout.write('{"permissionDecision":"deny","permissionDecisionReason":"Denied by Notchy"}');
+        process.exit(0);
+      }
+      process.stdout.write(data);
+      process.exit(0);
+    });
+  });
+
+  req.on("error", () => process.exit(0));
+  req.on("timeout", () => { req.destroy(); process.exit(0); });
+  req.write(payload);
+  req.end();
+
+  if (!isBlocking) {
+    setTimeout(() => process.exit(0), 200);
+  }
+});
+`;
+    fs.writeFileSync(HOOK_SCRIPT, script, { encoding: "utf-8", mode: 0o755 });
+  }
+}
+
+export const copilotCliProvider = new CopilotCliProvider();

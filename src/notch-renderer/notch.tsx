@@ -24,6 +24,7 @@ interface MascotState {
   isPlaying: boolean;
   nodeAssets?: MascotAssets;
   edgeAssets?: MascotAssets;
+  currentModel?: string;
 }
 
 interface PendingPermission {
@@ -41,6 +42,7 @@ interface SizeInfo {
   baseHeight: number;
   bubbleWidth: number;
   hasBubble: boolean;
+  isExpanded: boolean;
 }
 
 const NODE_COLORS: Record<string, string> = {
@@ -63,8 +65,28 @@ const EMOJI_FALLBACK: Record<string, string> = {
   compacting: "\u{23F3}",
 };
 
+// Try to restore the last-known mascot state from localStorage.
+// The Notchy window is destroyed + recreated every time the speech bubble
+// opens/closes. Without this, the React app remounts with mascotState=null
+// and briefly flashes the loading dots during an active Working/Thinking state.
+function loadCachedMascotState(): MascotState | null {
+  try {
+    const raw = localStorage.getItem("notchy-mascot-state");
+    if (!raw) return null;
+    const cached = JSON.parse(raw);
+    // Ignore stale caches (older than 10 min) — the main process will send
+    // a fresh one shortly anyway, but this prevents restoring a dead session.
+    if (Date.now() - (cached.savedAt || 0) > 10 * 60 * 1000) return null;
+    return cached.state as MascotState;
+  } catch {
+    return null;
+  }
+}
+
 function MascotApp() {
-  const [mascotState, setMascotState] = useState<MascotState | null>(null);
+  const [mascotState, setMascotState] = useState<MascotState | null>(
+    loadCachedMascotState,
+  );
   const [permissions, setPermissions] = useState<PendingPermission[]>([]);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -75,11 +97,24 @@ function MascotApp() {
   const lastLoadingTs = parseInt(
     localStorage.getItem("notchy-loading-ts") || "0",
   );
-  const isColdStart = Date.now() - lastLoadingTs > 5 * 60 * 1000;
+  const isColdStart = Date.now() - lastLoadingTs > 4 * 60 * 60 * 1000;
   const [loadingDone, setLoadingDone] = useState(!isColdStart);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  // Double-buffered videos for smooth crossfade on edge changes.
+  // One buffer holds the currently-visible video, the other is used to
+  // preload the next one. When the next video is ready, we swap which
+  // buffer is "active" — CSS opacity transition handles the crossfade.
+  const videoARef = useRef<HTMLVideoElement>(null);
+  const videoBRef = useRef<HTMLVideoElement>(null);
+  const [activeBuffer, setActiveBuffer] = useState<"A" | "B">("A");
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+  const topPermIdRef = useRef<string | undefined>(undefined);
+  const [isBubbleExpanded, setIsBubbleExpanded] = useState(false);
+  const [usagePercent, setUsagePercent] = useState<number | null>(null);
+  const [activeModel, setActiveModel] = useState<string | null>(null);
+  const [showUsage, setShowUsage] = useState(true); // default true until persisted value arrives
+  const [showModelInfo, setShowModelInfo] = useState(true); // default true until persisted value arrives
+  const [worryMode, setWorryMode] = useState(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -104,10 +139,12 @@ function MascotApp() {
       return;
     }
 
-    // Load size info
+    // Load size info — also restore isBubbleExpanded from main process,
+    // since the window recreate (for resize) tears down React state.
     window.notchy.getSizeInfo().then((info: SizeInfo) => {
       console.log("[AUDIT:RENDER] getSizeInfo returned:", JSON.stringify(info));
       setSizeInfo(info);
+      setIsBubbleExpanded(info.isExpanded || false);
     });
 
     // Load auto-approve setting
@@ -136,16 +173,51 @@ function MascotApp() {
       },
     );
 
+    // Usage tracking
+    window.notchy.getUsageState().then((s: any) => {
+      if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
+      if (s?.worryMode != null) setWorryMode(s.worryMode);
+      if (s?.showUsage != null) setShowUsage(s.showUsage);
+      if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
+      setActiveModel(s?.activeModel ?? null);
+    });
+    const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
+      if (s == null) {
+        // Legacy / safety: null means clear everything
+        setUsagePercent(null);
+        setActiveModel(null);
+        setWorryMode(false);
+        return;
+      }
+      if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
+      if (s?.worryMode != null) setWorryMode(s.worryMode);
+      if (s?.showUsage != null) setShowUsage(s.showUsage);
+      if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
+      setActiveModel(s?.activeModel ?? null);
+    });
+    const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
+      setWorryMode(wm),
+    );
+
     return () => {
       unsubMascot();
       unsubPerm();
       unsubSettings();
+      unsubUsage();
+      unsubWorry();
     };
   }, []);
 
-  // Play video when edge changes — debounced to prevent flicker from
-  // rapid back-to-back edge changes (transition edge → loop edge).
+  // Play video when edge changes — uses double-buffering for smooth crossfade.
+  // Flow:
+  //   1. Debounce rapid edge changes (transition → loop within 80ms = only final)
+  //   2. Load new src into the INACTIVE video element
+  //   3. Wait for its `canplay` event (first frame decoded)
+  //   4. Start it playing
+  //   5. Swap `activeBuffer` — CSS opacity transitions one out / the other in
+  //   6. Pause the now-inactive (old) video after the crossfade settles
   const pendingEdgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingReadyHandler = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!mascotState?.activeEdgeId) return;
@@ -164,82 +236,130 @@ function MascotApp() {
         edgeId,
         prevEdgeId: prevEdgeId.current,
         videoUrl: url || "(none)",
-        hasVideoRef: !!videoRef.current,
+        activeBuffer,
       }),
     );
 
-    // Cancel any pending video switch
+    // Cancel any pending swap that hasn't fired yet
     if (pendingEdgeTimer.current) {
       clearTimeout(pendingEdgeTimer.current);
     }
+    // Detach any outstanding canplay listener from a superseded swap
+    if (pendingReadyHandler.current) {
+      const oldInactive = activeBuffer === "A" ? videoBRef : videoARef;
+      oldInactive.current?.removeEventListener(
+        "canplay",
+        pendingReadyHandler.current,
+      );
+      pendingReadyHandler.current = null;
+    }
 
-    // Debounce: wait 80ms before acting. If another edge arrives in that window,
-    // only the final one triggers the video change. This prevents the flicker
-    // when a transition edge is immediately followed by a loop edge.
+    // Skip debounce on fresh mount (prevEdgeId was null) — avoids static-image
+    // flash after window recreation. Debounce only matters for rapid edge churn.
+    const debounceMs = prevEdgeId.current === null ? 0 : 80;
     pendingEdgeTimer.current = setTimeout(() => {
       pendingEdgeTimer.current = null;
 
-      if (url && videoRef.current) {
-        videoRef.current.loop = true;
-        videoRef.current.src = url;
-        console.log(
-          "[AUDIT:RENDER] Setting video src and calling play():",
-          url,
-        );
-        videoRef.current
+      if (!url) {
+        // No video for this edge — fade out both buffers, fall back to static image
+        console.log("[AUDIT:RENDER] No video URL — stopping video buffers");
+        videoARef.current?.pause();
+        videoBRef.current?.pause();
+        setVideoPlaying(false);
+        return;
+      }
+
+      // Choose the hidden buffer to preload the new video into
+      const inactiveRef = activeBuffer === "A" ? videoBRef : videoARef;
+      const activeRef = activeBuffer === "A" ? videoARef : videoBRef;
+      if (!inactiveRef.current) return;
+
+      const inactiveEl = inactiveRef.current;
+      inactiveEl.loop = true;
+      inactiveEl.muted = true;
+
+      // If the inactive buffer is already loaded with this URL (edge returned to
+      // an earlier state), just play it and swap — no reload needed.
+      const sameUrl = inactiveEl.src === url || inactiveEl.currentSrc === url;
+
+      const swapWhenReady = () => {
+        pendingReadyHandler.current = null;
+        inactiveEl
           .play()
           .then(() => {
-            console.log("[AUDIT:RENDER] video.play() resolved — playing");
+            console.log(
+              "[AUDIT:RENDER] Next-buffer playing — swapping visibility",
+            );
+            setActiveBuffer((prev) => (prev === "A" ? "B" : "A"));
             setVideoPlaying(true);
+            // Pause the now-inactive (old) buffer AFTER the 200ms crossfade
+            setTimeout(() => {
+              if (activeRef.current && activeRef.current !== inactiveEl) {
+                try {
+                  activeRef.current.pause();
+                } catch {
+                  /* ignore */
+                }
+              }
+            }, 220);
           })
           .catch((err) => {
             console.log(
-              "[AUDIT:RENDER] video.play() REJECTED:",
+              "[AUDIT:RENDER] Next-buffer play() rejected:",
               err?.message || err,
             );
-            setVideoPlaying(false);
           });
+      };
+
+      if (sameUrl && inactiveEl.readyState >= 2) {
+        // First frame already available — swap immediately (no flicker)
+        swapWhenReady();
       } else {
-        console.log(
-          "[AUDIT:RENDER] No video URL or no videoRef — stopping video",
-        );
-        if (videoRef.current) {
-          videoRef.current.pause();
-          videoRef.current.removeAttribute("src");
-        }
-        setVideoPlaying(false);
+        // Need to (re)load — wait for first frame before swapping
+        pendingReadyHandler.current = swapWhenReady;
+        inactiveEl.addEventListener("canplay", swapWhenReady, { once: true });
+        inactiveEl.src = url;
+        inactiveEl.load();
       }
-    }, 80);
+    }, debounceMs);
 
     setImgError(false);
     prevEdgeId.current = mascotState.activeEdgeId;
-  }, [mascotState?.activeEdgeId]);
+  }, [mascotState?.activeEdgeId, activeBuffer]);
 
-  // Drag handlers
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+  // Drag handlers — pointer capture guarantees pointerup fires even when the
+  // mouse is released outside the Electron window, preventing the listener
+  // accumulation bug that made movement speed grow on each drag.
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest(".speech-bubble")) return;
     e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { startX: e.screenX, startY: e.screenY };
-
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (!dragRef.current) return;
-      const dx = ev.screenX - dragRef.current.startX;
-      const dy = ev.screenY - dragRef.current.startY;
-      dragRef.current = { startX: ev.screenX, startY: ev.screenY };
-      window.notchy.mascotDragMove(dx, dy);
-    };
-
-    const handleMouseUp = () => {
-      dragRef.current = null;
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
   }, []);
 
-  const handleVideoEnd = () => setVideoPlaying(false);
+  const handlePointerMove = useCallback((e: React.PointerEvent) => {
+    if (!dragRef.current) return;
+    const dx = e.screenX - dragRef.current.startX;
+    const dy = e.screenY - dragRef.current.startY;
+    dragRef.current = { startX: e.screenX, startY: e.screenY };
+    window.notchy.mascotDragMove(dx, dy);
+  }, []);
+
+  const handlePointerUp = useCallback(() => {
+    dragRef.current = null;
+  }, []);
+
+  const handleToggleExpand = useCallback(() => {
+    setIsBubbleExpanded((prev) => {
+      const next = !prev;
+      // The window is recreated by main (transparent windows on Windows
+      // can't be resized in place). The new renderer will read isExpanded
+      // back from getSizeInfo on mount, so this optimistic update is just
+      // for the brief moment before the swap.
+      window.notchy?.setBubbleExpanded(next);
+      return next;
+    });
+  }, []);
 
   // AUDIT: log ALL renderer state changes to console (piped to audit log via main process)
   useEffect(() => {
@@ -284,6 +404,22 @@ function MascotApp() {
     }
   }, [mascotState, videoPlaying, imgError]);
 
+  // Collapse the expanded bubble when the top permission changes (new alert).
+  // Skip the first-mount transition: on initial mount the ref is undefined,
+  // and we should NOT treat that as a change (would needlessly recreate the
+  // window right after the renderer already mounted in its expanded state).
+  useEffect(() => {
+    const newTopId = permissions[0]?.id;
+    const oldId = topPermIdRef.current;
+    if (newTopId !== oldId) {
+      topPermIdRef.current = newTopId;
+      if (oldId !== undefined && isBubbleExpanded) {
+        setIsBubbleExpanded(false);
+        window.notchy?.setBubbleExpanded(false);
+      }
+    }
+  }, [permissions, isBubbleExpanded]);
+
   // AUDIT: log permission changes
   useEffect(() => {
     console.log(
@@ -300,19 +436,30 @@ function MascotApp() {
     console.log("[AUDIT:RENDER] sizeInfo changed:", JSON.stringify(sizeInfo));
   }, [sizeInfo]);
 
+  // Persist mascotState so that a window recreate (caused by the speech
+  // bubble expanding/collapsing) can restore the previous state instantly
+  // instead of flashing the loading dots.
+  useEffect(() => {
+    if (!mascotState) return;
+    try {
+      localStorage.setItem(
+        "notchy-mascot-state",
+        JSON.stringify({ state: mascotState, savedAt: Date.now() }),
+      );
+    } catch {
+      /* quota or serialization failure — non-fatal */
+    }
+  }, [mascotState]);
+
   if (!mascotState || !loadingDone) {
     return (
       <div className="mascot-app">
         <div className="mascot-character has-assets">
-          <video
-            className="mascot-video"
-            src="loading.mp4"
-            autoPlay
-            muted
-            loop
-            playsInline
-            style={{ opacity: 1 }}
-          />
+          <div className="mascot-loading">
+            <div className="mascot-loading-dot" />
+            <div className="mascot-loading-dot" />
+            <div className="mascot-loading-dot" />
+          </div>
         </div>
       </div>
     );
@@ -345,9 +492,17 @@ function MascotApp() {
 
   // Responsive bubble width from window size info
   const bubbleWidth = sizeInfo?.bubbleWidth || 200;
+  // Cap character width to 85% of the BASE window width so it doesn't grow
+  // when the window expands to accommodate the speech bubble.
+  const characterMaxWidth = sizeInfo
+    ? `${Math.round(sizeInfo.baseWidth * 0.85)}px`
+    : undefined;
 
   return (
-    <div className="mascot-app">
+    <div
+      className={`mascot-app${worryMode && showUsage ? " worry-mode" : ""}`}
+      data-size={sizeInfo?.sizeKey}
+    >
       {/* Speech bubble — above mascot */}
       {topPerm && (
         <SpeechBubble
@@ -356,6 +511,8 @@ function MascotApp() {
           autoApprove={autoApprove}
           autoApproveDelay={autoApproveDelay}
           bubbleWidth={bubbleWidth}
+          isExpanded={isBubbleExpanded}
+          onToggleExpand={handleToggleExpand}
           onAllow={(id) => window.notchy.permissionAction(id, "approve")}
           onDeny={(id) => window.notchy.permissionAction(id, "deny")}
           onDismiss={(id) => window.notchy.permissionAction(id, "defer")}
@@ -378,8 +535,11 @@ function MascotApp() {
       {/* Mascot character */}
       <div
         className={`mascot-character ${hasAssets && !imgError ? "has-assets" : ""}`}
-        style={
-          !hasAssets || imgError
+        style={{
+          // Clamp to base width so the character doesn't grow when the window
+          // expands sideways to fit the speech bubble.
+          ...(characterMaxWidth ? { maxWidth: characterMaxWidth } : {}),
+          ...(!hasAssets || imgError
             ? {
                 background: `radial-gradient(circle at 30% 30%, ${color}40, ${color}15)`,
                 border: `2px solid ${color}50`,
@@ -389,41 +549,48 @@ function MascotApp() {
                     ? "shake 0.5s ease-in-out infinite"
                     : "none",
               }
-            : undefined
-        }
-        onMouseDown={handleMouseDown}
+            : {}),
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onClick={() => window.notchy?.mascotClicked()}
       >
-        {/* Video — shown when playing (replaces image completely) */}
+        {/* Double-buffered videos — the inactive one preloads the next video
+            so the active one never has to change src mid-display. CSS opacity
+            transition produces the smooth crossfade. */}
         <video
-          ref={videoRef}
+          ref={videoARef}
           className="mascot-video"
-          onEnded={() => {
-            console.log("[AUDIT:RENDER] video onEnded");
-            handleVideoEnd();
-          }}
-          onPlay={() => {
-            console.log("[AUDIT:RENDER] video onPlay fired");
-            setVideoPlaying(true);
-          }}
           onError={(e) => {
             console.log(
-              "[AUDIT:RENDER] video onError:",
+              "[AUDIT:RENDER] videoA onError:",
               (e.target as HTMLVideoElement).error?.message,
             );
-            setVideoPlaying(false);
           }}
-          onLoadedData={() => {
-            console.log(
-              "[AUDIT:RENDER] video onLoadedData — video data loaded",
-            );
+          style={{
+            opacity: videoPlaying && activeBuffer === "A" ? 1 : 0,
           }}
-          onCanPlay={() => {
-            console.log("[AUDIT:RENDER] video onCanPlay — ready to play");
-          }}
-          style={{ opacity: videoPlaying ? 1 : 0 }}
           muted
           playsInline
+          loop
+        />
+        <video
+          ref={videoBRef}
+          className="mascot-video"
+          onError={(e) => {
+            console.log(
+              "[AUDIT:RENDER] videoB onError:",
+              (e.target as HTMLVideoElement).error?.message,
+            );
+          }}
+          style={{
+            opacity: videoPlaying && activeBuffer === "B" ? 1 : 0,
+          }}
+          muted
+          playsInline
+          loop
         />
 
         {/* Static image — only shown when video is NOT playing */}
@@ -454,6 +621,100 @@ function MascotApp() {
           <div className="mascot-alert-ring" />
         )}
       </div>
+
+      {/* Model label + LED usage meter.
+          Model label: shown when showModelInfo is enabled and a session is active.
+          LED meter + percentage: only shown when showUsage is enabled. */}
+      {((showModelInfo && activeModel != null) ||
+        (showUsage && usagePercent != null)) &&
+        (() => {
+          const modelDisplay =
+            showModelInfo && activeModel ? formatModelName(activeModel) : null;
+          const ledVisible = showUsage && usagePercent != null;
+          const titleStr =
+            modelDisplay && ledVisible
+              ? `${modelDisplay} · ${usagePercent!.toFixed(1)}% of 5-hr block`
+              : modelDisplay
+                ? modelDisplay
+                : ledVisible
+                  ? `${usagePercent!.toFixed(1)}% of 5-hr block`
+                  : "";
+          return (
+            <div
+              className="mascot-model-label"
+              title={titleStr}
+              onClick={
+                ledVisible ? () => window.notchy.openUsagePanel() : undefined
+              }
+              style={ledVisible ? { cursor: "pointer" } : undefined}
+            >
+              {ledVisible && <LedMeter percent={usagePercent!} />}
+              <span>
+                {modelDisplay}
+                {ledVisible && (
+                  <span className="led-meter-pct">
+                    {modelDisplay && <>&nbsp;·&nbsp;</>}
+                    {usagePercent!.toFixed(0)}%
+                  </span>
+                )}
+              </span>
+            </div>
+          );
+        })()}
+    </div>
+  );
+}
+
+// ─── Model name formatter ─────────────────────────────────────────────────────
+
+/** Convert raw JSONL model strings to human-readable names.
+ *  e.g. "claude-sonnet-4-6-20250514" → "Claude Sonnet 4.6"
+ *       "claude-opus-4-7"            → "Claude Opus 4.7"
+ */
+function formatModelName(raw: string): string {
+  const lower = raw.toLowerCase();
+  // Quick aliases (CLI shorthand like "sonnet", "opus", "haiku")
+  const ALIASES: Record<string, string> = {
+    opus: "Claude Opus 4.7",
+    "opus[1m]": "Claude Opus 4.7",
+    sonnet: "Claude Sonnet 4.6",
+    haiku: "Claude Haiku 4.5",
+  };
+  if (ALIASES[lower]) return ALIASES[lower];
+  // Full model string: claude-<family>-<major>[-<minor>[-<date>]]
+  const m = lower.match(/claude[- ](opus|sonnet|haiku)[- ](\d+)[- ]?(\d*)/);
+  if (m) {
+    const [, family, major, minor] = m;
+    const ver = minor ? `${major}.${minor}` : major;
+    return `Claude ${family.charAt(0).toUpperCase() + family.slice(1)} ${ver}`;
+  }
+  return raw; // unknown model — show as-is
+}
+
+// ─── LED Meter component ─────────────────────────────────────────────────────
+
+function LedMeter({ percent }: { percent: number }) {
+  const SEGMENTS = 10;
+  const filled = Math.min(SEGMENTS, Math.round((percent / 100) * SEGMENTS));
+
+  const segmentColor = (i: number): string => {
+    // i is 0-indexed from left
+    const position = (i + 1) / SEGMENTS; // 0.1 → 1.0
+    if (position <= 0.5) return "var(--led-green, #22c55e)";
+    if (position <= 0.7) return "var(--led-yellow, #facc15)";
+    if (position <= 0.85) return "var(--led-orange, #f97316)";
+    return "var(--led-red, #ef4444)";
+  };
+
+  return (
+    <div className="led-meter">
+      {Array.from({ length: SEGMENTS }, (_, i) => (
+        <span
+          key={i}
+          className="led-segment"
+          style={i < filled ? { background: segmentColor(i) } : undefined}
+        />
+      ))}
     </div>
   );
 }
@@ -464,6 +725,8 @@ function SpeechBubble({
   autoApprove,
   autoApproveDelay,
   bubbleWidth,
+  isExpanded,
+  onToggleExpand,
   onAllow,
   onDeny,
   onDismiss,
@@ -473,6 +736,8 @@ function SpeechBubble({
   autoApprove: boolean;
   autoApproveDelay: number;
   bubbleWidth: number;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
   onAllow: (id: string) => void;
   onDeny: (id: string) => void;
   onDismiss: (id: string) => void;
@@ -500,30 +765,62 @@ function SpeechBubble({
     };
   }, [autoApprove, autoApproveDelay, permission.id]);
 
-  const handleAllow = () => {
+  const handleAllow = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (timerRef.current) clearInterval(timerRef.current);
     onAllow(permission.id);
   };
 
-  const handleDeny = () => {
+  const handleDeny = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (timerRef.current) clearInterval(timerRef.current);
     onDeny(permission.id);
   };
 
   return (
-    <div className="speech-bubble" style={{ width: bubbleWidth }}>
+    <div
+      className={`speech-bubble${isExpanded ? " expanded" : ""}`}
+      style={isExpanded ? undefined : { width: bubbleWidth }}
+      onClick={onToggleExpand}
+    >
       {/* Project name — shows which terminal session */}
       {permission.projectName && (
         <div className="bubble-project">{permission.projectName}</div>
       )}
 
-      {/* Top row: tool badge + close */}
+      {/* Top row: tool badge + expand toggle + close */}
       <div className="bubble-top">
         <span className="bubble-tool-badge">{permission.toolName}</span>
         <div className="bubble-top-actions">
           <button
             className="bubble-icon-btn"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand();
+            }}
+            title={isExpanded ? "Collapse" : "Expand details"}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {isExpanded ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <polyline points="6 9 12 15 18 9" />
+              )}
+            </svg>
+          </button>
+          <button
+            className="bubble-icon-btn"
+            onClick={(e) => {
+              e.stopPropagation();
               if (timerRef.current) clearInterval(timerRef.current);
               onDismiss(permission.id);
             }}
@@ -545,10 +842,34 @@ function SpeechBubble({
         </div>
       </div>
 
-      {/* Command preview */}
-      {permission.inputPreview && permission.inputPreview !== "{}" && (
-        <div className="bubble-preview" title={permission.inputPreview}>
-          {permission.inputPreview}
+      {/* Collapsed: command preview */}
+      {!isExpanded &&
+        permission.inputPreview &&
+        permission.inputPreview !== "{}" && (
+          <div className="bubble-preview" title={permission.inputPreview}>
+            {permission.inputPreview}
+          </div>
+        )}
+
+      {/* Expanded: full tool input details */}
+      {isExpanded && (
+        <div className="bubble-details" onClick={(e) => e.stopPropagation()}>
+          {Object.entries(permission.toolInput).length > 0 ? (
+            Object.entries(permission.toolInput).map(([key, value]) => {
+              const strValue =
+                typeof value === "string"
+                  ? value
+                  : JSON.stringify(value, null, 2);
+              return (
+                <div key={key} className="bubble-detail-row">
+                  <span className="bubble-detail-key">{key}</span>
+                  <pre className="bubble-detail-value">{strValue}</pre>
+                </div>
+              );
+            })
+          ) : (
+            <span className="bubble-detail-empty">No input parameters</span>
+          )}
         </div>
       )}
 
@@ -570,7 +891,13 @@ function SpeechBubble({
       </div>
 
       {/* Always allow */}
-      <button className="btn-always" onClick={handleAllow}>
+      <button
+        className="btn-always"
+        onClick={(e) => {
+          e.stopPropagation();
+          onAllow(permission.id);
+        }}
+      >
         Always allow in this project
       </button>
 

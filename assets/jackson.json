@@ -1,0 +1,262 @@
+{
+  "name": "Jackson",
+  "version": "2.0",
+  "autoPlay": true,
+  "canvasName": "Claude Code 4-State",
+  "initialNode": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+  "nodes": [
+    {
+      "id": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "name": "Idle",
+      "transparentThumbnailUrl": "https://assets.masko.ai/d3c869/jackson-a469/idle-4327483f.png"
+    },
+    {
+      "id": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "name": "Working",
+      "transparentThumbnailUrl": "https://assets.masko.ai/d3c869/jackson-a469/working-8f67fd02.png"
+    },
+    {
+      "id": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "name": "Needs Attention",
+      "transparentThumbnailUrl": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-1d2d45a3.png"
+    },
+    {
+      "id": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "name": "Thinking",
+      "transparentThumbnailUrl": "https://assets.masko.ai/d3c869/jackson-a469/thinking-a616e208.png"
+    }
+  ],
+  "edges": [
+    {
+      "id": "5ca843a3-28cf-4435-b857-55ed166118d6",
+      "isLoop": true,
+      "source": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "target": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/idle-c363c3b9.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/idle-afcca6c4.webm"
+      },
+      "duration": 4,
+      "conditions": []
+    },
+    {
+      "id": "0052e09c-23c2-4903-a4f3-c1d6ebf94f73",
+      "isLoop": true,
+      "source": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "target": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/working-0cef36ce.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/working-d839ce0e.webm"
+      },
+      "duration": 4,
+      "conditions": []
+    },
+    {
+      "id": "d7580675-8132-40ab-beaa-00b1db043fa6",
+      "isLoop": true,
+      "source": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "target": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-daa2ad59.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-221ca366.webm"
+      },
+      "duration": 4,
+      "conditions": []
+    },
+    {
+      "id": "d31c1113-8055-4f38-93c3-90b0cf1b6391",
+      "isLoop": true,
+      "source": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "target": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/thinking-ce0bae5d.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/thinking-065e1b7e.webm"
+      },
+      "duration": 4,
+      "conditions": []
+    },
+    {
+      "id": "4e2009c2-5dbe-4b2c-9823-202d496fb579",
+      "isLoop": false,
+      "source": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "target": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/idle-working-13412bad.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/idle-working-cd5419d5.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isWorking", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "53d99157-5e3d-483c-a9a7-d313f7bde501",
+      "isLoop": false,
+      "source": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "target": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/idle-thinking-ce4a6df0.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/idle-thinking-33b94dca.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isCompacting", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false }
+      ]
+    },
+    {
+      "id": "8810d0d9-0b5a-4841-8ed8-1a83538e31bd",
+      "isLoop": false,
+      "source": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "target": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/idle-begging-for-treats-e2730008.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/idle-begging-for-treats-9261d807.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isAlert", "value": true }
+      ]
+    },
+    {
+      "id": "7bee83fd-72f2-4c96-8b9a-c1a36ef27f35",
+      "isLoop": false,
+      "source": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "target": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/working-idle-93a2711c.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/working-idle-c4586c8f.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isIdle", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "a2e13491-0d71-4158-b240-e57a77447283",
+      "isLoop": false,
+      "source": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "target": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/working-thinking-29549bbd.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/working-thinking-ff68cb42.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isCompacting", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false }
+      ]
+    },
+    {
+      "id": "759b41e5-6e75-4643-9ead-8ff6b5acde28",
+      "isLoop": false,
+      "source": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "target": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/working-begging-for-treats-07ffefb6.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/working-begging-for-treats-939c9544.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isAlert", "value": true }
+      ]
+    },
+    {
+      "id": "a0f46c91-9549-400a-9b42-0c787c6d565d",
+      "isLoop": false,
+      "source": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "target": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/thinking-idle-6db73cf2.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/thinking-idle-58301f43.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isIdle", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "8266a673-1f58-4a1d-88b3-a4e829e97a7f",
+      "isLoop": false,
+      "source": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "target": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/thinking-working-8fa5eec9.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/thinking-working-2f9dbaae.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isWorking", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "3c3e1ecb-308a-4b6a-8f04-d0cfb269d39e",
+      "isLoop": false,
+      "source": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "target": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/thinking-begging-for-treats-afdd958c.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/thinking-begging-for-treats-858cab77.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isAlert", "value": true }
+      ]
+    },
+    {
+      "id": "16d59a3c-1f55-42bf-9e09-a84b2dbddcb8",
+      "isLoop": false,
+      "source": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "target": "bf93ab23-9cf6-4702-bc56-4bbc9957f195",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-idle-9576c2f3.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-idle-cb5237aa.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isIdle", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "4fcdeb8b-a76d-41e6-b838-5634c8b5d537",
+      "isLoop": false,
+      "source": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "target": "786f724d-91da-4f7f-b71c-8f0ef89d6af9",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-working-ee959914.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-working-63dd0453.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isWorking", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false },
+        { "op": "==", "input": "claudeCode::isCompacting", "value": false }
+      ]
+    },
+    {
+      "id": "8e1d38ef-d9ef-4319-be89-934594aea95e",
+      "isLoop": false,
+      "source": "02d4ebe3-302e-40ed-a03c-b7670821a9f9",
+      "target": "f2b5f08a-b13f-4791-bb36-057bf53e6183",
+      "videos": {
+        "hevc": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-thinking-549af270.mov",
+        "webm": "https://assets.masko.ai/d3c869/jackson-a469/begging-for-treats-thinking-5f750ea1.webm"
+      },
+      "duration": 4,
+      "conditions": [
+        { "op": "==", "input": "claudeCode::isCompacting", "value": true },
+        { "op": "==", "input": "claudeCode::isAlert", "value": false }
+      ]
+    }
+  ]
+}

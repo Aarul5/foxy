@@ -11,7 +11,26 @@ import {
 } from "../shared/types";
 
 const SESSIONS_FILE = "notchy-sessions.json";
-const STALE_SESSION_MS = 10 * 60 * 1000; // 10 minutes without activity = stale
+const STALE_IDLE_MS = 10 * 60 * 1000; // 10 min without activity for Idle sessions
+const STALE_WORKING_MS = 30 * 60 * 1000; // 30 min without activity for Working sessions (likely crashed/orphaned)
+
+/**
+ * Only events in this set will auto-create a new session in the store.
+ * Informational events (InstructionsLoaded, ConfigChange, CwdChanged,
+ * FileChanged, etc.) arrive with a session_id but don't indicate that
+ * the user actually started a CLI session — creating sessions from them
+ * produced "ghost" rows that inflated the badge count.
+ */
+const SESSION_CREATING_EVENTS = new Set<string>([
+  HookEventType.SessionStart,
+  HookEventType.UserPromptSubmit,
+  HookEventType.PreToolUse,
+  HookEventType.PostToolUse,
+  HookEventType.SubagentStart,
+  HookEventType.PermissionRequest,
+  HookEventType.Elicitation,
+  HookEventType.Notification,
+]);
 
 type SessionListener = (
   sessions: TerminalSession[],
@@ -29,6 +48,13 @@ class SessionStore {
   private hookSessionMap = new Map<string, string>();
   /** Track last activity per session for stale detection */
   private lastActivity = new Map<string, number>();
+  /**
+   * Internal session IDs that have a prompt in-flight (UserPromptSubmit
+   * received but Stop/SessionEnd not yet fired). Used by getActiveHookSessionIds
+   * so the model label stays visible during the thinking phase and for
+   * sessions that produce a direct response without any tool calls.
+   */
+  private pendingPromptSessions = new Set<string>();
 
   constructor() {
     this.filePath = path.join(app.getPath("userData"), SESSIONS_FILE);
@@ -67,17 +93,27 @@ class SessionStore {
    * Process a hook event — auto-creates session if new session_id,
    * updates status based on event type, tracks activity.
    */
-  processHookEvent(event: HookEvent): TerminalSession {
+  processHookEvent(event: HookEvent): TerminalSession | null {
     const hookSessionId = event.session_id;
     const eventType = event.hook_event_name;
 
-    // Find or create session for this hook session_id
+    // Find existing session for this hook session_id
     let internalId = this.hookSessionMap.get(hookSessionId);
     let session = internalId
       ? this.sessions.find((s) => s.id === internalId)
       : undefined;
 
+    // Only AUTO-CREATE sessions for events that represent real activity.
+    // Informational events (InstructionsLoaded, ConfigChange, CwdChanged,
+    // FileChanged, etc.) would otherwise create "ghost" sessions that
+    // inflate the session count without the user ever running anything.
     if (!session) {
+      if (!SESSION_CREATING_EVENTS.has(eventType)) {
+        // Not a real session start — ignore to avoid ghost sessions.
+        // SessionEnd for an unknown session is also ignored (it ended
+        // before we ever saw it).
+        return null;
+      }
       // Auto-create session from hook event
       const projectName = this.extractProjectName(event.cwd);
       session = this.addSession({
@@ -87,7 +123,7 @@ class SessionStore {
       });
       this.hookSessionMap.set(hookSessionId, session.id);
       console.log(
-        `[SessionStore] Auto-created session "${session.projectName}" for hook ${hookSessionId.slice(0, 8)}`,
+        `[SessionStore] Auto-created session "${session.projectName}" for hook ${hookSessionId.slice(0, 8)} (${eventType})`,
       );
     }
 
@@ -97,8 +133,19 @@ class SessionStore {
     // Update status based on event type
     const newStatus = this.eventToStatus(eventType);
     if (newStatus && session.status !== newStatus) {
-      session.status = newStatus;
-      session.hasStarted = true;
+      // SubagentStop and PostCompact are internal lifecycle events that fire
+      // AFTER the main session Stop (e.g. subagents finishing cleanup). They
+      // must not re-open a session that has already received Stop/SessionEnd,
+      // otherwise the mascot shows "Working" for minutes after the task is done.
+      const isInternalEvent =
+        eventType === HookEventType.SubagentStop ||
+        eventType === HookEventType.PostCompact;
+      if (isInternalEvent && session.status === TerminalStatus.Idle) {
+        // Late-arriving internal event after session stopped — skip promotion
+      } else {
+        session.status = newStatus;
+        session.hasStarted = true;
+      }
     }
 
     // Update cwd if provided and changed
@@ -113,6 +160,18 @@ class SessionStore {
       eventType === HookEventType.TaskCompleted
     ) {
       session.generation++;
+    }
+
+    // Track pending prompt sessions (keep model visible during thinking phase).
+    // UserPromptSubmit → session enters thinking state; Stop/SessionEnd → done.
+    if (eventType === HookEventType.UserPromptSubmit) {
+      this.pendingPromptSessions.add(session.id);
+    } else if (
+      eventType === HookEventType.Stop ||
+      eventType === HookEventType.StopFailure ||
+      eventType === HookEventType.SessionEnd
+    ) {
+      this.pendingPromptSessions.delete(session.id);
     }
 
     // Remove ended sessions after a delay
@@ -151,9 +210,53 @@ class SessionStore {
     return session;
   }
 
-  /** Get session count (active hook sessions) */
+  /**
+   * Count of sessions the badge should surface — sessions that are
+   * actually doing something (Working / WaitingForInput), not just
+   * tracked in the map. Idle sessions are NOT counted because the user
+   * doesn't need to see "3" when they only have 1 active prompt running.
+   */
   getHookSessionCount(): number {
+    return this.sessions.filter(
+      (s) =>
+        s.hasStarted &&
+        (s.status === TerminalStatus.Working ||
+          s.status === TerminalStatus.WaitingForInput),
+    ).length;
+  }
+
+  /** Total tracked sessions (for diagnostics / stale cleanup) */
+  getTotalSessionCount(): number {
     return this.hookSessionMap.size;
+  }
+
+  /**
+   * Return the hook session IDs (= Claude Code session_id = JSONL filename UUID)
+   * for every session that is currently Working or WaitingForInput.
+   *
+   * These IDs are the same string that appears in UsageEntry._sessionKey, so
+   * usage-store can correlate JSONL entries to specific active sessions without
+   * any new JSONL parsing.
+   */
+  getActiveHookSessionIds(): string[] {
+    const activeInternalIds = new Set(
+      this.sessions
+        .filter(
+          (s) =>
+            s.status === TerminalStatus.Working ||
+            s.status === TerminalStatus.WaitingForInput,
+        )
+        .map((s) => s.id),
+    );
+    // Also include sessions with a prompt in-flight (thinking phase — no tool calls yet)
+    for (const id of this.pendingPromptSessions) {
+      activeInternalIds.add(id);
+    }
+    const result: string[] = [];
+    for (const [hookId, internalId] of this.hookSessionMap) {
+      if (activeInternalIds.has(internalId)) result.push(hookId);
+    }
+    return result;
   }
 
   removeSession(id: string): void {
@@ -161,6 +264,7 @@ class SessionStore {
     if (session?.projectPath) {
       this.dismissedProjects.add(session.projectPath);
     }
+    this.pendingPromptSessions.delete(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
     if (this.activeSessionId === id) {
       this.activeSessionId =
@@ -213,11 +317,26 @@ class SessionStore {
     const before = this.sessions.length;
     this.sessions = this.sessions.filter((s) => {
       const lastActive = this.lastActivity.get(s.id) || s.createdAt;
-      const isStale = now - lastActive > STALE_SESSION_MS;
-      const isEnded =
-        s.status === TerminalStatus.Idle && !this.isRecentlyActive(s.id);
-      if (isStale && isEnded) {
+      const inactiveMs = now - lastActive;
+
+      // Idle sessions: clean up after 10 min of inactivity
+      const isIdleStale =
+        s.status === TerminalStatus.Idle && inactiveMs > STALE_IDLE_MS;
+
+      // Working/WaitingForInput sessions: clean up after 30 min
+      // (if a session shows "Working" for 30 min with zero events, it's dead)
+      const isWorkingStale =
+        (s.status === TerminalStatus.Working ||
+          s.status === TerminalStatus.WaitingForInput ||
+          s.status === TerminalStatus.TaskCompleted) &&
+        inactiveMs > STALE_WORKING_MS;
+
+      if (isIdleStale || isWorkingStale) {
+        console.log(
+          `[SessionStore] Removing stale session "${s.projectName}" (status=${s.status}, inactive=${Math.round(inactiveMs / 1000)}s)`,
+        );
         this.lastActivity.delete(s.id);
+        this.pendingPromptSessions.delete(s.id);
         // Remove from hook map
         for (const [hookId, internalId] of this.hookSessionMap) {
           if (internalId === s.id) {
@@ -252,20 +371,40 @@ class SessionStore {
   /** Map hook event type to session status */
   private eventToStatus(eventType: string): TerminalStatus | null {
     switch (eventType) {
+      // "Working" = actively running a tool. Only PreToolUse/SubagentStart here.
+      // UserPromptSubmit and PreCompact drive the "Thinking" state via the
+      // isCompacting flag in main.ts — they must NOT also mark the session as
+      // Working, otherwise the engine fires Idle→Working AND Working→Thinking
+      // within milliseconds (two chained transition videos = visible flicker).
       case HookEventType.PreToolUse:
       case HookEventType.SubagentStart:
-      case HookEventType.PreCompact:
+        return TerminalStatus.Working;
+      case HookEventType.PostToolUse:
+      case HookEventType.PostToolUseFailure:
+      case HookEventType.PostCompact:
+      case HookEventType.SubagentStop:
+        // Tool finished — still working (agent is thinking about next step).
+        // This keeps the lastActivity timestamp fresh for stale detection.
         return TerminalStatus.Working;
       case HookEventType.PermissionRequest:
-      case HookEventType.Notification:
+      case HookEventType.Elicitation:
         return TerminalStatus.WaitingForInput;
+      case HookEventType.Notification:
+        // Notifications are informational — don't block or change status
+        return null;
+      case HookEventType.UserPromptSubmit:
+      case HookEventType.PreCompact:
+        // Handled via isCompacting flag in main.ts (→ Thinking state).
+        // Don't map to a session status here to avoid chained transitions.
+        return null;
       case HookEventType.TaskCompleted:
         return TerminalStatus.TaskCompleted;
       case HookEventType.Stop:
+      case HookEventType.StopFailure:
       case HookEventType.SessionEnd:
         return TerminalStatus.Idle;
       default:
-        return null; // Don't change status for PostToolUse, PostCompact, etc.
+        return null; // Don't change status for ConfigChange, InstructionsLoaded, etc.
     }
   }
 
@@ -279,7 +418,7 @@ class SessionStore {
   /** Check if a session has been active recently (within stale threshold) */
   private isRecentlyActive(id: string): boolean {
     const lastActive = this.lastActivity.get(id);
-    return !!lastActive && Date.now() - lastActive < STALE_SESSION_MS;
+    return !!lastActive && Date.now() - lastActive < STALE_IDLE_MS;
   }
 
   /** Remove a session if it's stale (ended + no recent activity) */
@@ -319,19 +458,14 @@ class SessionStore {
   private restore(): void {
     try {
       if (fs.existsSync(this.filePath)) {
-        const data: PersistedSession[] = JSON.parse(
-          fs.readFileSync(this.filePath, "utf-8"),
-        );
-        this.sessions = data.map((p) => ({
-          ...p,
-          hasStarted: false,
-          status: TerminalStatus.Idle,
-          generation: 0,
-          createdAt: Date.now(),
-        }));
-        if (this.sessions.length > 0) {
-          this.activeSessionId = this.sessions[0].id;
-        }
+        // On restore, previous sessions are stale — they came from a prior
+        // Notchy run and their Claude Code processes are likely gone.
+        // Start fresh instead of inheriting zombie sessions.
+        this.sessions = [];
+        this.activeSessionId = null;
+        // Clear the persisted file so we don't accumulate ghosts
+        fs.writeFileSync(this.filePath, "[]");
+        console.log("[SessionStore] Cleared persisted sessions on startup");
       }
     } catch {
       // Start fresh
