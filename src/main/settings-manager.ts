@@ -8,7 +8,7 @@ import {
   CliProvider,
 } from "../shared/types";
 
-const SETTINGS_FILE = "notchy-settings.json";
+const SETTINGS_FILE = "foxy-settings.json";
 
 class SettingsManager {
   private settings: AppSettings;

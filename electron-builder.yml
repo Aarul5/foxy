@@ -1,5 +1,5 @@
-appId: com.notchy.app
-productName: Notchy
+appId: com.foxy.app
+productName: Foxy
 directories:
   output: release
 files:
@@ -9,8 +9,8 @@ files:
 win:
   target:
     - portable
-  icon: assets/tray-icon.png
+  icon: build/icon.ico
   signAndEditExecutable: false
 forceCodeSigning: false
 portable:
-  artifactName: Notchy-Portable-${version}.${ext}
+  artifactName: Foxy-Portable-${version}.${ext}

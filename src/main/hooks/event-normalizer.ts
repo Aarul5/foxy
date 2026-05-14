@@ -2,7 +2,7 @@ import { HookEvent, HookEventType, CliProvider } from "../../shared/types";
 
 // ─── Event Name Mapping Tables ───────────────────────────────────
 
-/** Copilot sends camelCase event names — map to Notchy's PascalCase HookEventType */
+/** Copilot sends camelCase event names — map to Foxy's PascalCase HookEventType */
 const COPILOT_EVENT_MAP: Record<string, HookEventType> = {
   sessionStart: HookEventType.SessionStart,
   sessionEnd: HookEventType.SessionEnd,
@@ -46,7 +46,7 @@ const EVENT_MAPS: Partial<Record<CliProvider, Record<string, HookEventType>>> =
 
 // ─── Copilot Field Remapping ─────────────────────────────────────
 
-/** Copilot sends camelCase fields — remap to Notchy's snake_case */
+/** Copilot sends camelCase fields — remap to Foxy's snake_case */
 const COPILOT_FIELD_MAP: Record<string, string> = {
   toolName: "tool_name",
   toolArgs: "tool_input",
@@ -56,7 +56,7 @@ const COPILOT_FIELD_MAP: Record<string, string> = {
 };
 
 /**
- * Normalize a raw hook event JSON from any CLI provider into Notchy's
+ * Normalize a raw hook event JSON from any CLI provider into Foxy's
  * internal HookEvent format.
  *
  * - Maps provider-specific event names to HookEventType
@@ -64,8 +64,7 @@ const COPILOT_FIELD_MAP: Record<string, string> = {
  * - Ensures cli_provider and hook_event_name are always present
  */
 export function normalizeHookEvent(raw: Record<string, any>): HookEvent {
-  const provider: CliProvider =
-    raw.cli_provider ?? CliProvider.ClaudeCode;
+  const provider: CliProvider = raw.cli_provider ?? CliProvider.ClaudeCode;
 
   // Determine the raw event name from the payload
   const rawEventName: string =

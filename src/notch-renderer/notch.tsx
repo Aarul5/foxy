@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 declare global {
   interface Window {
-    notchy: any;
+    foxy: any;
   }
 }
 
@@ -66,12 +66,12 @@ const EMOJI_FALLBACK: Record<string, string> = {
 };
 
 // Try to restore the last-known mascot state from localStorage.
-// The Notchy window is destroyed + recreated every time the speech bubble
+// The Foxy window is destroyed + recreated every time the speech bubble
 // opens/closes. Without this, the React app remounts with mascotState=null
 // and briefly flashes the loading dots during an active Working/Thinking state.
 function loadCachedMascotState(): MascotState | null {
   try {
-    const raw = localStorage.getItem("notchy-mascot-state");
+    const raw = localStorage.getItem("foxy-mascot-state");
     if (!raw) return null;
     const cached = JSON.parse(raw);
     // Ignore stale caches (older than 10 min) — the main process will send
@@ -95,7 +95,7 @@ function MascotApp() {
   const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
   // Only show 5s loading on cold start, not on page reloads from window recreation
   const lastLoadingTs = parseInt(
-    localStorage.getItem("notchy-loading-ts") || "0",
+    localStorage.getItem("foxy-loading-ts") || "0",
   );
   const isColdStart = Date.now() - lastLoadingTs > 4 * 60 * 60 * 1000;
   const [loadingDone, setLoadingDone] = useState(!isColdStart);
@@ -121,7 +121,7 @@ function MascotApp() {
     if (!isColdStart) return;
     const timer = setTimeout(() => {
       setLoadingDone(true);
-      localStorage.setItem("notchy-loading-ts", String(Date.now()));
+      localStorage.setItem("foxy-loading-ts", String(Date.now()));
     }, 5000);
     return () => clearTimeout(timer);
   }, []);
@@ -129,59 +129,59 @@ function MascotApp() {
   // Init
   useEffect(() => {
     console.log(
-      "[AUDIT:RENDER] MascotApp mounted. window.notchy exists:",
-      !!window.notchy,
+      "[AUDIT:RENDER] MascotApp mounted. window.foxy exists:",
+      !!window.foxy,
     );
-    if (!window.notchy) {
+    if (!window.foxy) {
       console.log(
-        "[AUDIT:RENDER] ERROR: window.notchy is undefined — preload may not have loaded!",
+        "[AUDIT:RENDER] ERROR: window.foxy is undefined — preload may not have loaded!",
       );
       return;
     }
 
     // Load size info — also restore isBubbleExpanded from main process,
     // since the window recreate (for resize) tears down React state.
-    window.notchy.getSizeInfo().then((info: SizeInfo) => {
+    window.foxy.getSizeInfo().then((info: SizeInfo) => {
       console.log("[AUDIT:RENDER] getSizeInfo returned:", JSON.stringify(info));
       setSizeInfo(info);
       setIsBubbleExpanded(info.isExpanded || false);
     });
 
     // Load auto-approve setting
-    window.notchy.getSettings().then((s: any) => {
+    window.foxy.getSettings().then((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
       setAutoApproveDelay(s?.autoApproveDelay ?? 10);
     });
-    const unsubSettings = window.notchy.onSettingsChanged((s: any) => {
+    const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
       setAutoApproveDelay(s?.autoApproveDelay ?? 10);
     });
 
-    window.notchy.getMascotState().then((s: MascotState) => setMascotState(s));
-    window.notchy
+    window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));
+    window.foxy
       .getPermissions()
       .then((d: any) => setPermissions(d.queue || []));
 
-    const unsubMascot = window.notchy.onMascotState((s: MascotState) =>
+    const unsubMascot = window.foxy.onMascotState((s: MascotState) =>
       setMascotState(s),
     );
-    const unsubPerm = window.notchy.onPermissionChanged(
+    const unsubPerm = window.foxy.onPermissionChanged(
       (q: PendingPermission[]) => {
         setPermissions(q);
         // Re-fetch size info when permissions change (window may have resized)
-        window.notchy.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
+        window.foxy.getSizeInfo().then((info: SizeInfo) => setSizeInfo(info));
       },
     );
 
     // Usage tracking
-    window.notchy.getUsageState().then((s: any) => {
+    window.foxy.getUsageState().then((s: any) => {
       if (s?.currentPercent != null) setUsagePercent(s.currentPercent);
       if (s?.worryMode != null) setWorryMode(s.worryMode);
       if (s?.showUsage != null) setShowUsage(s.showUsage);
       if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
       setActiveModel(s?.activeModel ?? null);
     });
-    const unsubUsage = window.notchy.onUsageStateUpdated((s: any) => {
+    const unsubUsage = window.foxy.onUsageStateUpdated((s: any) => {
       if (s == null) {
         // Legacy / safety: null means clear everything
         setUsagePercent(null);
@@ -195,7 +195,7 @@ function MascotApp() {
       if (s?.showModelInfo != null) setShowModelInfo(s.showModelInfo);
       setActiveModel(s?.activeModel ?? null);
     });
-    const unsubWorry = window.notchy.onUsageWorryMode((wm: boolean) =>
+    const unsubWorry = window.foxy.onUsageWorryMode((wm: boolean) =>
       setWorryMode(wm),
     );
 
@@ -342,7 +342,7 @@ function MascotApp() {
     const dx = e.screenX - dragRef.current.startX;
     const dy = e.screenY - dragRef.current.startY;
     dragRef.current = { startX: e.screenX, startY: e.screenY };
-    window.notchy.mascotDragMove(dx, dy);
+    window.foxy.mascotDragMove(dx, dy);
   }, []);
 
   const handlePointerUp = useCallback(() => {
@@ -356,7 +356,7 @@ function MascotApp() {
       // can't be resized in place). The new renderer will read isExpanded
       // back from getSizeInfo on mount, so this optimistic update is just
       // for the brief moment before the swap.
-      window.notchy?.setBubbleExpanded(next);
+      window.foxy?.setBubbleExpanded(next);
       return next;
     });
   }, []);
@@ -415,7 +415,7 @@ function MascotApp() {
       topPermIdRef.current = newTopId;
       if (oldId !== undefined && isBubbleExpanded) {
         setIsBubbleExpanded(false);
-        window.notchy?.setBubbleExpanded(false);
+        window.foxy?.setBubbleExpanded(false);
       }
     }
   }, [permissions, isBubbleExpanded]);
@@ -443,7 +443,7 @@ function MascotApp() {
     if (!mascotState) return;
     try {
       localStorage.setItem(
-        "notchy-mascot-state",
+        "foxy-mascot-state",
         JSON.stringify({ state: mascotState, savedAt: Date.now() }),
       );
     } catch {
@@ -513,9 +513,9 @@ function MascotApp() {
           bubbleWidth={bubbleWidth}
           isExpanded={isBubbleExpanded}
           onToggleExpand={handleToggleExpand}
-          onAllow={(id) => window.notchy.permissionAction(id, "approve")}
-          onDeny={(id) => window.notchy.permissionAction(id, "deny")}
-          onDismiss={(id) => window.notchy.permissionAction(id, "defer")}
+          onAllow={(id) => window.foxy.permissionAction(id, "approve")}
+          onDeny={(id) => window.foxy.permissionAction(id, "deny")}
+          onDismiss={(id) => window.foxy.permissionAction(id, "defer")}
         />
       )}
 
@@ -555,7 +555,7 @@ function MascotApp() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onClick={() => window.notchy?.mascotClicked()}
+        onClick={() => window.foxy?.mascotClicked()}
       >
         {/* Double-buffered videos — the inactive one preloads the next video
             so the active one never has to change src mid-display. CSS opacity
@@ -644,7 +644,7 @@ function MascotApp() {
               className="mascot-model-label"
               title={titleStr}
               onClick={
-                ledVisible ? () => window.notchy.openUsagePanel() : undefined
+                ledVisible ? () => window.foxy.openUsagePanel() : undefined
               }
               style={ledVisible ? { cursor: "pointer" } : undefined}
             >

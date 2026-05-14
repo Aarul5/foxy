@@ -10,7 +10,7 @@ import {
   HookEventType,
 } from "../shared/types";
 
-const SESSIONS_FILE = "notchy-sessions.json";
+const SESSIONS_FILE = "foxy-sessions.json";
 const STALE_IDLE_MS = 10 * 60 * 1000; // 10 min without activity for Idle sessions
 const STALE_WORKING_MS = 30 * 60 * 1000; // 30 min without activity for Working sessions (likely crashed/orphaned)
 
@@ -459,7 +459,7 @@ class SessionStore {
     try {
       if (fs.existsSync(this.filePath)) {
         // On restore, previous sessions are stale — they came from a prior
-        // Notchy run and their Claude Code processes are likely gone.
+        // Foxy run and their Claude Code processes are likely gone.
         // Start fresh instead of inheriting zombie sessions.
         this.sessions = [];
         this.activeSessionId = null;

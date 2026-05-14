@@ -470,15 +470,15 @@ function SettingsTab({
   }, [settings]);
 
   const applyPolling = () => {
-    window.notchy.setUsagePolling(pollingEnabled, activeInterval, idleInterval);
+    window.foxy.setUsagePolling(pollingEnabled, activeInterval, idleInterval);
   };
 
   const applyBaseline = () => {
-    window.notchy.setUsageBaseline(baselineMode);
+    window.foxy.setUsageBaseline(baselineMode);
   };
 
   const applyQuietHours = () => {
-    window.notchy.setUsageQuietHours(quietEnabled, quietFrom, quietTo);
+    window.foxy.setUsageQuietHours(quietEnabled, quietFrom, quietTo);
   };
 
   return (
@@ -491,10 +491,10 @@ function SettingsTab({
             checked={showUsage}
             onChange={(e) => {
               setShowUsage(e.target.checked);
-              window.notchy.setUsageShow(e.target.checked);
+              window.foxy.setUsageShow(e.target.checked);
             }}
           />
-          Show usage meter in notch
+          Show usage meter in overlay
         </label>
         <label className="setting-row">
           <input
@@ -502,10 +502,10 @@ function SettingsTab({
             checked={showModelInfo}
             onChange={(e) => {
               setShowModelInfo(e.target.checked);
-              window.notchy.setUsageShowModel(e.target.checked);
+              window.foxy.setUsageShowModel(e.target.checked);
             }}
           />
-          Show model name in notch
+          Show model name in overlay
         </label>
       </div>
 
@@ -615,14 +615,14 @@ function SettingsTab({
         <div className="card-title">Alerts</div>
         <button
           className="btn-secondary"
-          onClick={() => window.notchy.snoozeUsage()}
+          onClick={() => window.foxy.snoozeUsage()}
         >
           Snooze alerts 1 hour
         </button>
         <button
           className="btn-secondary"
           style={{ marginLeft: 8 }}
-          onClick={() => window.notchy.clearUsageSnooze()}
+          onClick={() => window.foxy.clearUsageSnooze()}
         >
           Clear snooze
         </button>
@@ -646,7 +646,7 @@ function App() {
   const [lastRefreshed, setLastRefreshed] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
-    const s = await window.notchy.refreshUsage();
+    const s = await window.foxy.refreshUsage();
     if (s) {
       setState(s);
       setLastRefreshed(Date.now());
@@ -654,20 +654,20 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!window.notchy) return;
+    if (!window.foxy) return;
 
-    window.notchy.getUsageState().then((s: UsageState | null) => {
+    window.foxy.getUsageState().then((s: UsageState | null) => {
       if (s) {
         setState(s);
         setLastRefreshed(s.lastRefreshed);
       }
     });
 
-    window.notchy.getUsageSettings().then((s: UsageSettings | null) => {
+    window.foxy.getUsageSettings().then((s: UsageSettings | null) => {
       if (s) setSettings(s);
     });
 
-    const unsub = window.notchy.onUsageStateUpdated((s: UsageState) => {
+    const unsub = window.foxy.onUsageStateUpdated((s: UsageState) => {
       setState(s);
       setLastRefreshed(s.lastRefreshed);
     });
