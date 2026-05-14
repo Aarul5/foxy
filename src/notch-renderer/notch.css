@@ -542,7 +542,7 @@ body,
   cursor: pointer;
 }
 
-/* ─── Expanded bubble: fills full window width, sizes to content height ─── */
+/* ─── Expanded bubble: fills full window width, capped to available height ─── */
 .speech-bubble.expanded {
   display: flex;
   flex-direction: column;
@@ -550,11 +550,15 @@ body,
   width: 100%;
   max-width: none;
   box-sizing: border-box;
+  max-height: calc(100vh - 180px);
+  overflow: hidden;
 }
 
-/* ─── Full-detail view — sizes to content; remaining window area stays
-       transparent so the bubble matches the data, not the window ─── */
+/* ─── Full-detail view — scrollable when content overflows ─── */
 .bubble-details {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   margin-bottom: 8px;
   background: #f0f4f8;
   border-radius: 8px;

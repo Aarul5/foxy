@@ -19,9 +19,8 @@ const BUBBLE_EXPANDED_EXTRA_HEIGHT: Record<string, number> = {
   XL: 680,
 };
 
-// Width for expanded bubble — large enough to show full Windows paths,
-// long git commands, and multi-line bash here-docs without wrapping every word.
-// These are intentionally wide; the user wants the full content visible at once.
+// Base expanded widths (short content). Wider tiers are picked dynamically
+// by expandedWidthForContent() based on the actual tool-input length.
 const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
   XXS: 420,
   XS: 480,
@@ -30,6 +29,19 @@ const BUBBLE_EXPANDED_WIDTH: Record<string, number> = {
   L: 680,
   XL: 740,
 };
+
+// Returns a wider bubble width when content is long enough to warrant it.
+// Each tier adds ~120 px so multi-line commands don't wrap to 4-char columns.
+function expandedWidthForContent(
+  sizeKey: string,
+  contentLength: number,
+): number {
+  const base = BUBBLE_EXPANDED_WIDTH[sizeKey] ?? BUBBLE_EXPANDED_WIDTH.M;
+  if (contentLength < 200) return base;
+  if (contentLength < 500) return base + 120;
+  if (contentLength < 1000) return base + 240;
+  return base + 360;
+}
 
 // Base mascot sizes (without bubble)
 const BASE_SIZES: Record<string, { width: number; height: number }> = {
@@ -86,6 +98,7 @@ export class NotchWindow {
    * stays on-screen. Restored when the bubble collapses.
    */
   private preExpandAnchorPos: { x: number; y: number } | null = null;
+  private expandedContentLength: number = 0;
 
   create(hidden = false): BrowserWindow {
     this.currentSizeKey = settingsManager.get("overlaySize") || "M";
@@ -431,7 +444,7 @@ export class NotchWindow {
   } {
     const base = BASE_SIZES[this.currentSizeKey] || BASE_SIZES.M;
     const bubbleWidth = this.isExpanded
-      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      ? expandedWidthForContent(this.currentSizeKey, this.expandedContentLength)
       : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
       sizeKey: this.currentSizeKey,
@@ -450,9 +463,15 @@ export class NotchWindow {
    *  On expand: temporarily moves the mascot toward the horizontal center of
    *  its current display, with Y clamped so the upward-growing bubble fits.
    *  On collapse: restores the pre-expand anchor. */
-  setBubbleExpanded(expanded: boolean): void {
+  setBubbleExpanded(expanded: boolean, contentLength = 0): void {
     if (!this.window || this.window.isDestroyed()) return;
     if (this.isExpanded === expanded) return;
+
+    if (expanded) {
+      this.expandedContentLength = contentLength;
+    } else {
+      this.expandedContentLength = 0;
+    }
 
     if (expanded && this.anchorPos) {
       // Refresh anchor from the live window position BEFORE saving it as the
@@ -470,8 +489,10 @@ export class NotchWindow {
       const extraH =
         BUBBLE_EXPANDED_EXTRA_HEIGHT[this.currentSizeKey] ||
         BUBBLE_EXPANDED_EXTRA_HEIGHT.M;
-      const expandedBubbleW =
-        BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M;
+      const expandedBubbleW = expandedWidthForContent(
+        this.currentSizeKey,
+        this.expandedContentLength,
+      );
 
       // Total window dimensions when expanded — must match getEffectiveSize().
       const winW = Math.max(base.width, expandedBubbleW + 20);
@@ -525,7 +546,7 @@ export class NotchWindow {
         BUBBLE_EXPANDED_EXTRA_HEIGHT.M
       : BUBBLE_EXTRA_HEIGHT[this.currentSizeKey] || BUBBLE_EXTRA_HEIGHT.M;
     const bubbleW = this.isExpanded
-      ? BUBBLE_EXPANDED_WIDTH[this.currentSizeKey] || BUBBLE_EXPANDED_WIDTH.M
+      ? expandedWidthForContent(this.currentSizeKey, this.expandedContentLength)
       : BUBBLE_WIDTH[this.currentSizeKey] || BUBBLE_WIDTH.M;
     return {
       width: Math.max(base.width, bubbleW + 20),

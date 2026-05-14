@@ -269,7 +269,11 @@ app.whenReady().then(() => {
 
     // Auto-expand: immediately center+expand when a new alert arrives
     if (hasPending && settingsManager.get("autoExpandAlerts")) {
-      notchWindow.setBubbleExpanded(true);
+      const top = queue[0];
+      const contentLength = top
+        ? JSON.stringify(top.toolInput ?? {}).length
+        : 0;
+      notchWindow.setBubbleExpanded(true, contentLength);
     }
 
     if (hasPending) {
