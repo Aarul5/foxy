@@ -365,6 +365,14 @@ function updateTrayMenu(): void {
             settingsManager.set("autoApproveEnabled", menuItem.checked);
           },
         },
+        {
+          label: "Auto-expand alerts",
+          type: "checkbox" as const,
+          checked: settingsManager.get("autoExpandAlerts") ?? false,
+          click: (menuItem: Electron.MenuItem) => {
+            settingsManager.set("autoExpandAlerts", menuItem.checked);
+          },
+        },
       ],
     },
 

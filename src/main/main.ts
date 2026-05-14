@@ -267,6 +267,11 @@ app.whenReady().then(() => {
     // Resize window to accommodate speech bubble (or shrink back)
     notchWindow.setBubbleVisible(hasPending);
 
+    // Auto-expand: immediately center+expand when a new alert arrives
+    if (hasPending && settingsManager.get("autoExpandAlerts")) {
+      notchWindow.setBubbleExpanded(true);
+    }
+
     if (hasPending) {
       mascotEngine.setSystemInputs({ isAlert: true });
     } else {

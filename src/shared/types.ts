@@ -280,6 +280,7 @@ export interface AppSettings {
   mascotPosition: { x: number; y: number } | null;
   autoApproveEnabled: boolean;
   autoApproveDelay: number;
+  autoExpandAlerts: boolean;
   /** Runtime for Claude Code hook script (node | powershell) */
   hookRuntime?: HookRuntime;
   // Deprecated — migrated to integrations
@@ -307,5 +308,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mascotPosition: null,
   autoApproveEnabled: false,
   autoApproveDelay: 10,
+  autoExpandAlerts: false,
   hookRuntime: "node",
 };

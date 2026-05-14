@@ -366,6 +366,9 @@ export class NotchWindow {
   /**
    * Expand window when permission bubble appears, shrink when it disappears.
    * On Windows, transparent windows can't resize — must destroy and recreate.
+   *
+   * When hiding: if the bubble was expanded (auto or manual), the pre-expand
+   * anchor is restored here so the mascot returns to its corner on recreate.
    */
   setBubbleVisible(visible: boolean): void {
     if (visible === this.hasBubble) {
@@ -378,11 +381,27 @@ export class NotchWindow {
     });
     this.hasBubble = visible;
 
+    // When bubble hides, collapse any expanded state and restore the original
+    // anchor — prevents the mascot staying at the center after dismissal.
+    let useStoredAnchor = false;
+    if (!visible && this.isExpanded && this.preExpandAnchorPos) {
+      this.anchorPos = this.preExpandAnchorPos;
+      this.preExpandAnchorPos = null;
+      this.isExpanded = false;
+      useStoredAnchor = true;
+      audit.window(
+        "setBubbleVisible(false) — collapsing expand, restoring anchor",
+        {
+          anchor: this.anchorPos,
+        },
+      );
+    }
+
     if (this.bubbleDebounce) clearTimeout(this.bubbleDebounce);
     this.bubbleDebounce = setTimeout(() => {
       this.bubbleDebounce = null;
       audit.window("setBubbleVisible debounce fired → recreating");
-      this.recreateWithCurrentState();
+      this.recreateWithCurrentState(useStoredAnchor);
     }, 200);
   }
 
