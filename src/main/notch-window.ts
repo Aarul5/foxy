@@ -455,6 +455,11 @@ export class NotchWindow {
     if (this.isExpanded === expanded) return;
 
     if (expanded && this.anchorPos) {
+      // Refresh anchor from the live window position BEFORE saving it as the
+      // pre-expand anchor. This ensures we centre on the screen the mascot is
+      // actually on right now, not a potentially-stale stored coordinate
+      // (e.g. user dragged to monitor 2 but settings still hold monitor 1).
+      this.updateAnchorFromWindow();
       this.preExpandAnchorPos = { ...this.anchorPos };
       const display = screen.getDisplayNearestPoint({
         x: this.anchorPos.x,
