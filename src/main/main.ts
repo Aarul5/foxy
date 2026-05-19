@@ -552,6 +552,13 @@ async function initHookSystem(): Promise<void> {
         // Fall through to trigger usage refresh below.
         // eslint-disable-next-line no-fallthrough
         case HookEventType.PostToolUse:
+        case HookEventType.PostToolUseFailure:
+          // Tool just ran — if there's a Foxy permission alert still pending
+          // for this tool_use_id, the user approved via Claude Code's own UI
+          // (not through Foxy). Dismiss the stale alert now.
+          if (event.tool_use_id) {
+            permissionManager.dismissByToolUseId(event.tool_use_id);
+          }
           // A response or tool use just completed — the JSONL entry for this
           // call is now on disk. Refresh immediately so model changes (e.g.
           // switching from Haiku → Sonnet mid-session) appear within seconds
