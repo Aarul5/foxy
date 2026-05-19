@@ -482,6 +482,7 @@ async function initHookSystem(): Promise<void> {
         eventType,
         sessionId: event.session_id,
         toolName: event.tool_name,
+        tool_use_id: event.tool_use_id ?? null,
         cwd: event.cwd,
       });
 
@@ -556,8 +557,21 @@ async function initHookSystem(): Promise<void> {
           // Tool just ran — if there's a Foxy permission alert still pending
           // for this tool_use_id, the user approved via Claude Code's own UI
           // (not through Foxy). Dismiss the stale alert now.
+          audit.perm("PostToolUse dismiss attempt", {
+            tool_use_id: event.tool_use_id ?? null,
+            queueLength: permissionManager.getQueue().length,
+            queueToolUseIds: permissionManager
+              .getQueue()
+              .map((p) => p.tool_use_id),
+          });
           if (event.tool_use_id) {
-            permissionManager.dismissByToolUseId(event.tool_use_id);
+            const dismissed = permissionManager.dismissByToolUseId(
+              event.tool_use_id,
+            );
+            audit.perm("PostToolUse dismissByToolUseId result", {
+              dismissed,
+              tool_use_id: event.tool_use_id,
+            });
           }
           // A response or tool use just completed — the JSONL entry for this
           // call is now on disk. Refresh immediately so model changes (e.g.

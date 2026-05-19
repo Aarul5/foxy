@@ -98,13 +98,17 @@ class ClaudeCodeProvider implements HookProvider {
         settings.hooks = {};
       }
 
-      // Remove any old notchy hooks (any runtime — mjs/ps1/sh)
+      // Remove any old foxy/notchy hooks (any runtime — mjs/ps1/sh).
+      // Match both "foxy-hook-sender" (current name) and "notchy-hook-sender"
+      // (legacy name before the rename) so reinstalls don't leave duplicates.
       for (const eventType of Object.keys(settings.hooks)) {
         if (Array.isArray(settings.hooks[eventType])) {
           settings.hooks[eventType] = settings.hooks[eventType].filter(
             (entry: any) =>
-              !entry.hooks?.some((h: any) =>
-                h.command?.includes("foxy-hook-sender"),
+              !entry.hooks?.some(
+                (h: any) =>
+                  h.command?.includes("foxy-hook-sender") ||
+                  h.command?.includes("notchy-hook-sender"),
               ),
           );
         }
@@ -196,8 +200,10 @@ class ClaudeCodeProvider implements HookProvider {
         if (Array.isArray(settings.hooks[eventType])) {
           settings.hooks[eventType] = settings.hooks[eventType].filter(
             (entry: any) =>
-              !entry.hooks?.some((h: any) =>
-                h.command?.includes("foxy-hook-sender"),
+              !entry.hooks?.some(
+                (h: any) =>
+                  h.command?.includes("foxy-hook-sender") ||
+                  h.command?.includes("notchy-hook-sender"),
               ),
           );
           if (settings.hooks[eventType].length === 0) {

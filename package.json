@@ -1,6 +1,6 @@
 {
   "name": "foxy",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Foxy — your friendly desktop mascot companion for Claude Code",
   "main": "dist/main/main/main.js",
   "scripts": {
