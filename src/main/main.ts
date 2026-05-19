@@ -475,6 +475,13 @@ async function initHookSystem(): Promise<void> {
     hookManager.installAll(port);
     audit.hook("hookManager.installAll completed", { port });
 
+    // Cache the most recent PreToolUse tool_use_id per session.
+    // PermissionRequest hook events arrive WITHOUT tool_use_id, but the
+    // PreToolUse that precedes them does carry it. We store it here so we
+    // can inject it into the PermissionRequest and later match the
+    // PostToolUse event to auto-dismiss the stale Foxy alert.
+    const lastPreToolUseId = new Map<string, string>();
+
     // Route hook events
     hookHttpServer.on("hookEvent", (event: any) => {
       const eventType = event.hook_event_name;
@@ -499,9 +506,10 @@ async function initHookSystem(): Promise<void> {
       // This updates session status and triggers sessionStore.onChange → mascot engine
       if (event.session_id) {
         sessionStore.processHookEvent(event);
-        // When a session ends, clear its explicit model override
+        // When a session ends, clear its explicit model override and cached tool id
         if (eventType === HookEventType.SessionEnd) {
           sessionModels.delete(event.session_id);
+          lastPreToolUseId.delete(event.session_id);
           recomputeModel();
         }
       }
@@ -531,6 +539,11 @@ async function initHookSystem(): Promise<void> {
         case HookEventType.PreToolUse:
           // Tool use starting — Claude is now "working", no longer just thinking
           mascotEngine.setSystemInputs({ isCompacting: false });
+          // Cache tool_use_id so we can inject it into the upcoming
+          // PermissionRequest event (which arrives without it).
+          if (event.tool_use_id && event.session_id) {
+            lastPreToolUseId.set(event.session_id, event.tool_use_id);
+          }
           break;
         case HookEventType.AssistantResponse:
           // Response complete — clear thinking state
@@ -589,9 +602,18 @@ async function initHookSystem(): Promise<void> {
 
     // Permission requests (blocking — from PermissionRequest hook)
     hookHttpServer.on("permissionRequest", (event: any, resolve: any) => {
+      // Claude Code's PermissionRequest payload omits tool_use_id.
+      // Recover it from the PreToolUse we cached for this session so
+      // PostToolUse can dismiss the stale alert by ID.
+      if (!event.tool_use_id && event.session_id) {
+        const cached = lastPreToolUseId.get(event.session_id);
+        if (cached) event.tool_use_id = cached;
+      }
+
       audit.perm("PermissionRequest received from hook", {
         toolName: event.tool_name,
         sessionId: event.session_id,
+        tool_use_id: event.tool_use_id ?? null,
         cwd: event.cwd,
       });
 
