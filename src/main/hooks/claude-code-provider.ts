@@ -1,9 +1,30 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { execSync } from "child_process";
 import { CliProvider, HookEventType, HookRuntime } from "../../shared/types";
 import { HookProvider, HookProviderStatus } from "./hook-provider";
 import { settingsManager } from "../settings-manager";
+
+/**
+ * Resolve the absolute path to the node executable.
+ * Uses `where node` (Windows) / `which node` (Unix) so the hook command
+ * works in environments with a restricted PATH — e.g. Claude Code Desktop
+ * co-work teammate processes that don't inherit the user's NVM PATH.
+ */
+function resolveNodePath(): string {
+  try {
+    const cmd = process.platform === "win32" ? "where node" : "which node";
+    const result = execSync(cmd, { encoding: "utf-8", timeout: 3000 })
+      .trim()
+      .split(/\r?\n/)[0] // take the first result on Windows (where can return multiple)
+      .trim();
+    if (result && fs.existsSync(result)) return result.replace(/\\/g, "/");
+  } catch {
+    // fall through
+  }
+  return "node"; // safe fallback
+}
 
 const CLAUDE_DIR = path.join(os.homedir(), ".claude");
 const SETTINGS_FILE = path.join(CLAUDE_DIR, "settings.json");
@@ -144,8 +165,18 @@ class ClaudeCodeProvider implements HookProvider {
       // "running scripts is disabled" error on stricter user policies.
       return `powershell -NoProfile -ExecutionPolicy Bypass -File "${ps1Path}"`;
     }
-    // Default: node
-    return `node "${HOOK_SCRIPT_MJS.replace(/\\/g, "/")}"`;
+    // Resolve node to its absolute path so the hook works in environments with
+    // a restricted PATH (e.g. Claude Code Desktop co-work teammate processes
+    // spawned by Electron that don't inherit the user's NVM/nvm4w PATH).
+    const nodeBin = resolveNodePath();
+    if (nodeBin === "node" && process.platform === "win32") {
+      // node not found on PATH — auto-switch to PowerShell (always available
+      // on Windows) so hooks work on systems where only Foxy.exe is shared.
+      settingsManager.set("hookRuntime", "powershell");
+      const ps1Path = HOOK_SCRIPT_PS1.replace(/\\/g, "/");
+      return `powershell -NoProfile -ExecutionPolicy Bypass -File "${ps1Path}"`;
+    }
+    return `"${nodeBin}" "${HOOK_SCRIPT_MJS.replace(/\\/g, "/")}"`;
   }
 
   /** Update just the port in the hook script without touching settings.json */

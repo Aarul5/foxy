@@ -195,7 +195,18 @@ class HookHttpServer extends EventEmitter {
             }
           }, 120000);
 
-          res.on("close", () => clearTimeout(timeout));
+          res.on("close", () => {
+            clearTimeout(timeout);
+            // If we never responded, the client (Claude Code) closed the connection
+            // because the user approved via Claude's own UI — dismiss the stale alert.
+            if (!res.writableEnded) {
+              this.emit(
+                "permissionExternallyResolved",
+                event.tool_use_id ?? "",
+                event.session_id,
+              );
+            }
+          });
         } else {
           // Fire-and-forget for all other events
           res.writeHead(200, { "Content-Type": "application/json" });

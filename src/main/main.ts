@@ -598,6 +598,19 @@ async function initHookSystem(): Promise<void> {
       }
     });
 
+    // Permission resolved externally (user clicked Allow in Claude Code's own UI)
+    hookHttpServer.on(
+      "permissionExternallyResolved",
+      (toolUseId: string, sessionId: string) => {
+        const dismissed = permissionManager.dismissByToolUseId(toolUseId);
+        audit.perm("Permission externally resolved by Claude Code UI", {
+          toolUseId,
+          sessionId,
+          dismissed,
+        });
+      },
+    );
+
     // Mascot input from HTTP
     hookHttpServer.on(
       "mascotInput",

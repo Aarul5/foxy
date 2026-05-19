@@ -122,6 +122,29 @@ class PermissionManager {
     return true;
   }
 
+  /**
+   * Dismiss a pending permission by its tool_use_id.
+   * Used when Claude Code resolves the permission internally (user clicked Allow
+   * in Claude's own UI) before Foxy could respond — the stale alert must be
+   * removed so it doesn't linger in the bubble after Claude has already proceeded.
+   * Resolves the callback as approved (fail-open, since Claude already allowed it).
+   */
+  dismissByToolUseId(toolUseId: string): boolean {
+    if (!toolUseId) return false;
+    const idx = this.queue.findIndex((p) => p.tool_use_id === toolUseId);
+    if (idx < 0) return false;
+    const permission = this.queue[idx];
+    const resolve = resolvers.get(permission.id);
+    if (resolve) {
+      resolve(true); // fail-open — Claude already approved it
+      resolvers.delete(permission.id);
+    }
+    this.queue.splice(idx, 1);
+    this.clampSelectedIndex();
+    this.emit();
+    return true;
+  }
+
   /** Clear all pending permissions (user acted in terminal) */
   clearAll(): void {
     for (const p of this.queue) {
