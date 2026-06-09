@@ -528,6 +528,13 @@ export class NotchWindow {
     }
 
     this.isExpanded = expanded;
+    // Cancel any pending setBubbleVisible debounce — this recreate already
+    // includes the correct hasBubble state, so the debounce would just cause
+    // a redundant second recreate (visible flash) 200 ms later.
+    if (this.bubbleDebounce) {
+      clearTimeout(this.bubbleDebounce);
+      this.bubbleDebounce = null;
+    }
     // Pass useStoredAnchor=true so recreate doesn't overwrite the centered/
     // restored anchor we just set by reading the current (stale) window bounds.
     this.recreateWithCurrentState(true);
@@ -620,20 +627,37 @@ export class NotchWindow {
     this.window = null;
     const newWin = this.create(true);
 
-    // Load URL and wait for first paint (ready-to-show), 3s timeout fallback
+    // Load URL and wait until the page is ready.
+    //
+    // `ready-to-show` is unreliable for transparent frameless windows on
+    // Windows — Chromium often never fires it, forcing the 3-second fallback
+    // and leaving the old (compact) window visible for 3 full seconds.
+    //
+    // Instead we use `did-finish-load` (fires reliably after the URL loads)
+    // plus a 300 ms buffer so the renderer's async IPC state-fetches complete
+    // before the window becomes visible.  Total wait is typically ~350 ms.
     await new Promise<void>((resolve) => {
-      newWin.once("ready-to-show", () => {
-        audit.window("recreate: new window ready-to-show");
+      let resolved = false;
+      const resolveOnce = (reason: string) => {
+        if (resolved) return;
+        resolved = true;
+        audit.window(`recreate: resolving wait (${reason})`);
         resolve();
+      };
+
+      // Primary path: did-finish-load + buffer for renderer IPC init.
+      newWin.webContents.once("did-finish-load", () => {
+        setTimeout(() => resolveOnce("did-finish-load+300ms"), 300);
       });
-      const fallback = setTimeout(() => {
-        audit.log(
-          "WINDOW",
-          "WARN",
-          "recreate: ready-to-show timeout — proceeding",
-        );
-        resolve();
-      }, 3000);
+
+      // fast path: if ready-to-show fires before the buffer, use it directly
+      newWin.once("ready-to-show", () => resolveOnce("ready-to-show"));
+
+      // Safety net — should never be needed now
+      const fallback = setTimeout(
+        () => resolveOnce("5s-fallback"),
+        5000,
+      );
       newWin.once("ready-to-show", () => clearTimeout(fallback));
 
       if (
@@ -651,13 +675,13 @@ export class NotchWindow {
               url: currentUrl,
               error: err.message,
             });
-            resolve();
+            resolveOnce("loadURL-error");
           });
       } else {
         audit.log("WINDOW", "WARN", "recreate: no valid URL to reload", {
           currentUrl,
         });
-        resolve();
+        resolveOnce("no-url");
       }
     });
 
