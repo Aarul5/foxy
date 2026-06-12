@@ -58,9 +58,22 @@ export function createTray(): Tray {
     }
   });
 
-  tray.on("right-click", () => {
-    updateTrayMenu();
-  });
+  // Rebuild the menu whenever the underlying data changes. The context menu
+  // attached via setContextMenu is shown by the OS as-is on right-click —
+  // a rebuild inside the right-click handler only takes effect the NEXT time
+  // the menu opens, which is why the status used to show stale "Idle".
+  // Debounced: hook events can arrive in bursts (several per second).
+  let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleRebuild = () => {
+    if (rebuildTimer) clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => {
+      rebuildTimer = null;
+      updateTrayMenu();
+    }, 250);
+  };
+  sessionStore.onChange(scheduleRebuild);
+  permissionManager.onChange(scheduleRebuild);
+  notificationStore.onChange(scheduleRebuild);
 
   updateTrayMenu();
   return tray;
@@ -94,8 +107,8 @@ function updateTrayMenu(): void {
       label: `Claude: ${statusLabels[aggregate] || "Idle"}${sessionLabel}`,
       enabled: false,
     },
-    // Per-session status (when multiple sessions)
-    ...(sessionCount > 1
+    // Per-session status — listed whenever any session is active
+    ...(sessionCount > 0
       ? sessions
           .filter((s) => s.hasStarted || s.status !== "idle")
           .map((s) => ({
