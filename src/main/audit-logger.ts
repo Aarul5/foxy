@@ -152,13 +152,6 @@ class AuditLogger {
   }
 
   /**
-   * Get the path to the current log file.
-   */
-  getLogFilePath(): string {
-    return this.logFilePath;
-  }
-
-  /**
    * Flush and close the log stream.
    */
   close(): void {

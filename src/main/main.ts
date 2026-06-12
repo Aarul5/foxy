@@ -17,14 +17,12 @@ import {
 import { registerIpcHandlers } from "./ipc-handlers";
 import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
-import { allowSleep } from "./sleep-prevention";
 import { hookHttpServer } from "./http-server";
 import { hookManager } from "./hooks/hook-manager";
 import { permissionManager } from "./permission-manager";
 import { notificationStore } from "./notification-store";
 import { mascotEngine } from "./mascot-engine";
 import { mascotStore } from "./mascot-store";
-import { terminalFocus } from "./terminal-focus";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
 import { usageStore } from "./usage/usage-store";
@@ -342,7 +340,6 @@ app.whenReady().then(() => {
     audit.appEvent("before-quit fired — cleaning up");
     usageStore.destroy();
     destroyTray();
-    allowSleep();
     unregisterGlobalShortcuts();
     audit.close();
   });
@@ -492,15 +489,6 @@ async function initHookSystem(): Promise<void> {
         tool_use_id: event.tool_use_id ?? null,
         cwd: event.cwd,
       });
-
-      // Track terminal PIDs for focus-switching
-      if (event.terminal_pid || event.shell_pid) {
-        terminalFocus.updatePids(
-          event.session_id,
-          event.terminal_pid,
-          event.shell_pid,
-        );
-      }
 
       // Auto-create/update session from hook event (multi-session tracking)
       // This updates session status and triggers sessionStore.onChange → mascot engine
@@ -707,7 +695,6 @@ app.on("will-quit", () => {
   unregisterGlobalShortcuts();
   hookHttpServer.stop();
   mascotEngine.stop();
-  allowSleep();
 });
 
 app.on("window-all-closed", () => {

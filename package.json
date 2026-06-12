@@ -15,25 +15,17 @@
     "build": "npm run build:main && npm run build:preload && npm run build:mascot && npm run build:panel",
     "dev:panel": "vite --config vite.panel.config.ts",
     "start": "electron .",
-    "package": "electron-builder --win",
-    "rebuild": "electron-rebuild -f -w node-pty"
+    "package": "electron-builder --win"
   },
   "keywords": [
     "electron",
-    "terminal",
+    "mascot",
     "claude",
     "fox"
   ],
   "author": "ArulJothy J",
   "license": "MIT",
-  "dependencies": {
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/addon-web-links": "^0.11.0",
-    "@xterm/xterm": "^5.3.0",
-    "node-pty": "^1.2.0-beta.12"
-  },
   "devDependencies": {
-    "@electron/rebuild": "^4.0.3",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
