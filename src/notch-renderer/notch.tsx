@@ -91,7 +91,7 @@ function MascotApp() {
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [autoApprove, setAutoApprove] = useState(false);
-  const [autoApproveDelay, setAutoApproveDelay] = useState(10);
+  const [autoApproveDelay, setAutoApproveDelay] = useState(20);
   const [sizeInfo, setSizeInfo] = useState<SizeInfo | null>(null);
   // Only show 5s loading on cold start, not on page reloads from window recreation
   const lastLoadingTs = parseInt(
@@ -150,11 +150,11 @@ function MascotApp() {
     // Load auto-approve setting
     window.foxy.getSettings().then((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
-      setAutoApproveDelay(s?.autoApproveDelay ?? 10);
+      setAutoApproveDelay(s?.autoApproveDelay ?? 20);
     });
     const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
-      setAutoApproveDelay(s?.autoApproveDelay ?? 10);
+      setAutoApproveDelay(s?.autoApproveDelay ?? 20);
     });
 
     window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));

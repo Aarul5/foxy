@@ -90,7 +90,7 @@ function updateTrayMenu(): void {
   const notifications = notificationStore.getAll().slice(0, 10);
   const pendingPerms = permissionManager.getQueue();
   const mascots = mascotStore.listMascots();
-  const autoApproveDelay = settingsManager.get("autoApproveDelay") ?? 10;
+  const autoApproveDelay = settingsManager.get("autoApproveDelay") ?? 20;
   // Status label
   const statusLabels: Record<string, string> = {
     idle: "Idle",

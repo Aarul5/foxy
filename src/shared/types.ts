@@ -307,7 +307,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   permissionRules: [],
   mascotPosition: null,
   autoApproveEnabled: false,
-  autoApproveDelay: 10,
+  autoApproveDelay: 20,
   autoExpandAlerts: false,
   hookRuntime: "node",
 };
