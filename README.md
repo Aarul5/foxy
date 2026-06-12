@@ -1,4 +1,4 @@
-# Notchy
+# Foxy
 
 **Claude Code companion for Windows** — a floating notch overlay + panel with animated mascot, permission management, notifications, and terminal integration.
 
@@ -123,14 +123,14 @@ src/
   shared/                  # Shared types and IPC channels
     types.ts               # All interfaces and enums
     ipc-channels.ts        # IPC channel constants
-  preload.ts               # Context bridge (window.notchy API)
+  preload.ts               # Context bridge (window.foxy API)
 ```
 
 ## How Hook Integration Works
 
-1. On launch, Notchy starts an HTTP server on `localhost:49152`
+1. On launch, Foxy starts an HTTP server on `localhost:49152`
 2. It installs hook entries into `~/.claude/settings.json` pointing to a PowerShell script
-3. When Claude Code fires a hook event, the script POSTs to Notchy's server
+3. When Claude Code fires a hook event, the script POSTs to Foxy's server
 4. For `PermissionRequest` events, the HTTP connection stays open until the user approves/denies
 5. All other events are fire-and-forget, routed to notifications, mascot engine, and UI
 

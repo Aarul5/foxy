@@ -1,10 +1,10 @@
-# Notchy — Development Changelog
+# Foxy — Development Changelog
 
 ## Major Rewrite: Panel → Mascot-Only UI
 
 ### What Changed
 
-The original Notchy had two windows (panel + notch) with terminal embed, session tabs, and checkpoint UI. All of that was removed in favor of a single floating mascot window.
+The original Foxy had two windows (panel + notch) with terminal embed, session tabs, and checkpoint UI. All of that was removed in favor of a single floating mascot window.
 
 **Removed:**
 - Panel window (`panel-window.ts`, entire `src/renderer/` directory)
@@ -62,7 +62,7 @@ The original Notchy had two windows (panel + notch) with terminal embed, session
 
 ### 6. PowerShell Hooks Not Firing
 
-**Symptom:** Claude Code hooks configured but Notchy received no events.
+**Symptom:** Claude Code hooks configured but Foxy received no events.
 **Root Cause:** Claude Code runs hooks via bash shell even on Windows. PowerShell invocation from bash with complex quoting failed silently.
 **Fix:** Replaced PowerShell (.ps1) script with bash+curl (.sh) script. Added `timeout` field to all hook entries (required by Claude Code).
 

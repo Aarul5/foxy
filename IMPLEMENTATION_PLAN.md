@@ -1,4 +1,4 @@
-# Notchy: Masko Code Feature Replication Plan
+# Foxy: Masko Code Feature Replication Plan
 
 ## Status: IMPLEMENTED (2026-04-08)
 
@@ -6,9 +6,9 @@ All 5 phases have been implemented. TypeScript compiles cleanly across all confi
 
 ## Context
 
-Notchy is a Windows Electron desktop app that provides a screen notch indicator and floating panel for managing Claude Code terminal sessions. It already has terminal management, session tracking, a notch overlay, system tray, global hotkeys, and VS Code detection.
+Foxy is a Windows Electron desktop app that provides a screen notch indicator and floating panel for managing Claude Code terminal sessions. It already has terminal management, session tracking, a notch overlay, system tray, global hotkeys, and VS Code detection.
 
-**Goal:** Replicate all Masko Code features (macOS Swift app) into Notchy's Electron/React/TypeScript codebase. Masko is an animated mascot companion for Claude Code that provides real-time session monitoring, permission management, notifications, and animated mascot overlays via a hook-based integration system.
+**Goal:** Replicate all Masko Code features (macOS Swift app) into Foxy's Electron/React/TypeScript codebase. Masko is an animated mascot companion for Claude Code that provides real-time session monitoring, permission management, notifications, and animated mascot overlays via a hook-based integration system.
 
 ---
 
@@ -50,7 +50,7 @@ Everything depends on receiving hook events from Claude Code CLI.
 
 - Read/write `~/.claude/settings.json` (backup before modification)
 - Add hook entries for all 18 event types, each running the PowerShell sender script
-- Generate `~/.claude/notchy-hook-sender.ps1` from template
+- Generate `~/.claude/foxy-hook-sender.ps1` from template
 - Methods: install(port), uninstall(), isInstalled(), getStatus()
 
 ### 1.5 PowerShell Hook Sender (`assets/hook-sender.ps1` - create)
@@ -86,7 +86,7 @@ Everything depends on receiving hook events from Claude Code CLI.
 - Tool input preview extraction: Bash->command, Edit/Write/Read->file_path, AskUserQuestion->first question
 - AskUserQuestion: parse questions array with options, multiSelect support
 - ExitPlanMode: find and read plan file from `~/.claude/plans/`
-- Approval history persisted to notchy-approval-history.json
+- Approval history persisted to foxy-approval-history.json
 - Permission suggestions: always-allow rules per tool+pattern
 - EventEmitter for queue changes
 
@@ -169,7 +169,7 @@ Everything depends on receiving hook events from Claude Code CLI.
 
 ### 4.2 Mascot Store (`src/main/mascot-store.ts` - create)
 
-- Persist configs to notchy-mascots/ directory
+- Persist configs to foxy-mascots/ directory
 - 7 preset mascots bundled in assets/mascots/ (JSON configs + WebM videos)
 - listMascots(), getActiveMascot(), setActiveMascot(name), importMascot(config)
 
@@ -196,7 +196,7 @@ Everything depends on receiving hook events from Claude Code CLI.
 - focusTerminal(sessionId) using terminal_pid/shell_pid from hook events
 - VS Code/Cursor: PowerShell to enumerate process trees and activate terminal tab
 - Standalone terminals: PowerShell Get-Process + User32::SetForegroundWindow
-- Notchy's own terminals: activate panel window + switch tab
+- Foxy's own terminals: activate panel window + switch tab
 
 ### 5.2 Enhanced Overlay (`src/notch-renderer/notch.tsx` - modify)
 
@@ -278,7 +278,7 @@ Everything depends on receiving hook events from Claude Code CLI.
 
 ## Verification Plan
 
-1. **Phase 1:** Start Notchy -> verify HTTP server responds to `GET http://localhost:49152/health` -> verify hooks installed in `~/.claude/settings.json` -> run Claude Code in a terminal -> verify hook events arrive and display in Notchy console
+1. **Phase 1:** Start Foxy -> verify HTTP server responds to `GET http://localhost:49152/health` -> verify hooks installed in `~/.claude/settings.json` -> run Claude Code in a terminal -> verify hook events arrive and display in Foxy console
 2. **Phase 2:** Trigger a PermissionRequest from Claude Code -> verify permission card appears in panel and notch -> approve via Ctrl+Enter -> verify Claude Code proceeds -> deny via Ctrl+Escape -> verify Claude Code respects denial
 3. **Phase 3:** Verify notifications appear for session start/end/tool events -> verify unread count badge -> verify session switcher opens on double-tap Ctrl with 2+ sessions
 4. **Phase 4:** Verify mascot animation plays idle state -> verify it transitions to working when tools execute -> verify click/hover triggers work

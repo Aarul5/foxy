@@ -66,12 +66,12 @@ class GeminiCliProvider implements HookProvider {
         const hookArray = settings.hooks[eventType] as any[];
 
         // Detect existing foxy hook by the name field
-        const hasNotchy = hookArray.some(
+        const hasFoxy = hookArray.some(
           (entry: any) =>
             entry.hooks?.some((h: any) => h.name === "foxy") ?? false,
         );
 
-        if (!hasNotchy) {
+        if (!hasFoxy) {
           const timeout = BLOCKING_EVENTS.has(eventType)
             ? BLOCKING_TIMEOUT_MS
             : DEFAULT_TIMEOUT_MS;

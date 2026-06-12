@@ -60,13 +60,13 @@ class CopilotCliProvider implements HookProvider {
         }
 
         const hookArray = config[eventType] as any[];
-        const hasNotchy = hookArray.some(
+        const hasFoxy = hookArray.some(
           (entry: any) =>
             entry.command?.includes("foxy-hook-sender") ||
             entry.bash?.includes("foxy-hook-sender"),
         );
 
-        if (!hasNotchy) {
+        if (!hasFoxy) {
           const timeoutSec = BLOCKING_EVENTS.has(eventType)
             ? BLOCKING_TIMEOUT_SEC
             : DEFAULT_TIMEOUT_SEC;

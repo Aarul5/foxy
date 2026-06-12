@@ -127,13 +127,13 @@ class ClaudeCodeProvider implements HookProvider {
         }
 
         const hookArray = settings.hooks[eventType] as any[];
-        const hasNotchy = hookArray.some((entry: any) =>
+        const hasFoxy = hookArray.some((entry: any) =>
           entry.hooks?.some((h: any) =>
             h.command?.includes("foxy-hook-sender"),
           ),
         );
 
-        if (!hasNotchy) {
+        if (!hasFoxy) {
           const timeout = BLOCKING_EVENTS.has(eventType as HookEventType)
             ? 120
             : 10;
