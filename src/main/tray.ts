@@ -26,6 +26,9 @@ const BASELINE_OPTIONS: { amount: number; hint?: string }[] = [
   { amount: 50 },
 ];
 
+// Selectable auto-approve countdown durations (seconds).
+const AUTO_APPROVE_DELAYS = [10, 20, 30, 40, 50];
+
 let tray: Tray | null = null;
 
 export function createTray(): Tray {
@@ -87,6 +90,7 @@ function updateTrayMenu(): void {
   const notifications = notificationStore.getAll().slice(0, 10);
   const pendingPerms = permissionManager.getQueue();
   const mascots = mascotStore.listMascots();
+  const autoApproveDelay = settingsManager.get("autoApproveDelay") ?? 10;
   // Status label
   const statusLabels: Record<string, string> = {
     idle: "Idle",
@@ -388,12 +392,25 @@ function updateTrayMenu(): void {
           },
         },
         {
-          label: "Auto-approve Permissions (10s)",
+          label: `Auto-approve Permissions (${autoApproveDelay}s)`,
           type: "checkbox" as const,
           checked: settingsManager.get("autoApproveEnabled"),
           click: (menuItem: Electron.MenuItem) => {
             settingsManager.set("autoApproveEnabled", menuItem.checked);
+            updateTrayMenu();
           },
+        },
+        {
+          label: "Auto-approve Delay",
+          submenu: AUTO_APPROVE_DELAYS.map((seconds) => ({
+            label: `${seconds}s`,
+            type: "radio" as const,
+            checked: autoApproveDelay === seconds,
+            click: () => {
+              settingsManager.set("autoApproveDelay", seconds);
+              updateTrayMenu();
+            },
+          })),
         },
         {
           label: "Auto-expand Alerts",
