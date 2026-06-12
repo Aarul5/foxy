@@ -12,6 +12,20 @@ import { CliProvider } from "../shared/types";
 import { usageStore } from "./usage/usage-store";
 import { usagePersistence } from "./usage/usage-persistence";
 
+// Dollar-per-block presets for the usage baseline radio list.
+const BASELINE_OPTIONS: { amount: number; hint?: string }[] = [
+  { amount: 2, hint: "light use" },
+  { amount: 5, hint: "moderate" },
+  { amount: 10, hint: "heavy" },
+  { amount: 20, hint: "Claude Max" },
+  { amount: 25 },
+  { amount: 30 },
+  { amount: 35 },
+  { amount: 40 },
+  { amount: 45 },
+  { amount: 50 },
+];
+
 let tray: Tray | null = null;
 
 export function createTray(): Tray {
@@ -143,7 +157,9 @@ function updateTrayMenu(): void {
       label: "Mascot",
       submenu: [
         ...mascots.map((m) => ({
-          label: `${m.isActive ? "\u2713 " : "  "}${m.name}`,
+          label: m.name,
+          type: "radio" as const,
+          checked: m.isActive,
           click: () => {
             mascotStore.setActiveMascot(m.name);
             mascotEngine.loadConfig(mascotStore.getActiveMascot());
@@ -223,12 +239,14 @@ function updateTrayMenu(): void {
         const submenu: any[] = [
           {
             label: p.status.installed
-              ? "\u2713 Hooks installed"
+              ? "Hooks installed"
               : "Hooks not installed",
             enabled: false,
           },
           {
-            label: integration.enabled ? "\u2713 Enabled" : "  Disabled",
+            label: "Enabled",
+            type: "checkbox" as const,
+            checked: integration.enabled,
             click: () => {
               const current = settingsManager.get("integrations");
               if (current[p.id]) {
@@ -308,10 +326,11 @@ function updateTrayMenu(): void {
       }),
     },
 
-    // Settings
+    // Settings \u2014 grouped: Appearance (what you see) / Behavior (how it acts)
     {
       label: "Settings",
       submenu: [
+        { label: "Appearance", enabled: false },
         {
           label: "Show Mascot",
           type: "checkbox" as const,
@@ -323,7 +342,16 @@ function updateTrayMenu(): void {
           },
         },
         {
-          label: "Overlay Size",
+          label: "Show Model Name",
+          type: "checkbox" as const,
+          checked: usagePersistence.get().showModelInfo ?? true,
+          click: (menuItem: Electron.MenuItem) => {
+            usageStore.setShowModelInfo(menuItem.checked);
+            updateTrayMenu();
+          },
+        },
+        {
+          label: "Mascot Size",
           submenu: (["XXS", "XS", "S", "M", "L", "XL"] as const).map(
             (size) => ({
               label: size,
@@ -336,29 +364,18 @@ function updateTrayMenu(): void {
             }),
           ),
         },
-        {
-          label: "Show Model Name",
-          type: "checkbox" as const,
-          checked: usagePersistence.get().showModelInfo ?? true,
-          click: (menuItem: Electron.MenuItem) => {
-            usageStore.setShowModelInfo(menuItem.checked);
-            updateTrayMenu();
-          },
-        },
-        {
-          label: settingsManager.get("notificationSoundsEnabled")
-            ? "\u2713 Notification Sounds"
-            : "  Notification Sounds",
-          click: () => {
-            settingsManager.set(
-              "notificationSoundsEnabled",
-              !settingsManager.get("notificationSoundsEnabled"),
-            );
-          },
-        },
         { type: "separator" as const },
+        { label: "Behavior", enabled: false },
         {
-          label: "Auto-approve permissions (10s)",
+          label: "Notification Sounds",
+          type: "checkbox" as const,
+          checked: settingsManager.get("notificationSoundsEnabled"),
+          click: (menuItem: Electron.MenuItem) => {
+            settingsManager.set("notificationSoundsEnabled", menuItem.checked);
+          },
+        },
+        {
+          label: "Auto-approve Permissions (10s)",
           type: "checkbox" as const,
           checked: settingsManager.get("autoApproveEnabled"),
           click: (menuItem: Electron.MenuItem) => {
@@ -366,7 +383,7 @@ function updateTrayMenu(): void {
           },
         },
         {
-          label: "Auto-expand alerts",
+          label: "Auto-expand Alerts",
           type: "checkbox" as const,
           checked: settingsManager.get("autoExpandAlerts") ?? false,
           click: (menuItem: Electron.MenuItem) => {
@@ -402,7 +419,7 @@ function updateTrayMenu(): void {
           },
           { type: "separator" as const },
           {
-            label: p.showUsage ? "✓ Show usage meter" : "  Show usage meter",
+            label: "Show Usage Meter",
             type: "checkbox" as const,
             checked: p.showUsage,
             click: () => {
@@ -411,14 +428,16 @@ function updateTrayMenu(): void {
             },
           },
           {
-            label: p.pollingEnabled ? "✓ Live polling" : "  Live polling",
+            label: "Live Polling",
+            type: "checkbox" as const,
+            checked: p.pollingEnabled,
             click: () => {
               usageStore.setPolling(!p.pollingEnabled);
               updateTrayMenu();
             },
           },
           {
-            label: "Snooze alerts 1h",
+            label: "Snooze Alerts 1h",
             click: () => usageStore.snooze(),
           },
           {
@@ -430,66 +449,12 @@ function updateTrayMenu(): void {
                 checked: p.baselineMode === "auto",
                 click: () => usageStore.setBaseline("auto"),
               },
-              {
-                label: "$2 / block  (light use)",
+              ...BASELINE_OPTIONS.map(({ amount, hint }) => ({
+                label: `$${amount} / block${hint ? `  (${hint})` : ""}`,
                 type: "radio" as const,
-                checked: p.baselineMode === 2,
-                click: () => usageStore.setBaseline(2),
-              },
-              {
-                label: "$5 / block  (moderate)",
-                type: "radio" as const,
-                checked: p.baselineMode === 5,
-                click: () => usageStore.setBaseline(5),
-              },
-              {
-                label: "$10 / block  (heavy)",
-                type: "radio" as const,
-                checked: p.baselineMode === 10,
-                click: () => usageStore.setBaseline(10),
-              },
-              {
-                label: "$20 / block  (Claude Max)",
-                type: "radio" as const,
-                checked: p.baselineMode === 20,
-                click: () => usageStore.setBaseline(20),
-              },
-              {
-                label: "$25 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 25,
-                click: () => usageStore.setBaseline(25),
-              },
-              {
-                label: "$30 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 30,
-                click: () => usageStore.setBaseline(30),
-              },
-              {
-                label: "$35 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 35,
-                click: () => usageStore.setBaseline(35),
-              },
-              {
-                label: "$40 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 40,
-                click: () => usageStore.setBaseline(40),
-              },
-              {
-                label: "$45 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 45,
-                click: () => usageStore.setBaseline(45),
-              },
-              {
-                label: "$50 / block",
-                type: "radio" as const,
-                checked: p.baselineMode === 50,
-                click: () => usageStore.setBaseline(50),
-              },
+                checked: p.baselineMode === amount,
+                click: () => usageStore.setBaseline(amount),
+              })),
             ],
           },
         ];
