@@ -1,68 +1,81 @@
 # Foxy
 
-**Claude Code companion for Windows** — a floating notch overlay + panel with animated mascot, permission management, notifications, and terminal integration.
+**Your friendly desktop mascot companion for Claude Code** — a single floating, animated mascot that lives on your Windows desktop, reacts in real time to what your AI coding sessions are doing, lets you approve/deny permission requests, and tracks your token usage and cost.
 
-Inspired by [Masko Code](https://masko.ai/claude-code) (macOS), rebuilt as an Electron app for Windows.
+Inspired by [Masko Code](https://masko.ai/claude-code) (macOS), rebuilt as an Electron app for Windows. Foxy is tray-resident with no main window — just a draggable mascot overlay.
+
+> **Supports multiple CLIs:** Claude Code (default), GitHub Copilot CLI, Codex CLI, and Gemini CLI. Each integration is enabled and installed independently from the tray.
 
 ## Features
 
-### Hook Integration
-- HTTP server (port 49152-49161) receives real-time events from Claude Code CLI
-- Auto-installs hook scripts into `~/.claude/settings.json`
-- PowerShell sender script for Windows compatibility
-- Supports 18+ event types (SessionStart, PreToolUse, PermissionRequest, etc.)
+### Floating Mascot Overlay
+- Transparent, frameless, always-on-top window — no panel, no terminal embed
+- Drag anywhere to reposition; position persists across restarts (with off-screen fallback)
+- Six size presets: XXS / XS / S / M / L / XL
+- Plays WebM/video animations per mascot state, with a static-image and emoji fallback
+- Speech bubble surfaces permission requests inline; optional auto-expand on new alerts
+- Optional usage meter + active model name shown alongside the mascot
+
+### Multi-CLI Hook Integration
+- Local HTTP server (scans ports `49152`+) receives real-time events from CLI hooks
+- Built-in providers: **Claude Code**, **Copilot CLI**, **Codex CLI**, **Gemini CLI**
+- Auto-installs hook scripts for enabled integrations; enable/install/uninstall each from the tray
+- Claude Code runtime is selectable: **Node.js** (`.mjs`) or **PowerShell** (`.ps1`, no extra deps) — pick PowerShell if Node isn't on your PATH
+- Events normalised across CLIs into a common event model
+
+### Mascot Animation State Machine
+- Finite state machine: nodes (states) + edges (transitions with conditions)
+- System inputs driven by live session state: `isWorking`, `isIdle`, `isAlert`, `isCompacting`, `sessionCount`
+- Hook events fire auto-resetting triggers (e.g. `PreToolUse`, `PostToolUse`)
+- Node-local inputs: `clicked`, `mouseOver`, `loopCount`, `nodeTime`
+- Custom inputs settable via the HTTP API (`POST /input`)
+- Transitions across multiple concurrent sessions (Idle ↔ Thinking ↔ Working ↔ Needs Attention)
 
 ### Permission Management
-- Approve / Deny / Defer permission requests from Claude Code
-- FIFO queue with keyboard shortcuts: `Ctrl+Enter` (approve), `Ctrl+Esc` (deny), `Ctrl+L` (defer)
-- `Ctrl+1-9` to select specific permissions, `Ctrl+P` to expand fullscreen
-- AskUserQuestion parsing with options and multiselect
-- Permission suggestions (always-allow rules)
-- Approval history persistence
+- `PermissionRequest` hooks block over HTTP until you decide — Foxy controls Claude Code directly
+- Allow / Deny / Defer (send to back of queue) from the speech bubble or tray
+- FIFO queue with duplicate detection (by `tool_use_id` and canonical input hash)
+- **Auto-approve countdown** — optional, with a selectable delay (10/20/30/40/50s, default 20s)
+- Global shortcuts while a request is pending: `Ctrl+Enter` (allow), `Ctrl+Esc` (deny), `Ctrl+L` (defer), `Ctrl+1`–`9` (select Nth)
+- Detects when you approved in the CLI's own UI and dismisses the stale Foxy alert
 
-### Notification Dashboard
-- Priority-based notifications (high / normal / low) with color-coded activity feed
-- OS native toast notifications for high-priority events
-- Mark as read, filter by priority, clear all
-- Max 500 notifications with FIFO eviction
+### Usage & Cost Tracking
+- `ccusage`-compatible: reads Claude Code's JSONL logs under `~/.claude/projects/`
+- 5-hour billing blocks with cost, burn rate, and end-of-block projection
+- Usage shown as a percentage of a baseline budget — **auto-calibrated** from history, or pinned to a fixed `$2–$50` per block
+- Threshold alerts at 50% / 75% / 90% plus a predictive "you'll hit 90% by…" estimate
+- "Worry mode" mascot modifier at ≥90%
+- Live incremental polling (faster while a session is active), snooze, and a dedicated **Usage details** panel
+- Per-project, per-model, and per-tool breakdowns; cache effectiveness; 14-day timeline
 
-### Mascot Animation System
-- Finite state machine engine with nodes, edges, and conditions
-- System inputs: `agent::isWorking`, `agent::isIdle`, `agent::isAlert`, `agent::isCompacting`
-- Event triggers auto-reset after evaluation
-- Node-local inputs: `clicked`, `mouseOver`, `loopCount`, `nodeTime`
-- Custom inputs settable via HTTP API (`POST /input`)
-- Import custom mascots from masko.ai (`POST /install`)
+### Notifications
+- Priority-based (high / normal / low) with OS-native toasts for high-priority events
+- Activity feed (last 10) in the tray with unread count
+- Optional notification sounds
 
-### Session Switcher
-- Double-tap Ctrl to open session switcher overlay
-- Arrow keys / Tab navigation, Enter to confirm, Esc to close
-- Shows project name, status, and active session indicator
+### Mascot Library & Import
+- 9 mascots bundled: Stitch, Sprouty, Jackson, Neko, Otto, Maya, Gloop, Clippy, Bubbles
+- Import from clipboard JSON, from a file, or from [masko.ai](https://masko.ai) over the web (`POST /install`)
+- Masko collections supported; remote assets are cached locally in the background
 
-### Terminal Focus
-- Jump to the correct terminal window/tab across apps
-- VS Code / Cursor terminal tab detection
-- Standalone terminal activation via Win32 API
-
-### Additional Features
-- Floating notch overlay with status indicator (idle / working / waiting / completed)
-- Collapsible panel with xterm.js terminal emulation
-- Multiple concurrent terminal sessions with tabs
-- Git-based checkpoint system (save/restore project state)
-- VS Code project auto-detection
-- System tray with context menu and snooze options
-- Global hotkey (`Ctrl+\``) to toggle panel
-- Sleep prevention when terminals are working
+### System Tray
+- Aggregate + per-session status
+- Activity feed, pending-permission Allow/Deny
+- Mascot selection and import
+- Integrations (per-CLI enable / install / uninstall, Claude Code runtime)
+- Settings grouped into **Appearance** (show mascot, model name, size) and **Behavior** (sounds, auto-approve + delay, auto-expand alerts)
+- Usage controls (meter, polling, snooze, baseline)
+- Model-name detection from `~/.claude/settings.json` and per session
 
 ## Tech Stack
 
-- **Electron 33** — Desktop framework
-- **React 18** — UI (panel + notch renderers)
-- **Vite 6** — Build tool (dual configs for panel and notch)
-- **TypeScript 5.5** — Language
-- **xterm.js** — Terminal emulation
-- **node-pty** — PTY spawning
-- **Node.js http** — Hook event server (no Express dependency)
+- **Electron 33** — desktop framework (hardware acceleration disabled for transparent video)
+- **React 18** — mascot overlay + usage panel renderers
+- **Vite 6** — build tool
+- **TypeScript 5.5** — language
+- **Node.js `http`** — hook event server (no Express, no external server deps)
+
+> Foxy has **no runtime npm dependencies** — everything ships via devDependencies and the bundled assets. Earlier versions embedded terminals via `xterm.js`/`node-pty`; that, the panel window, session switcher, and git-checkpoint system were all removed in the move to a mascot-only UI (see `docs/CHANGELOG.md`).
 
 ## Getting Started
 
@@ -70,69 +83,79 @@ Inspired by [Masko Code](https://masko.ai/claude-code) (macOS), rebuilt as an El
 # Install dependencies
 npm install
 
-# Rebuild native modules for Electron
-npm run rebuild
-
-# Development mode (concurrent Vite + Electron)
+# Development mode (Vite for the mascot renderer + Electron main)
 npm run dev
 
-# Production build
+# Production build (main, preload, mascot, panel)
 npm run build
 
-# Package as Windows installer (NSIS)
+# Package as a Windows installer (NSIS)
 npm run package
 ```
 
-## Architecture
+## Project Structure
 
 ```
 src/
-  main/                    # Electron main process
-    main.ts                # App lifecycle, module wiring
-    http-server.ts         # Hook event HTTP server
-    hook-installer.ts      # ~/.claude/settings.json hook management
-    permission-manager.ts  # Permission queue with blocking HTTP
-    notification-store.ts  # Notification persistence
-    mascot-engine.ts       # State machine for mascot animations
-    mascot-store.ts        # Mascot config persistence
-    session-switcher.ts    # Double-tap Ctrl session switching
-    terminal-focus.ts      # Cross-app terminal focus (Win32)
-    panel-window.ts        # Panel window management
-    notch-window.ts        # Notch overlay window
-    terminal-manager.ts    # PTY lifecycle
-    session-store.ts       # Session persistence
-    settings-manager.ts    # Settings persistence
-    ipc-handlers.ts        # All IPC bindings (40+ methods)
-    global-shortcuts.ts    # Hotkey registration
-    tray.ts                # System tray
-  renderer/                # Panel UI (React, port 5173)
-    components/
-      PanelContent.tsx     # Main layout
-      PermissionQueue.tsx  # Permission list
-      PermissionCard.tsx   # Permission approval card
-      NotificationDashboard.tsx  # Activity feed
-      NotificationBell.tsx # Bell icon with badge
-      TerminalView.tsx     # xterm.js wrapper
-      SettingsDialog.tsx   # Settings UI
-  notch-renderer/          # Notch overlay UI (React, port 5174)
-    notch.tsx              # Composed overlay
-    MascotOverlay.tsx      # Animated mascot
-    PermissionToast.tsx    # Compact permission card
-    SessionSwitcher.tsx    # Session switching overlay
-    SessionFinishedToast.tsx  # Completion toast
-  shared/                  # Shared types and IPC channels
-    types.ts               # All interfaces and enums
-    ipc-channels.ts        # IPC channel constants
-  preload.ts               # Context bridge (window.foxy API)
+  main/                       # Electron main process
+    main.ts                   # App lifecycle, module wiring, hook routing
+    http-server.ts            # Hook event HTTP server (ports 49152+)
+    audit-logger.ts           # Diagnostic audit logging
+    notch-window.ts           # Transparent draggable mascot window
+    permission-manager.ts     # Permission queue with blocking HTTP resolution
+    notification-store.ts     # Notification persistence + priority
+    mascot-engine.ts          # State machine for mascot animations
+    mascot-store.ts           # Mascot config persistence + import
+    masko-importer.ts         # masko.ai format import
+    asset-cache.ts            # Background download/cache of mascot assets
+    session-store.ts          # Multi-session tracking from hook events
+    settings-manager.ts       # Settings persistence
+    ipc-handlers.ts           # IPC bindings
+    global-shortcuts.ts       # Hotkey + permission shortcut registration
+    tray.ts                   # System tray menu
+    hooks/                    # Multi-CLI hook integration
+      hook-manager.ts         # Registers/installs providers
+      hook-provider.ts        # Provider interface
+      claude-code-provider.ts # + codex / copilot / gemini providers
+      event-normalizer.ts     # Normalise events across CLIs
+    usage/                    # ccusage-compatible usage tracking
+      usage-store.ts          # Orchestrator: load, poll, project, alert
+      jsonl-reader.ts         # Reads ~/.claude/projects JSONL
+      block-engine.ts         # 5-hour blocks, burn rate, projection
+      aggregator.ts           # Project/model/tool breakdowns
+      pricing.ts / pricing-data.json
+      threshold-detector.ts   # 50/75/90/predictive alerts
+      usage-persistence.ts    # Usage settings persistence
+  notch-renderer/             # Mascot overlay UI (React, dev port 5174)
+    notch.tsx                 # MascotApp + SpeechBubble
+    notch.css
+  usage-panel/                # Usage detail panel UI (React)
+    panel.tsx
+  shared/
+    types.ts                  # All interfaces and enums
+    ipc-channels.ts           # IPC channel constants
+  preload.ts                  # Context bridge (window.foxy API)
 ```
+
+See `docs/ARCHITECTURE.md` for the deeper design and `docs/CHANGELOG.md` for the change history.
 
 ## How Hook Integration Works
 
-1. On launch, Foxy starts an HTTP server on `localhost:49152`
-2. It installs hook entries into `~/.claude/settings.json` pointing to a PowerShell script
-3. When Claude Code fires a hook event, the script POSTs to Foxy's server
-4. For `PermissionRequest` events, the HTTP connection stays open until the user approves/denies
-5. All other events are fire-and-forget, routed to notifications, mascot engine, and UI
+1. On launch, Foxy starts an HTTP server on `localhost:49152` (scanning upward if busy).
+2. It installs hook entries for each enabled CLI integration, pointing at Foxy's sender script (Node `.mjs` or PowerShell `.ps1` for Claude Code).
+3. When the CLI fires a hook event, the script POSTs it to Foxy's server.
+4. `PermissionRequest` events keep the HTTP connection open until you Allow/Deny — Foxy's response controls the CLI.
+5. All other events are fire-and-forget, routed to session tracking, the mascot engine, notifications, and the UI.
+
+The server exposes:
+
+| Method & Route | Purpose |
+| -------------- | ------- |
+| `GET /health`  | Health/port probe |
+| `POST /hook`   | Receive a hook event (blocking for `PermissionRequest`) |
+| `POST /input`  | Set a custom mascot state-machine input |
+| `POST /install`| Import a mascot config (e.g. from masko.ai) |
+| `POST /model`  | Override the displayed model name |
 
 ## License
 
