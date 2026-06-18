@@ -1,8 +1,22 @@
 # Foxy: Masko Code Feature Replication Plan
 
-## Status: IMPLEMENTED (2026-04-08)
-
-All 5 phases have been implemented. TypeScript compiles cleanly across all configs (main, preload, root). 17 new files created, 11 existing files modified.
+> ## ⚠️ SUPERSEDED — historical document
+>
+> This is the **original** plan that replicated Masko Code's features into the
+> first two-window version of Foxy (panel + notch, embedded terminals,
+> checkpoints, session switcher). All 5 phases below _were_ implemented
+> (2026-04-08), but the app was **subsequently rewritten** to a single
+> mascot-only UI, and gained multi-CLI support and usage/cost tracking that
+> this plan never covered.
+>
+> **Most of the file layout, features, and architecture described below no
+> longer match the codebase.** Kept only for historical context.
+>
+> For the current state, see:
+>
+> - [`README.md`](README.md) — what Foxy is and does today
+> - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — current design
+> - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — the rewrite and change history
 
 ## Context
 
