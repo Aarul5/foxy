@@ -108,6 +108,11 @@ function MascotApp() {
   const [activeBuffer, setActiveBuffer] = useState<"A" | "B">("A");
   const prevEdgeId = useRef<string | null>(null);
   const dragRef = useRef<{ startX: number; startY: number } | null>(null);
+  // Tap vs drag vs double-tap detection on the mascot (see pointer handlers).
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const movedRef = useRef(false);
+  const lastTapRef = useRef(0);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const topPermIdRef = useRef<string | undefined>(undefined);
   const [isBubbleExpanded, setIsBubbleExpanded] = useState(false);
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
@@ -335,6 +340,8 @@ function MascotApp() {
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { startX: e.screenX, startY: e.screenY };
+    downPosRef.current = { x: e.screenX, y: e.screenY };
+    movedRef.current = false;
   }, []);
 
   const handlePointerMove = useCallback((e: React.PointerEvent) => {
@@ -343,10 +350,40 @@ function MascotApp() {
     const dy = e.screenY - dragRef.current.startY;
     dragRef.current = { startX: e.screenX, startY: e.screenY };
     window.foxy.mascotDragMove(dx, dy);
+    // Mark as a drag once the pointer moves beyond a small threshold from
+    // where it went down, so a release isn't mistaken for a tap.
+    if (downPosRef.current) {
+      const totX = e.screenX - downPosRef.current.x;
+      const totY = e.screenY - downPosRef.current.y;
+      if (Math.hypot(totX, totY) > 4) movedRef.current = true;
+    }
   }, []);
 
   const handlePointerUp = useCallback(() => {
     dragRef.current = null;
+    downPosRef.current = null;
+    if (movedRef.current) return; // was a drag, not a tap
+
+    const now = Date.now();
+    if (now - lastTapRef.current < 350) {
+      // Double-tap → open the settings/usage window. Cancel the pending
+      // single-tap animation so it doesn't also fire.
+      lastTapRef.current = 0;
+      if (tapTimerRef.current) {
+        clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      window.foxy?.openUsagePanel();
+    } else {
+      // Single tap → trigger the mascot animation, but defer briefly so a
+      // following tap can upgrade it to a double-tap.
+      lastTapRef.current = now;
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = setTimeout(() => {
+        window.foxy?.mascotClicked();
+        tapTimerRef.current = null;
+      }, 280);
+    }
   }, []);
 
   const handleToggleExpand = useCallback(() => {
@@ -555,7 +592,7 @@ function MascotApp() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onClick={() => window.foxy?.mascotClicked()}
+        title="Double-click to open settings"
       >
         {/* Double-buffered videos — the inactive one preloads the next video
             so the active one never has to change src mid-display. CSS opacity

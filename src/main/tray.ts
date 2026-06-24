@@ -122,6 +122,13 @@ function updateTrayMenu(): void {
       : []),
     { type: "separator" },
 
+    // Open the full window (Usage / Connectors / Settings tabs)
+    {
+      label: "Open Settings…",
+      click: () => usageStore.openPanel(),
+    },
+    { type: "separator" },
+
     // Activity feed
     {
       label: `Activity (${notificationStore.getUnreadCount()} unread)`,
