@@ -1,0 +1,218 @@
+// Foxy Agent — connector service (main-process bridge for the Connectors tab).
+//
+// This is the ONLY agent module the existing app imports. It is deliberately
+// LAZY and DEFENSIVE: the agent datastore (better-sqlite3, a native module)
+// and token store are not loaded until a connector action is actually invoked
+// from the UI, and any failure (e.g. native ABI mismatch before electron-rebuild)
+// is caught and surfaced as a connector status — never a startup crash. Foxy's
+// existing features are unaffected whether or not the agent ever initializes.
+
+import { app, shell } from "electron";
+import * as path from "path";
+import { settingsManager } from "../settings-manager";
+import { audit } from "../audit-logger";
+
+const SECRETS_DIRNAME = "foxy-secrets";
+
+export interface ConnectorAccount {
+  account: string;
+  status: string;
+  expiresAt: number | null;
+  scopes: string[] | null;
+}
+
+export interface ConnectorStatus {
+  id: string;
+  name: string;
+  kind: "oauth" | "mcp";
+  /** Whether the agent can act on this connector right now. */
+  connected: boolean;
+  accounts: ConnectorAccount[];
+  /** Human-readable status line for the UI. */
+  detail: string;
+  /** True if required configuration (e.g. client id) is missing. */
+  needsConfig?: boolean;
+  /** Present config (non-secret) for prefilling the UI. */
+  config?: { clientId: string; tenant: string };
+  /** Non-fatal error to surface (e.g. datastore unavailable). */
+  error?: string;
+}
+
+export interface ActionResult {
+  ok: boolean;
+  account?: string;
+  error?: string;
+}
+
+// Connectors reached through the user's existing Claude MCP — shown for
+// awareness; they are configured in Claude, not here.
+const MCP_CONNECTORS: { id: string; name: string }[] = [
+  { id: "slack", name: "Slack" },
+  { id: "jira", name: "Jira" },
+  { id: "ado", name: "Azure DevOps" },
+  { id: "notion", name: "Notion" },
+];
+
+class AgentConnectorService {
+  private initTried = false;
+  private initError: string | null = null;
+  // Loosely typed: the concrete classes are lazy-required to keep the native
+  // module off the startup path.
+  private db: unknown = null;
+  private tokenStore: {
+    listAccounts: () => Array<{
+      connector: string;
+      account: string;
+      scopes: string[] | null;
+      expiresAt: number | null;
+      status: string;
+    }>;
+    deleteToken: (c: string, a: string) => void;
+  } | null = null;
+
+  /** Lazily open the datastore + token store. Returns false (sets initError) on failure. */
+  private ensureInit(): boolean {
+    if (this.initTried) return this.initError === null;
+    this.initTried = true;
+    try {
+      // Lazy require: better-sqlite3 (native) is only touched here, on demand.
+      const { openAgentDb, AGENT_DB_FILENAME } = require("./db");
+      const { TokenStore, SafeStorageEncryptor } = require("./secrets");
+      const dbPath = path.join(app.getPath("userData"), AGENT_DB_FILENAME);
+      const opened = openAgentDb(dbPath);
+      this.db = opened.db;
+      const secretsDir = path.join(app.getPath("userData"), SECRETS_DIRNAME);
+      this.tokenStore = new TokenStore(
+        opened.db,
+        new SafeStorageEncryptor(),
+        secretsDir,
+      );
+      audit.log("AGENT", "INFO", "connector datastore initialized", {
+        migration: opened.migration,
+      });
+      return true;
+    } catch (err) {
+      this.initError = err instanceof Error ? err.message : String(err);
+      audit.log("AGENT", "ERROR", "connector datastore init failed", {
+        error: this.initError,
+      });
+      return false;
+    }
+  }
+
+  listConnectors(): ConnectorStatus[] {
+    const clientId = settingsManager.get("msGraphClientId") ?? "";
+    const tenant = settingsManager.get("msGraphTenant") ?? "organizations";
+
+    // ─ MS Graph calendar (OAuth, live) ─
+    const graph: ConnectorStatus = {
+      id: "msgraph-calendar",
+      name: "Outlook Calendar",
+      kind: "oauth",
+      connected: false,
+      accounts: [],
+      detail: "",
+      config: { clientId, tenant },
+      needsConfig: !clientId,
+    };
+
+    const ready = this.ensureInit();
+    if (!ready) {
+      graph.error = this.initError ?? "datastore unavailable";
+      graph.detail = "Connector datastore unavailable";
+    } else if (!clientId) {
+      graph.detail = "Enter your Entra Client ID to connect";
+    } else {
+      const accounts = this.listMsGraphAccounts();
+      graph.accounts = accounts;
+      graph.connected = accounts.some((a) => a.status === "active");
+      graph.detail = graph.connected
+        ? `Connected: ${accounts.map((a) => a.account).join(", ")}`
+        : "Not connected";
+    }
+
+    // ─ MCP connectors (informational) ─
+    const mcp: ConnectorStatus[] = MCP_CONNECTORS.map((c) => ({
+      id: c.id,
+      name: c.name,
+      kind: "mcp" as const,
+      connected: true,
+      accounts: [],
+      detail: "Managed via Claude MCP",
+    }));
+
+    return [graph, ...mcp];
+  }
+
+  private listMsGraphAccounts(): ConnectorAccount[] {
+    if (!this.tokenStore) return [];
+    return this.tokenStore
+      .listAccounts()
+      .filter((a) => a.connector === "msgraph")
+      .map((a) => ({
+        account: a.account,
+        status: a.status,
+        expiresAt: a.expiresAt,
+        scopes: a.scopes,
+      }));
+  }
+
+  setMsGraphConfig(clientId: string, tenant: string): ActionResult {
+    settingsManager.set("msGraphClientId", clientId.trim());
+    settingsManager.set("msGraphTenant", (tenant || "organizations").trim());
+    return { ok: true };
+  }
+
+  async signIn(connectorId: string): Promise<ActionResult> {
+    if (connectorId !== "msgraph-calendar") {
+      return {
+        ok: false,
+        error: `Connector "${connectorId}" has no sign-in here`,
+      };
+    }
+    if (!this.ensureInit()) {
+      return { ok: false, error: this.initError ?? "datastore unavailable" };
+    }
+    const clientId = settingsManager.get("msGraphClientId");
+    const tenant = settingsManager.get("msGraphTenant") ?? "organizations";
+    if (!clientId) {
+      return { ok: false, error: "Set the Entra Client ID first" };
+    }
+    try {
+      const { MsGraphAuth, signIn } = require("./auth");
+      const auth = new MsGraphAuth({ clientId, tenant });
+      const { account } = await signIn(auth, this.tokenStore, {
+        openUrl: (url: string) => {
+          void shell.openExternal(url);
+        },
+      });
+      audit.log("AGENT", "INFO", "msgraph sign-in succeeded", { account });
+      return { ok: true, account };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      audit.log("AGENT", "WARN", "msgraph sign-in failed", { error });
+      return { ok: false, error };
+    }
+  }
+
+  disconnect(connectorId: string, account: string): ActionResult {
+    if (connectorId !== "msgraph-calendar") {
+      return { ok: false, error: "Not a disconnectable connector" };
+    }
+    if (!this.ensureInit() || !this.tokenStore) {
+      return { ok: false, error: this.initError ?? "datastore unavailable" };
+    }
+    try {
+      this.tokenStore.deleteToken("msgraph", account);
+      audit.log("AGENT", "INFO", "msgraph disconnected", { account });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+}
+
+export const agentConnectorService = new AgentConnectorService();

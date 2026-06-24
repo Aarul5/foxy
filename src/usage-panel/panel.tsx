@@ -2,6 +2,12 @@ import { useState, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import "./panel.css";
 
+declare global {
+  interface Window {
+    foxy: any;
+  }
+}
+
 // ─── Types (mirrored from main/usage/types.ts — no shared import across renderer boundary) ──
 
 interface TokenCounts {
@@ -135,6 +141,7 @@ type Tab =
   | "cache"
   | "tools"
   | "timeline"
+  | "connectors"
   | "settings";
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -143,6 +150,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "cache", label: "Cache" },
   { id: "tools", label: "Tools" },
   { id: "timeline", label: "Timeline" },
+  { id: "connectors", label: "Connectors" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -631,6 +639,189 @@ function SettingsTab({
   );
 }
 
+// ─── Connectors tab ─────────────────────────────────────────────────────────
+
+interface ConnectorAccount {
+  account: string;
+  status: string;
+  expiresAt: number | null;
+  scopes: string[] | null;
+}
+interface ConnectorStatus {
+  id: string;
+  name: string;
+  kind: "oauth" | "mcp";
+  connected: boolean;
+  accounts: ConnectorAccount[];
+  detail: string;
+  needsConfig?: boolean;
+  config?: { clientId: string; tenant: string };
+  error?: string;
+}
+
+function ConnectorsTab() {
+  const [list, setList] = useState<ConnectorStatus[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [clientId, setClientId] = useState("");
+  const [tenant, setTenant] = useState("");
+  const [configLoaded, setConfigLoaded] = useState(false);
+
+  const load = useCallback(async () => {
+    const l: ConnectorStatus[] = await window.foxy.connectorList();
+    setList(l);
+    if (!configLoaded) {
+      const graph = l.find((c) => c.id === "msgraph-calendar");
+      if (graph?.config) {
+        setClientId(graph.config.clientId || "");
+        setTenant(graph.config.tenant || "");
+        setConfigLoaded(true);
+      }
+    }
+  }, [configLoaded]);
+
+  useEffect(() => {
+    if (window.foxy) load();
+  }, [load]);
+
+  const saveConfig = async () => {
+    setBusy("config");
+    setMsg(null);
+    await window.foxy.connectorSetConfig(clientId, tenant);
+    await load();
+    setBusy(null);
+    setMsg("Configuration saved.");
+  };
+
+  const connect = async (id: string) => {
+    setBusy(id);
+    setMsg("Opening your browser to sign in…");
+    const r = await window.foxy.connectorSignIn(id);
+    setMsg(r.ok ? `Connected as ${r.account}` : `Sign-in failed: ${r.error}`);
+    await load();
+    setBusy(null);
+  };
+
+  const disconnect = async (id: string, account: string) => {
+    setBusy(id + account);
+    await window.foxy.connectorDisconnect(id, account);
+    await load();
+    setBusy(null);
+  };
+
+  if (!list) return <EmptyState message="Loading connectors…" />;
+
+  const graph = list.find((c) => c.id === "msgraph-calendar");
+  const mcp = list.filter((c) => c.kind === "mcp");
+
+  return (
+    <div className="tab-content settings-tab">
+      {graph && (
+        <div className="card">
+          <div className="card-header">
+            <span className="card-title">{graph.name}</span>
+            <span
+              className={`conn-pill ${graph.connected ? "ok" : graph.error ? "err" : "off"}`}
+            >
+              {graph.connected
+                ? "Connected"
+                : graph.error
+                  ? "Unavailable"
+                  : "Not connected"}
+            </span>
+          </div>
+          <div className="card-hint">
+            Outlook calendar for meeting prep. Sign in once with your Microsoft
+            account — uses your Entra app registration; calendar read needs no
+            admin consent.
+          </div>
+          {graph.error && (
+            <div className="banner banner-error">{graph.error}</div>
+          )}
+
+          <div className="setting-row">
+            <label>Client ID</label>
+            <input
+              className="text-input"
+              value={clientId}
+              placeholder="Entra application (client) id"
+              onChange={(e) => setClientId(e.target.value)}
+            />
+          </div>
+          <div className="setting-row">
+            <label>Tenant</label>
+            <input
+              className="text-input"
+              value={tenant}
+              placeholder="organizations (or your tenant id)"
+              onChange={(e) => setTenant(e.target.value)}
+            />
+          </div>
+          <button
+            className="btn-apply"
+            disabled={busy === "config"}
+            onClick={saveConfig}
+          >
+            Save config
+          </button>
+
+          {graph.accounts.length > 0 && (
+            <div className="conn-accounts">
+              {graph.accounts.map((a) => (
+                <div key={a.account} className="conn-account-row">
+                  <span className="conn-account">{a.account}</span>
+                  <span className="dim">{a.status}</span>
+                  <button
+                    className="btn-secondary"
+                    disabled={busy === graph.id + a.account}
+                    onClick={() => disconnect(graph.id, a.account)}
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            className="btn-apply"
+            style={{ marginTop: 8 }}
+            disabled={!!busy || !clientId}
+            onClick={() => connect(graph.id)}
+          >
+            {graph.connected ? "Reconnect / add account" : "Connect"}
+          </button>
+          {!clientId && (
+            <div className="warn-note">
+              Enter and save a Client ID to enable Connect.
+            </div>
+          )}
+        </div>
+      )}
+
+      {msg && (
+        <div className="card-hint" style={{ padding: "0 4px" }}>
+          {msg}
+        </div>
+      )}
+
+      <div className="card">
+        <div className="card-title">Via Claude MCP</div>
+        <div className="card-hint">
+          These use your existing Claude MCP connectors — configured in Claude,
+          not here.
+        </div>
+        {mcp.map((c) => (
+          <div key={c.id} className="conn-account-row">
+            <span className="conn-account">{c.name}</span>
+            <span className="conn-pill ok">{c.detail}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ─── Shared ───────────────────────────────────────────────────────────────────
 
 function EmptyState({ message }: { message: string }) {
@@ -718,6 +909,8 @@ function App() {
           <ToolsTab tools={state.breakdown.tools} />
         ) : activeTab === "timeline" ? (
           <TimelineTab timeline={state.breakdown.timeline} />
+        ) : activeTab === "connectors" ? (
+          <ConnectorsTab />
         ) : (
           <SettingsTab
             persistedShowUsage={state?.showUsage ?? true}

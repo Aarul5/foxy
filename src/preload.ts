@@ -117,4 +117,13 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.USAGE_WORRY_MODE, handler);
     return () => ipcRenderer.removeListener(IPC.USAGE_WORRY_MODE, handler);
   },
+
+  // ─── Agent connectors ──────────────────────────────────────────────────────
+  connectorList: () => ipcRenderer.invoke(IPC.CONNECTOR_LIST),
+  connectorSignIn: (id: string) =>
+    ipcRenderer.invoke(IPC.CONNECTOR_SIGN_IN, id),
+  connectorDisconnect: (id: string, account: string) =>
+    ipcRenderer.invoke(IPC.CONNECTOR_DISCONNECT, id, account),
+  connectorSetConfig: (clientId: string, tenant: string) =>
+    ipcRenderer.invoke(IPC.CONNECTOR_SET_CONFIG, clientId, tenant),
 });

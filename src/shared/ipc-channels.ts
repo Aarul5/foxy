@@ -58,4 +58,10 @@ export const IPC = {
   USAGE_GET_SETTINGS: "usage:get-settings", // renderer → main (pull mutable settings)
   USAGE_THRESHOLD_EVENT: "usage:threshold-event", // main → renderer
   USAGE_WORRY_MODE: "usage:worry-mode", // main → renderer
+
+  // ─── Agent connectors (headless personal-agent integrations) ──────────────
+  CONNECTOR_LIST: "connector:list", // renderer → main (status of all connectors)
+  CONNECTOR_SIGN_IN: "connector:sign-in", // renderer → main (interactive OAuth)
+  CONNECTOR_DISCONNECT: "connector:disconnect", // renderer → main (revoke local token)
+  CONNECTOR_SET_CONFIG: "connector:set-config", // renderer → main (Entra client id/tenant)
 } as const;

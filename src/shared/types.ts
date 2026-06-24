@@ -283,6 +283,10 @@ export interface AppSettings {
   autoExpandAlerts: boolean;
   /** Runtime for Claude Code hook script (node | powershell) */
   hookRuntime?: HookRuntime;
+  /** Entra app (client) id for the MS Graph calendar connector. */
+  msGraphClientId?: string;
+  /** Entra tenant id (or "organizations"/"common") for the MS Graph connector. */
+  msGraphTenant?: string;
   // Deprecated — migrated to integrations
   claudeIntegration?: boolean;
   hookInstalled?: boolean;

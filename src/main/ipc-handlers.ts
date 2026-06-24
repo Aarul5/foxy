@@ -9,6 +9,7 @@ import { mascotEngine } from "./mascot-engine";
 import { mascotStore } from "./mascot-store";
 import { notchWindow } from "./notch-window";
 import { usageStore } from "./usage/usage-store";
+import { agentConnectorService } from "./agent/connector-service";
 
 export function registerIpcHandlers(): void {
   // --- Window size info ---
@@ -189,5 +190,21 @@ export function registerIpcHandlers(): void {
   );
   ipcMain.on(IPC.USAGE_SET_SHOW_MODEL, (_e, enabled: boolean) =>
     usageStore.setShowModelInfo(enabled),
+  );
+
+  // --- Agent connectors ---
+  ipcMain.handle(IPC.CONNECTOR_LIST, () =>
+    agentConnectorService.listConnectors(),
+  );
+  ipcMain.handle(IPC.CONNECTOR_SIGN_IN, (_e, id: string) =>
+    agentConnectorService.signIn(id),
+  );
+  ipcMain.handle(IPC.CONNECTOR_DISCONNECT, (_e, id: string, account: string) =>
+    agentConnectorService.disconnect(id, account),
+  );
+  ipcMain.handle(
+    IPC.CONNECTOR_SET_CONFIG,
+    (_e, clientId: string, tenant: string) =>
+      agentConnectorService.setMsGraphConfig(clientId, tenant),
   );
 }
