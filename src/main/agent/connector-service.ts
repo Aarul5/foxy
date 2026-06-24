@@ -181,8 +181,16 @@ class AgentConnectorService {
     try {
       const { MsGraphAuth, signIn } = require("./auth");
       const auth = new MsGraphAuth({ clientId, tenant });
+      const coordinator = this.buildRedirectCoordinator();
+      // Log the exact redirect URI sent — it must be registered in Entra under
+      // "Mobile and desktop applications" (NOT "Web"); the port is ignored for
+      // loopback so register it without one, e.g. http://localhost/oauth/callback.
+      audit.log("AGENT", "INFO", "msgraph sign-in starting", {
+        tenant,
+        redirectUri: coordinator.redirectUri,
+      });
       const { account } = await signIn(auth, this.tokenStore, {
-        coordinator: this.buildRedirectCoordinator(),
+        coordinator,
         openUrl: (url: string) => {
           void shell.openExternal(url);
         },
