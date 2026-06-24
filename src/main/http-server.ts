@@ -18,6 +18,12 @@ export interface HookHttpServerEvents {
   mascotInput: (name: string, value: boolean | number) => void;
   mascotInstall: (config: any) => void;
   modelOverride: (data: { model: string | null; sessionId?: string }) => void;
+  oauthCallback: (data: {
+    code: string | null;
+    state: string | null;
+    error: string | null;
+    errorDescription: string | null;
+  }) => void;
 }
 
 class HookHttpServer extends EventEmitter {
@@ -92,6 +98,8 @@ class HookHttpServer extends EventEmitter {
 
     if (method === "GET" && url === "/health") {
       this.handleHealth(res);
+    } else if (method === "GET" && url.startsWith("/oauth/callback")) {
+      this.handleOAuthCallback(req, res);
     } else if (method === "POST" && url === "/hook") {
       this.handleHook(req, res);
     } else if (method === "POST" && url === "/input") {
@@ -133,6 +141,34 @@ class HookHttpServer extends EventEmitter {
   private handleHealth(res: http.ServerResponse): void {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok", port: this.port, app: "foxy" }));
+  }
+
+  /**
+   * OAuth redirect landing for connector sign-in. Reused on the existing local
+   * server (no separate port) — the redirect URI is
+   * http://localhost:<thisPort>/oauth/callback. Emits the code/state for the
+   * waiting sign-in flow and shows a close-the-window page.
+   */
+  private handleOAuthCallback(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): void {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const error = url.searchParams.get("error");
+    this.emit("oauthCallback", {
+      code: url.searchParams.get("code"),
+      state: url.searchParams.get("state"),
+      error,
+      errorDescription: url.searchParams.get("error_description"),
+    });
+    res.writeHead(error ? 400 : 200, { "Content-Type": "text/html" });
+    res.end(
+      `<html><body style="font-family:sans-serif;padding:2rem">` +
+        (error
+          ? `Sign-in failed: ${error}. You can close this window.`
+          : `Sign-in complete. You can close this window and return to Foxy.`) +
+        `</body></html>`,
+    );
   }
 
   private handleHook(

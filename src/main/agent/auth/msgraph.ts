@@ -8,7 +8,6 @@
 
 import { TokenStore, TokenBundle } from "../secrets";
 import { generatePkce, randomState, Pkce } from "./pkce";
-import { LoopbackReceiver } from "./loopback";
 
 export const MSGRAPH_CONNECTOR = "msgraph";
 
@@ -220,7 +219,24 @@ export function createAccessTokenProvider(
   };
 }
 
+/**
+ * Supplies the OAuth redirect URI and awaits the authorization code. This is
+ * injected so the redirect mechanism is decoupled from auth — in the app it is
+ * backed by Foxy's existing local HTTP server (no separate port); in tests it
+ * is a stub.
+ */
+export interface RedirectCoordinator {
+  /** The redirect URI to send on the authorize request (must be registered). */
+  redirectUri: string;
+  /** Resolve once the IdP redirects back with a code matching `state`. */
+  waitForCode(
+    state: string,
+    timeoutMs?: number,
+  ): Promise<{ code: string; state: string }>;
+}
+
 export interface SignInOptions {
+  coordinator: RedirectCoordinator;
   /** Opens the system browser at the given URL (Electron shell.openExternal in prod). */
   openUrl: (url: string) => void;
   /** Used if the id_token has no usable username claim. */
@@ -229,8 +245,8 @@ export interface SignInOptions {
 }
 
 /**
- * Run the interactive sign-in: start a loopback receiver, open the authorize
- * URL, capture the code, verify state, exchange for tokens, and persist them.
+ * Run the interactive sign-in: open the authorize URL, await the code via the
+ * injected coordinator, verify state, exchange for tokens, and persist them.
  * Returns the resolved account identity (used as the token-store key).
  */
 export async function signIn(
@@ -240,28 +256,25 @@ export async function signIn(
 ): Promise<{ account: string }> {
   const pkce = generatePkce();
   const state = randomState();
-  const receiver = new LoopbackReceiver();
-  const redirectUri = await receiver.start();
-  try {
-    opts.openUrl(auth.buildAuthUrl(state, pkce, redirectUri));
-    const { code, state: returnedState } = await receiver.waitForCode(
-      opts.timeoutMs,
-    );
-    if (returnedState !== state) {
-      throw new Error("[msgraph] state mismatch — possible CSRF, aborting");
-    }
-    const { bundle, account } = await auth.exchangeCode(
-      code,
-      pkce.verifier,
-      redirectUri,
-    );
-    const resolved = account ?? opts.fallbackAccount;
-    if (!resolved) {
-      throw new Error("[msgraph] could not determine account identity");
-    }
-    tokenStore.saveToken(MSGRAPH_CONNECTOR, resolved, bundle);
-    return { account: resolved };
-  } finally {
-    await receiver.stop();
+  const redirectUri = opts.coordinator.redirectUri;
+
+  opts.openUrl(auth.buildAuthUrl(state, pkce, redirectUri));
+  const { state: returnedState, code } = await opts.coordinator.waitForCode(
+    state,
+    opts.timeoutMs,
+  );
+  if (returnedState !== state) {
+    throw new Error("[msgraph] state mismatch — possible CSRF, aborting");
   }
+  const { bundle, account } = await auth.exchangeCode(
+    code,
+    pkce.verifier,
+    redirectUri,
+  );
+  const resolved = account ?? opts.fallbackAccount;
+  if (!resolved) {
+    throw new Error("[msgraph] could not determine account identity");
+  }
+  tokenStore.saveToken(MSGRAPH_CONNECTOR, resolved, bundle);
+  return { account: resolved };
 }

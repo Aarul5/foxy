@@ -182,6 +182,7 @@ class AgentConnectorService {
       const { MsGraphAuth, signIn } = require("./auth");
       const auth = new MsGraphAuth({ clientId, tenant });
       const { account } = await signIn(auth, this.tokenStore, {
+        coordinator: this.buildRedirectCoordinator(),
         openUrl: (url: string) => {
           void shell.openExternal(url);
         },
@@ -193,6 +194,54 @@ class AgentConnectorService {
       audit.log("AGENT", "WARN", "msgraph sign-in failed", { error });
       return { ok: false, error };
     }
+  }
+
+  /**
+   * Redirect coordinator backed by Foxy's EXISTING local HTTP server — no
+   * separate port. The redirect URI is http://localhost:<hookPort>/oauth/callback
+   * (register http://localhost/oauth/callback in Entra; the port is ignored for
+   * loopback matching). Waits for the server's "oauthCallback" event whose
+   * state matches ours.
+   */
+  private buildRedirectCoordinator() {
+    const { hookHttpServer } = require("../http-server");
+    const port: number = hookHttpServer.getPort();
+    const redirectUri = `http://localhost:${port}/oauth/callback`;
+    return {
+      redirectUri,
+      waitForCode: (state: string, timeoutMs = 300_000) =>
+        new Promise<{ code: string; state: string }>((resolve, reject) => {
+          const onCallback = (data: {
+            code: string | null;
+            state: string | null;
+            error: string | null;
+            errorDescription: string | null;
+          }) => {
+            if (data.state !== state) return; // not our sign-in
+            cleanup();
+            if (data.error) {
+              reject(
+                new Error(
+                  `OAuth error: ${data.error}${data.errorDescription ? ` — ${data.errorDescription}` : ""}`,
+                ),
+              );
+            } else if (data.code) {
+              resolve({ code: data.code, state: data.state });
+            } else {
+              reject(new Error("OAuth callback missing code"));
+            }
+          };
+          const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error("sign-in timed out"));
+          }, timeoutMs);
+          const cleanup = () => {
+            clearTimeout(timer);
+            hookHttpServer.off("oauthCallback", onCallback);
+          };
+          hookHttpServer.on("oauthCallback", onCallback);
+        }),
+    };
   }
 
   disconnect(connectorId: string, account: string): ActionResult {
