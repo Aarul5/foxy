@@ -338,6 +338,20 @@ function ConnectorsTab() {
           </div>
         ))}
       </div>
+
+      <div className="card">
+        <div className="card-title">Developer</div>
+        <div className="card-hint">
+          Preview the meeting-prep alert flow (before → after) on the mascot,
+          without a real meeting.
+        </div>
+        <button
+          className="btn-secondary"
+          onClick={() => window.foxy.testPrepAlert()}
+        >
+          Test prep alert (mockup)
+        </button>
+      </div>
     </div>
   );
 }

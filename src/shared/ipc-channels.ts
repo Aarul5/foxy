@@ -28,6 +28,13 @@ export const IPC = {
   NOTIFICATION_UNREAD_COUNT: "notification:unread-count",
   AGENT_OPEN_FILE: "agent:open-file", // renderer → main (open a prep .md artifact)
 
+  // ─── Agent interactions (notch speech-bubble alerts: ask/confirm/present) ──
+  INTERACTION_SHOW: "interaction:show", // main → renderer (show an alert bubble)
+  INTERACTION_DISMISS: "interaction:dismiss", // main → renderer (remove it)
+  INTERACTION_RESOLVE: "interaction:resolve", // renderer → main (user chose an option)
+  INTERACTION_GET_ACTIVE: "interaction:get-active", // renderer → main (re-hydrate after window recreate)
+  AGENT_TEST_PREP_ALERT: "agent:test-prep-alert", // renderer → main (mockup before/after flow)
+
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",
   WINDOW_SET_BUBBLE_EXPANDED: "window:set-bubble-expanded",

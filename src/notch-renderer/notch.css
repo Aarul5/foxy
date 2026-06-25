@@ -356,6 +356,37 @@ body,
   font-weight: 500;
 }
 
+/* Agent message — readable prose (vs .bubble-preview which is for code). */
+.speech-bubble .bubble-message {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #374151;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+  margin-bottom: 8px;
+}
+/* Collapsed: keep the bubble compact — clamp to a few lines (expand for more). */
+.speech-bubble:not(.expanded) .bubble-message {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* Expanded: grow into a readable, scrollable panel filling the centred window. */
+.speech-bubble.expanded .bubble-message {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.6;
+  background: #f0f4f8;
+  border-radius: 8px;
+  padding: 12px 14px;
+  user-select: text;
+  cursor: auto;
+}
+
 /* Action buttons row */
 .speech-bubble .bubble-actions {
   display: flex;
@@ -475,6 +506,12 @@ body,
   margin-bottom: 4px;
 }
 
+[data-size="XXS"] .speech-bubble:not(.expanded) .bubble-message {
+  font-size: 9px;
+  -webkit-line-clamp: 4;
+  margin-bottom: 4px;
+}
+
 [data-size="XXS"] .speech-bubble .btn-allow,
 [data-size="XXS"] .speech-bubble .btn-deny {
   font-size: 9px;
@@ -520,6 +557,11 @@ body,
 [data-size="XS"] .speech-bubble .bubble-preview {
   font-size: 11px;
   padding: 3px 5px;
+  margin-bottom: 5px;
+}
+
+[data-size="XS"] .speech-bubble:not(.expanded) .bubble-message {
+  font-size: 12px;
   margin-bottom: 5px;
 }
 

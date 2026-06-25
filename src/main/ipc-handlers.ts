@@ -10,20 +10,29 @@ import { mascotStore } from "./mascot-store";
 import { notchWindow } from "./notch-window";
 import { usageStore } from "./usage/usage-store";
 import { agentConnectorService } from "./agent/connector-service";
+import { interactionBroker } from "./interaction";
 
 export function registerIpcHandlers(): void {
   // --- Window size info ---
   ipcMain.handle(IPC.WINDOW_SIZE_INFO, () => notchWindow.getSizeInfo());
-  ipcMain.on(IPC.WINDOW_SET_BUBBLE_EXPANDED, (_e, expanded: boolean) => {
-    let contentLength = 0;
-    if (expanded) {
-      const top = permissionManager.getQueue()[0];
-      if (top) {
-        contentLength = JSON.stringify(top.toolInput ?? {}).length;
+  ipcMain.on(
+    IPC.WINDOW_SET_BUBBLE_EXPANDED,
+    (_e, expanded: boolean, hintLength?: number) => {
+      let contentLength = 0;
+      if (expanded) {
+        const top = permissionManager.getQueue()[0];
+        if (top) {
+          // Permission bubble: size to the tool-input length.
+          contentLength = JSON.stringify(top.toolInput ?? {}).length;
+        } else if (typeof hintLength === "number") {
+          // Agent bubble (no permission): the renderer knows its own content
+          // length, since main doesn't hold the interaction body.
+          contentLength = hintLength;
+        }
       }
-    }
-    notchWindow.setBubbleExpanded(expanded, contentLength);
-  });
+      notchWindow.setBubbleExpanded(expanded, contentLength);
+    },
+  );
 
   // --- Settings ---
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());
@@ -111,6 +120,63 @@ export function registerIpcHandlers(): void {
     const { shell } = await import("electron");
     const err = await shell.openPath(filePath);
     return { ok: !err, error: err || undefined };
+  });
+
+  // User answered a Foxy bubble alert → settle the broker request (resolve for
+  // ask/confirm; dismiss clears present-style alerts). Both are idempotent.
+  ipcMain.handle(
+    IPC.INTERACTION_RESOLVE,
+    (_e, id: string, choiceId: string) => {
+      interactionBroker.resolve(id, choiceId);
+      interactionBroker.dismiss(id);
+      return { ok: true };
+    },
+  );
+
+  // Mockup: exercise the before→after meeting-prep alert flow without a real
+  // meeting or LLM call — so the bubble UX can be validated end to end.
+  ipcMain.handle(IPC.AGENT_TEST_PREP_ALERT, async () => {
+    const yes = await interactionBroker.confirm({
+      title: "Meeting prep",
+      speakable: "Prepare for the demo standup at 3 PM?",
+      body: "[mockup] India Standup · today 3:00 PM\nPrepare a briefing now?",
+      source: "meeting-prep",
+      timeoutMs: 120_000,
+      defaultValue: false,
+    });
+    if (!yes) {
+      interactionBroker.present({
+        title: "Meeting prep skipped",
+        speakable: "Okay, I'll skip prep.",
+        body: "[mockup] Skipped prep for India Standup.",
+        source: "meeting-prep",
+      });
+      return { ok: true, prepared: false };
+    }
+    await new Promise((r) => setTimeout(r, 1200)); // simulate research
+    let link: string | undefined;
+    try {
+      const fs = require("fs") as typeof import("fs");
+      const path = require("path") as typeof import("path");
+      const dir = agentConnectorService.getPrepFolder();
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      link = path.join(dir, "MOCKUP_demo-standup.md");
+      fs.writeFileSync(
+        link,
+        "# [Mockup] India Standup\n\n- **When:** today 3:00 PM\n- **Confidence:** high (mock)\n\n## Brief\nThis is a mock prep written to demonstrate the alert + file-link flow.\n",
+        "utf-8",
+      );
+    } catch {
+      /* mock file is best-effort */
+    }
+    interactionBroker.present({
+      title: "Prep ready: India Standup",
+      speakable: "India Standup prep is ready.",
+      body: "India Standup · today 3:00 PM\n\nSprint status review. 4 attendees. You own the deploy update — be ready to summarise the rollout and any blockers. Open the full prep for the grounded briefing.",
+      source: "meeting-prep",
+      link,
+    });
+    return { ok: true, prepared: true };
   });
 
   // --- Mascot ---

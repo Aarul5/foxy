@@ -14,6 +14,10 @@ const MEETING_PREP_JOB = "meeting-prep";
 const PREP_SCAN_MIN = 3;
 /** Lead time before a meeting to prep it. */
 const PREP_LEAD_MS = 10 * 60_000;
+/** How long the before-prep Yes/No prompt waits before defaulting to skip. */
+const PREP_CONFIRM_TIMEOUT_MS = 5 * 60_000;
+/** How long an after-prep "ready"/"failed" alert waits to be acknowledged. */
+const PREP_ACK_TIMEOUT_MS = 5 * 60_000;
 
 export interface CalendarSyncConfig {
   enabled: boolean;
@@ -23,6 +27,8 @@ export interface CalendarSyncConfig {
 export class AgentRuntime {
   private readonly scheduler: Scheduler;
   private started = false;
+  /** Guards against overlapping prep scans while a before-prep prompt is open. */
+  private prepRunning = false;
 
   constructor(scheduler?: Scheduler) {
     this.scheduler = scheduler ?? new Scheduler();
@@ -123,81 +129,156 @@ export class AgentRuntime {
   }
 
   /**
-   * Scan for meetings entering the prep window, generate a brief via the LLM
-   * layer, surface it through the InteractionBroker, and mark it prepped
-   * (idempotent). Only calls the LLM when there's actually a meeting due, so a
-   * 3-min scan with no upcoming meetings costs nothing.
+   * Scan for meetings entering the prep window and run the before→after alert
+   * flow for each, on the same surface as permission prompts (Foxy bubble +
+   * mascot alert):
+   *   1. Before — ask the user "prepare a briefing now?" (Yes/No). No (or an
+   *      ignored prompt that lapses) records a skip marker so we never re-ask.
+   *   2. After — on Yes, generate a grounded brief, persist the .md artifact,
+   *      then surface a "ready" alert with the summary + a link to the file.
+   *
+   * Prompts are processed sequentially (one bubble at a time) and the whole
+   * scan is guarded against re-entry, so an open prompt isn't double-asked by
+   * the next 3-min scan. The LLM is only invoked after a Yes — declining costs
+   * nothing.
    */
   private async runMeetingPrep(): Promise<void> {
-    const { agentConnectorService } = require("./connector-service");
-    const {
-      selectDueForPrep,
-      MeetingPrepService,
-      buildPrepMarkdown,
-      buildPrepFilename,
-      buildPrepSummary,
-      PREP_READ_TOOLS,
-      PREP_MODEL,
-      PREP_MAX_TURNS,
-    } = require("./meeting-prep");
-    const { LlmService, ClaudeCliInvoker } = require("./llm");
-    const { interactionBroker } = require("../interaction");
-    const { audit } = require("../audit-logger");
+    if (this.prepRunning) return;
+    this.prepRunning = true;
+    try {
+      const { agentConnectorService } = require("./connector-service");
+      const {
+        selectDueForPrep,
+        MeetingPrepService,
+        buildPrepMarkdown,
+        buildPrepFilename,
+        buildPrepSummary,
+        buildPrepConfirm,
+        PREP_READ_TOOLS,
+        PREP_MODEL,
+        PREP_MAX_TURNS,
+      } = require("./meeting-prep");
+      const { LlmService, ClaudeCliInvoker } = require("./llm");
+      const { interactionBroker } = require("../interaction");
+      const { audit } = require("../audit-logger");
 
-    const meetings = agentConnectorService.getUpcomingMeetings(PREP_LEAD_MS);
-    const prepped = agentConnectorService.getPreppedMeetingIds();
-    const due = selectDueForPrep(meetings, Date.now(), PREP_LEAD_MS, prepped);
-    if (!due.length) return;
+      const meetings = agentConnectorService.getUpcomingMeetings(PREP_LEAD_MS);
+      const handled = agentConnectorService.getHandledMeetingIds();
+      const due = selectDueForPrep(meetings, Date.now(), PREP_LEAD_MS, handled);
+      if (!due.length) return;
 
-    // Agentic invoker: read-only Slack/Notion/ADO tools, no permission prompts
-    // (bypass is safe — the toolset has no write tools), capped turns, on a
-    // balanced model to protect the usage block.
-    const invoker = new ClaudeCliInvoker({
-      model: PREP_MODEL,
-      tools: PREP_READ_TOOLS,
-      permissionMode: "bypassPermissions",
-      maxTurns: PREP_MAX_TURNS,
-      timeoutMs: 240_000,
-    });
-    const svc = new MeetingPrepService(new LlmService(invoker));
+      // The agentic prep service is built lazily — only once the user actually
+      // says Yes — so a scan the user declines never constructs the invoker.
+      // Read-only Slack/Notion/ADO tools; bypass is safe (no write tools);
+      // capped turns on a balanced model to protect the usage block.
+      let svc: any = null;
+      const getSvc = () => {
+        if (!svc) {
+          const invoker = new ClaudeCliInvoker({
+            model: PREP_MODEL,
+            tools: PREP_READ_TOOLS,
+            permissionMode: "bypassPermissions",
+            maxTurns: PREP_MAX_TURNS,
+            timeoutMs: 240_000,
+          });
+          svc = new MeetingPrepService(new LlmService(invoker));
+        }
+        return svc;
+      };
 
-    for (const m of due) {
-      try {
-        const now = Date.now();
-        const attendees = agentConnectorService.getAttendees(m.id);
-        const brief = await svc.generate(m, attendees, now);
+      const closeOpt = [{ id: "close", label: "Close" }];
+      for (const m of due) {
+        // The `due` snapshot ages while earlier prompts are open (each can hold
+        // up to PREP_CONFIRM_TIMEOUT_MS). Skip any meeting that has since
+        // started — no point asking/prepping after it began. It won't be
+        // re-selected next scan (startAt is now in the past).
+        if (m.startAt == null || m.startAt <= Date.now()) continue;
+        try {
+          // ── Before: ask (Yes/No) on the Foxy bubble; fail-closed to skip. ──
+          const ask = buildPrepConfirm(m);
+          const yes = await interactionBroker.confirm({
+            title: "Meeting prep",
+            body: ask.body,
+            speakable: ask.speakable,
+            source: "meeting-prep",
+            timeoutMs: PREP_CONFIRM_TIMEOUT_MS,
+            defaultValue: false,
+          });
+          if (!yes) {
+            agentConnectorService.markMeetingSkipped(m);
+            audit.log("AGENT", "INFO", "meeting prep skipped", {
+              meetingId: m.id,
+              title: m.title,
+            });
+            continue;
+          }
+          // Up to PREP_CONFIRM_TIMEOUT_MS may have elapsed during the prompt —
+          // bail before spending capped LLM turns on a meeting that has started.
+          if (m.startAt <= Date.now()) continue;
 
-        // Persist the full brief as a Markdown artifact; DB keeps only the ref.
-        const markdown = buildPrepMarkdown(m, attendees, brief, now);
-        const filename = buildPrepFilename(m, now);
-        const saved = agentConnectorService.saveMeetingPrep(
-          m,
-          brief.confidence,
-          filename,
-          markdown,
-        );
+          // ── Generate (grounded), persist artifact, keep only the ref in DB. ──
+          const now = Date.now();
+          const attendees = agentConnectorService.getAttendees(m.id);
+          const brief = await getSvc().generate(m, attendees, now);
+          const markdown = buildPrepMarkdown(m, attendees, brief, now);
+          const filename = buildPrepFilename(m, now);
+          const saved = agentConnectorService.saveMeetingPrep(
+            m,
+            brief.confidence,
+            filename,
+            markdown,
+          );
+          audit.log("AGENT", "INFO", "meeting prepped", {
+            meetingId: m.id,
+            title: m.title,
+            confidence: brief.confidence,
+            sources: brief.sources.length,
+            file: saved?.filePath,
+          });
 
-        // Alert: title + when + summary + a link to the full artifact.
-        interactionBroker.present({
-          title: `Prep: ${m.title ?? "meeting"}`,
-          body: buildPrepSummary(m, brief),
-          speakable: brief.speakable,
-          source: "meeting-prep",
-          link: saved?.filePath,
-        });
-        audit.log("AGENT", "INFO", "meeting prepped", {
-          meetingId: m.id,
-          title: m.title,
-          confidence: brief.confidence,
-          sources: brief.sources.length,
-          file: saved?.filePath,
-        });
-      } catch (err) {
-        audit.log("AGENT", "WARN", "meeting prep failed", {
-          meetingId: m.id,
-          error: err instanceof Error ? err.message : String(err),
-        });
+          // ── After: "ready" alert — title + when + summary + file link +
+          // Close. Awaited (not fire-and-forget) so it persists on the bubble
+          // until acknowledged and isn't buried by the next meeting's prompt. ──
+          await interactionBroker.ask({
+            title: `Prep ready: ${m.title ?? "meeting"}`,
+            body: buildPrepSummary(m, brief),
+            speakable: brief.speakable,
+            source: "meeting-prep",
+            link: saved?.filePath,
+            options: closeOpt,
+            timeoutMs: PREP_ACK_TIMEOUT_MS,
+            defaultOptionId: "close",
+          });
+        } catch (err) {
+          audit.log("AGENT", "WARN", "meeting prep failed", {
+            meetingId: m.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          // Mark handled so a persistent failure doesn't re-prompt every scan,
+          // and tell the user (no error internals in the alert). Both guarded
+          // so a secondary failure can't abort the remaining meetings.
+          try {
+            agentConnectorService.markMeetingFailed(m);
+          } catch {
+            /* best-effort */
+          }
+          try {
+            await interactionBroker.ask({
+              title: "Meeting prep failed",
+              body: `Couldn't prepare a briefing for ${m.title ?? "the meeting"}. It's been skipped — you can prepare it manually.`,
+              speakable: `Sorry, I couldn't prepare ${m.title ?? "the meeting"}.`,
+              source: "meeting-prep",
+              options: closeOpt,
+              timeoutMs: PREP_ACK_TIMEOUT_MS,
+              defaultOptionId: "close",
+            });
+          } catch {
+            /* alerting is best-effort */
+          }
+        }
       }
+    } finally {
+      this.prepRunning = false;
     }
   }
 }

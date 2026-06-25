@@ -88,17 +88,35 @@ export function buildPrepMarkdown(
   return lines.join("\n");
 }
 
-/** A short, alert-friendly summary (distinct from the full brief). */
+/**
+ * Before-prep prompt copy: the meeting title + when + the Yes/No ask. Pure.
+ * Plain text — it renders directly in the Foxy bubble (no markdown there).
+ */
+export function buildPrepConfirm(meeting: PrepMeeting): {
+  body: string;
+  speakable: string;
+} {
+  const title = meeting.title ?? "your meeting";
+  return {
+    body: `${title}\n${fmtWhen(meeting.startAt)}\n\nPrepare a briefing now?`,
+    speakable: `${title} is starting soon. Shall I prepare a briefing?`,
+  };
+}
+
+/**
+ * A short, alert-friendly summary for the after-prep "ready" alert (distinct
+ * from the full brief). Plain text — the Foxy bubble renders it verbatim, so no
+ * markdown markers (they'd show as literal characters).
+ */
 export function buildPrepSummary(
   meeting: PrepMeeting,
   brief: PrepBrief,
 ): string {
-  const parts = [`**When:** ${fmtWhen(meeting.startAt)}`, brief.speakable];
-  if (brief.sources.length)
-    parts.push(`_Sources: ${brief.sources.join("; ")}_`);
+  const parts = [`When: ${fmtWhen(meeting.startAt)}`, brief.speakable];
+  if (brief.sources.length) parts.push(`Sources: ${brief.sources.join("; ")}`);
   if (brief.confidence === "low")
     parts.push(
-      `_⚠ Low confidence — limited context found.${brief.unknowns.length ? " Unknown: " + brief.unknowns.join("; ") : ""}_`,
+      `⚠ Low confidence — limited context found.${brief.unknowns.length ? " Unknown: " + brief.unknowns.join("; ") : ""}`,
     );
   return parts.join("\n\n");
 }

@@ -153,9 +153,16 @@ InteractionBroker and emit a `speakable` form — never touch the GUI directly.*
 displayMarkdown?, confidence?}`. Batch/extraction can use `claude -p`
    (subscription); the **realtime voice path needs the Messages API SSE** (§11).
    Budget guard (subscription usage = the 5-hour block Foxy already tracks).
-3. **Meeting prep** — a scheduler `once` job (catch-up) per meeting; output a
-   brief + `speakable`; confirmations via `broker.ask()`. Nudge "start the
-   Notion note" at T-0.
+3. **Meeting prep** ✅ _(done)_ — T-10 scan generates a grounded brief
+   (read-only Slack/Notion/ADO) and runs the **before→after alert flow** on the
+   Foxy bubble (same surface as permissions): `broker.confirm()` "prepare a
+   briefing?" (Yes/No, fail-closed to skip) → on Yes, persist the `.md` + lean
+   DB ref → `broker.ask()` "ready" alert with summary + file link + Close.
+   Outcomes recorded in `meeting_preps.status` (prepped/skipped/failed) so a
+   meeting is never re-prompted. _Follow-up:_ **reschedule-aware re-prep** —
+   `getHandledMeetingIds` keys on `meeting_id` only, so a handled meeting moved
+   to a new time isn't re-prepped; re-prep when current `start_at` differs from
+   the stored `meeting_at` (keep `skipped` permanent).
 4. **Note-taker** — retrieve the Notion transcript post-meeting → extract
    actions/decisions/questions → write to SQLite (mirror to Notion) → reminders.
    Store full note; emit a short `speakable` confirmation.

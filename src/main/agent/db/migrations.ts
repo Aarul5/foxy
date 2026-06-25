@@ -236,7 +236,16 @@ CREATE TABLE meeting_preps (
 CREATE INDEX idx_meeting_preps_meeting ON meeting_preps(meeting_id);
 `;
 
+// A meeting_preps row now records the OUTCOME of the before-prep prompt:
+// 'prepped' (a brief was generated → file_path points at the .md) or 'skipped'
+// (user declined / let the prompt lapse → file_path is empty). Both count as
+// "handled" so the periodic scan never re-asks about the same meeting.
+const MEETING_PREPS_STATUS_SQL = `
+ALTER TABLE meeting_preps ADD COLUMN status TEXT NOT NULL DEFAULT 'prepped';
+`;
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "init", up: INIT_SQL },
   { version: 2, name: "meeting_preps", up: MEETING_PREPS_SQL },
+  { version: 3, name: "meeting_preps_status", up: MEETING_PREPS_STATUS_SQL },
 ];

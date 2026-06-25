@@ -4,8 +4,8 @@ import { IPC } from "./shared/ipc-channels";
 contextBridge.exposeInMainWorld("foxy", {
   // ─── Window ──────────────────────────────────────────────
   getSizeInfo: () => ipcRenderer.invoke(IPC.WINDOW_SIZE_INFO),
-  setBubbleExpanded: (expanded: boolean) =>
-    ipcRenderer.send(IPC.WINDOW_SET_BUBBLE_EXPANDED, expanded),
+  setBubbleExpanded: (expanded: boolean, contentLength?: number) =>
+    ipcRenderer.send(IPC.WINDOW_SET_BUBBLE_EXPANDED, expanded, contentLength),
 
   // ─── Settings ─────────────────────────────────────────────
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
@@ -132,4 +132,20 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.CONNECTOR_SYNC_CALENDAR, account),
   connectorSetAutoSync: (enabled: boolean, intervalMin: number) =>
     ipcRenderer.invoke(IPC.CONNECTOR_SET_AUTO_SYNC, enabled, intervalMin),
+
+  // ─── Agent interaction alerts (Foxy bubble) ─────────────────────────────────
+  onInteractionShow: (fn: (req: any) => void) => {
+    const handler = (_e: any, req: any) => fn(req);
+    ipcRenderer.on(IPC.INTERACTION_SHOW, handler);
+    return () => ipcRenderer.removeListener(IPC.INTERACTION_SHOW, handler);
+  },
+  onInteractionDismiss: (fn: (id: string) => void) => {
+    const handler = (_e: any, id: string) => fn(id);
+    ipcRenderer.on(IPC.INTERACTION_DISMISS, handler);
+    return () => ipcRenderer.removeListener(IPC.INTERACTION_DISMISS, handler);
+  },
+  interactionResolve: (id: string, choiceId: string) =>
+    ipcRenderer.invoke(IPC.INTERACTION_RESOLVE, id, choiceId),
+  getActiveInteraction: () => ipcRenderer.invoke(IPC.INTERACTION_GET_ACTIVE),
+  testPrepAlert: () => ipcRenderer.invoke(IPC.AGENT_TEST_PREP_ALERT),
 });

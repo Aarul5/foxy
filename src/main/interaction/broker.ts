@@ -59,6 +59,8 @@ export interface AskInput {
   options: InteractionOption[];
   risk?: RiskClass;
   source?: string;
+  /** Optional path/URL for a "detailed view" (e.g. a prep .md artifact). */
+  link?: string;
   /** If set with defaultOptionId, the request auto-resolves after this long. */
   timeoutMs?: number;
   defaultOptionId?: string;
@@ -119,6 +121,7 @@ export class InteractionBroker {
       options: input.options,
       risk: input.risk,
       source: input.source,
+      link: input.link,
     };
     return this.awaitResolve(req, input.timeoutMs, input.defaultOptionId);
   }

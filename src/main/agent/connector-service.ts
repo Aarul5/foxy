@@ -355,13 +355,65 @@ class AgentConnectorService {
     }>;
   }
 
-  /** Meeting ids already prepped (idempotency via processed_events). */
-  getPreppedMeetingIds(): Set<number> {
+  /**
+   * Meeting ids already HANDLED — prepped, skipped, or failed. The prep scan
+   * treats all three as done so it never re-prompts about the same meeting.
+   *
+   * KNOWN LIMITATION: keyed on meeting_id only. If a handled meeting is later
+   * rescheduled to a new time (same id, moved start_at), it stays "handled" and
+   * is not re-prepped. Reschedule-aware re-prep (compare stored meeting_at vs
+   * current start_at) is a deliberate follow-up, tracked in AGENT-PLAN.md.
+   */
+  getHandledMeetingIds(): Set<number> {
     if (!this.ensureInit() || !this.db) return new Set();
     const rows = this.db
       .prepare("SELECT meeting_id FROM meeting_preps")
       .all() as { meeting_id: number }[];
     return new Set(rows.map((r) => r.meeting_id));
+  }
+
+  /**
+   * Record a terminal, artifact-less outcome for a meeting so the scan stops
+   * offering it: 'skipped' (user declined / let the prompt lapse) or 'failed'
+   * (accepted, but generation errored). Both enter getHandledMeetingIds().
+   * Never clobbers an existing prep (ON CONFLICT DO NOTHING).
+   */
+  private recordHandled(
+    meeting: { id: number; title: string | null; startAt: number | null },
+    status: "skipped" | "failed",
+  ): void {
+    if (!this.ensureInit() || !this.db) return;
+    this.db
+      .prepare(
+        `INSERT INTO meeting_preps (meeting_id, title, meeting_at, file_path, confidence, status, created_at)
+         VALUES (@meetingId, @title, @meetingAt, '', '', @status, @now)
+         ON CONFLICT(meeting_id) DO NOTHING`,
+      )
+      .run({
+        meetingId: meeting.id,
+        title: meeting.title,
+        meetingAt: meeting.startAt,
+        status,
+        now: Date.now(),
+      });
+  }
+
+  /** User declined (or let lapse) the before-prep prompt — don't ask again. */
+  markMeetingSkipped(meeting: {
+    id: number;
+    title: string | null;
+    startAt: number | null;
+  }): void {
+    this.recordHandled(meeting, "skipped");
+  }
+
+  /** Prep was accepted but generation failed — don't re-prompt this window. */
+  markMeetingFailed(meeting: {
+    id: number;
+    title: string | null;
+    startAt: number | null;
+  }): void {
+    this.recordHandled(meeting, "failed");
   }
 
   /** Folder where prep .md artifacts are written. */
@@ -389,11 +441,11 @@ class AgentConnectorService {
     fs.writeFileSync(filePath, markdown, "utf-8");
     this.db
       .prepare(
-        `INSERT INTO meeting_preps (meeting_id, title, meeting_at, file_path, confidence, created_at)
-         VALUES (@meetingId, @title, @meetingAt, @filePath, @confidence, @now)
+        `INSERT INTO meeting_preps (meeting_id, title, meeting_at, file_path, confidence, status, created_at)
+         VALUES (@meetingId, @title, @meetingAt, @filePath, @confidence, 'prepped', @now)
          ON CONFLICT(meeting_id) DO UPDATE SET
            title=@title, meeting_at=@meetingAt, file_path=@filePath,
-           confidence=@confidence, created_at=@now`,
+           confidence=@confidence, status='prepped', created_at=@now`,
       )
       .run({
         meetingId: meeting.id,

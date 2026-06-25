@@ -45,6 +45,21 @@ interface SizeInfo {
   isExpanded: boolean;
 }
 
+interface AgentInteractionOption {
+  id: string;
+  label: string;
+}
+interface AgentInteraction {
+  id: string;
+  kind: "present" | "ask" | "confirm";
+  title?: string;
+  body?: string;
+  speakable: string;
+  options?: AgentInteractionOption[];
+  source?: string;
+  link?: string;
+}
+
 const NODE_COLORS: Record<string, string> = {
   idle: "#6c63ff",
   working: "#f59e0b",
@@ -114,12 +129,16 @@ function MascotApp() {
   const lastTapRef = useRef(0);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const topPermIdRef = useRef<string | undefined>(undefined);
+  const agentIntIdRef = useRef<string | undefined>(undefined);
   const [isBubbleExpanded, setIsBubbleExpanded] = useState(false);
   const [usagePercent, setUsagePercent] = useState<number | null>(null);
   const [activeModel, setActiveModel] = useState<string | null>(null);
   const [showUsage, setShowUsage] = useState(true); // default true until persisted value arrives
   const [showModelInfo, setShowModelInfo] = useState(true); // default true until persisted value arrives
   const [worryMode, setWorryMode] = useState(false);
+  // Active agent-interaction alert (meeting prep etc.) shown as a Foxy bubble.
+  const [agentInteraction, setAgentInteraction] =
+    useState<AgentInteraction | null>(null);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -204,12 +223,29 @@ function MascotApp() {
       setWorryMode(wm),
     );
 
+    // Agent-interaction alerts (meeting prep etc.) → Foxy bubble.
+    // Re-hydrate on mount: showing the bubble triggers a window recreate
+    // (transparent-window resize), which remounts this renderer and wipes the
+    // pushed INTERACTION_SHOW. Pull the active interaction back, exactly as we
+    // re-fetch the permission queue above.
+    window.foxy.getActiveInteraction().then((req: AgentInteraction | null) => {
+      if (req) setAgentInteraction(req);
+    });
+    const unsubIShow = window.foxy.onInteractionShow((req: AgentInteraction) =>
+      setAgentInteraction(req),
+    );
+    const unsubIDismiss = window.foxy.onInteractionDismiss((id: string) =>
+      setAgentInteraction((cur) => (cur && cur.id === id ? null : cur)),
+    );
+
     return () => {
       unsubMascot();
       unsubPerm();
       unsubSettings();
       unsubUsage();
       unsubWorry();
+      unsubIShow();
+      unsubIDismiss();
     };
   }, []);
 
@@ -386,14 +422,18 @@ function MascotApp() {
     }
   }, []);
 
-  const handleToggleExpand = useCallback(() => {
+  const handleToggleExpand = useCallback((contentLength?: number) => {
+    // Coerce: container onClick handlers pass a MouseEvent here — only a real
+    // number is a content-length hint (used to size the agent bubble, which
+    // main can't measure since it doesn't hold the interaction body).
+    const hint = typeof contentLength === "number" ? contentLength : undefined;
     setIsBubbleExpanded((prev) => {
       const next = !prev;
       // The window is recreated by main (transparent windows on Windows
       // can't be resized in place). The new renderer will read isExpanded
       // back from getSizeInfo on mount, so this optimistic update is just
       // for the brief moment before the swap.
-      window.foxy?.setBubbleExpanded(next);
+      window.foxy?.setBubbleExpanded(next, hint);
       return next;
     });
   }, []);
@@ -456,6 +496,21 @@ function MascotApp() {
       }
     }
   }, [permissions, isBubbleExpanded]);
+
+  // Collapse the expanded bubble when the agent interaction changes (e.g. the
+  // before-prep confirm gives way to the after-prep "ready" alert), so each new
+  // alert starts at its compact size. Same first-mount guard as permissions.
+  useEffect(() => {
+    const newId = agentInteraction?.id;
+    const oldId = agentIntIdRef.current;
+    if (newId !== oldId) {
+      agentIntIdRef.current = newId;
+      if (oldId !== undefined && isBubbleExpanded) {
+        setIsBubbleExpanded(false);
+        window.foxy?.setBubbleExpanded(false);
+      }
+    }
+  }, [agentInteraction, isBubbleExpanded]);
 
   // AUDIT: log permission changes
   useEffect(() => {
@@ -553,6 +608,26 @@ function MascotApp() {
           onAllow={(id) => window.foxy.permissionAction(id, "approve")}
           onDeny={(id) => window.foxy.permissionAction(id, "deny")}
           onDismiss={(id) => window.foxy.permissionAction(id, "defer")}
+        />
+      )}
+
+      {/* Agent-interaction bubble (meeting prep etc.) — permissions take priority */}
+      {!topPerm && agentInteraction && (
+        <AgentAlertBubble
+          interaction={agentInteraction}
+          bubbleWidth={bubbleWidth}
+          isExpanded={isBubbleExpanded}
+          onToggleExpand={() =>
+            handleToggleExpand(
+              (agentInteraction.body || agentInteraction.speakable || "")
+                .length,
+            )
+          }
+          onChoose={(choiceId) => {
+            window.foxy.interactionResolve(agentInteraction.id, choiceId);
+            setAgentInteraction(null);
+          }}
+          onOpen={(link) => window.foxy.openFile(link)}
         />
       )}
 
@@ -939,6 +1014,107 @@ function SpeechBubble({
       </button>
 
       {queueSize > 1 && <div className="bubble-queue">{queueSize} pending</div>}
+    </div>
+  );
+}
+
+// ─── Agent alert bubble (meeting prep etc.) ────────────────────────────────────
+// Reuses the .speech-bubble surface + mascot alert animation (and the same
+// expand-to-centre behaviour as permissions), but renders a generic
+// {title, body, options} request with dynamic buttons. For a 'present' (no
+// options) it shows a Close button (+ Open if a file link is attached).
+// Collapsed, the message is clamped to a few readable lines; expanded, it grows
+// into a centred, scrollable panel — click the bubble or the chevron to toggle.
+function AgentAlertBubble({
+  interaction,
+  bubbleWidth,
+  isExpanded,
+  onToggleExpand,
+  onChoose,
+  onOpen,
+}: {
+  interaction: AgentInteraction;
+  bubbleWidth: number;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+  onChoose: (choiceId: string) => void;
+  onOpen: (link: string) => void;
+}) {
+  const opts =
+    interaction.options && interaction.options.length
+      ? interaction.options
+      : [{ id: "close", label: "Close" }];
+  const message = interaction.body || interaction.speakable || "";
+  return (
+    <div
+      className={`speech-bubble${isExpanded ? " expanded" : ""}`}
+      style={isExpanded ? undefined : { width: bubbleWidth }}
+      onClick={onToggleExpand}
+    >
+      <div className="bubble-top">
+        <span className="bubble-tool-badge">{interaction.title || "Foxy"}</span>
+        <div className="bubble-top-actions">
+          <button
+            className="bubble-icon-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleExpand();
+            }}
+            title={isExpanded ? "Collapse" : "Expand"}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {isExpanded ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <polyline points="6 9 12 15 18 9" />
+              )}
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Readable message — sans-serif, wraps; clamped when collapsed, scrollable when expanded */}
+      <div
+        className="bubble-message"
+        onClick={isExpanded ? (e) => e.stopPropagation() : undefined}
+      >
+        {message}
+      </div>
+
+      <div className="bubble-actions">
+        {opts.map((o, i) => (
+          <button
+            key={o.id}
+            className={i === 0 ? "btn-allow" : "btn-deny"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onChoose(o.id);
+            }}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      {interaction.link && (
+        <button
+          className="btn-always"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen(interaction.link!);
+          }}
+        >
+          Open full prep ↗
+        </button>
+      )}
     </div>
   );
 }

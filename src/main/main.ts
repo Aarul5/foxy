@@ -1,4 +1,4 @@
-import { app, powerMonitor } from "electron";
+import { app, powerMonitor, ipcMain } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -16,7 +16,11 @@ import {
 } from "./global-shortcuts";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { agentRuntime } from "./agent/runtime";
-import { interactionBroker, NotificationChannel } from "./interaction";
+import {
+  interactionBroker,
+  NotificationChannel,
+  FoxyInteractionChannel,
+} from "./interaction";
 import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { hookHttpServer } from "./http-server";
@@ -51,6 +55,34 @@ function formatModelName(raw: string): string {
 // Per-session model tracking (module-scope so initHookSystem can access it)
 const sessionModels = new Map<string, string>(); // hookSessionId → display name
 let defaultModel: string | null = null;
+
+// The Foxy-bubble interaction channel (assigned during startup). Module-scope so
+// refreshAlertState() can read its active state.
+let foxyInteractionChannel: FoxyInteractionChannel | null = null;
+
+/**
+ * Single source of truth for the alert state: the bubble is shown and the
+ * mascot animates whenever there's a pending permission OR an active agent
+ * interaction. Called by both the permission queue and the Foxy channel.
+ */
+function refreshAlertState(): void {
+  const active =
+    permissionManager.hasPending() ||
+    (foxyInteractionChannel?.hasActive() ?? false);
+  notchWindow.setBubbleVisible(active);
+  if (active) {
+    mascotEngine.setSystemInputs({ isAlert: true });
+  } else {
+    const hasWorking = sessionStore
+      .getSessions()
+      .some((s) => s.status === TerminalStatus.Working);
+    mascotEngine.setSystemInputs({
+      isAlert: false,
+      isWorking: hasWorking,
+      isIdle: !hasWorking,
+    });
+  }
+}
 
 function recomputeModel() {
   const all = new Set<string>();
@@ -264,9 +296,6 @@ app.whenReady().then(() => {
       tools: queue.map((p: any) => p.toolName),
     });
 
-    // Resize window to accommodate speech bubble (or shrink back)
-    notchWindow.setBubbleVisible(hasPending);
-
     // Auto-expand: immediately center+expand when a new alert arrives
     if (hasPending && settingsManager.get("autoExpandAlerts")) {
       const top = queue[0];
@@ -276,19 +305,8 @@ app.whenReady().then(() => {
       notchWindow.setBubbleExpanded(true, contentLength);
     }
 
-    if (hasPending) {
-      mascotEngine.setSystemInputs({ isAlert: true });
-    } else {
-      // Permission resolved — clear alert, let session state drive working/idle
-      const hasWorking = sessionStore
-        .getSessions()
-        .some((s) => s.status === TerminalStatus.Working);
-      mascotEngine.setSystemInputs({
-        isAlert: false,
-        isWorking: hasWorking,
-        isIdle: !hasWorking,
-      });
-    }
+    // Window resize + mascot alert (shared with the agent-interaction channel).
+    refreshAlertState();
     notchWindow.safeSend(IPC.PERMISSION_CHANGED, queue);
   });
 
@@ -328,9 +346,31 @@ app.whenReady().then(() => {
   audit.appEvent("Initializing hook system");
   initHookSystem();
 
-  // Surface agent interactions (e.g. meeting prep) via the notification feed.
+  // Surface agent interactions two ways: a persistent record in the Activity
+  // feed, and a live Foxy speech-bubble alert (same surface + mascot animation
+  // as permissions) for ask/confirm/present.
   interactionBroker.registerChannel(
     new NotificationChannel({ addItem: (i) => notificationStore.addItem(i) }),
+  );
+  foxyInteractionChannel = new FoxyInteractionChannel(
+    {
+      send: (ch, payload) => notchWindow.safeSend(ch, payload),
+      refreshAlert: () => refreshAlertState(),
+    },
+    IPC.INTERACTION_SHOW,
+    IPC.INTERACTION_DISMISS,
+  );
+  interactionBroker.registerChannel(foxyInteractionChannel);
+
+  // Re-hydrate the active Foxy alert on renderer mount. The notch window is
+  // destroyed + recreated whenever it resizes (Windows transparent-window
+  // limitation), which wipes renderer React state — so a pushed INTERACTION_SHOW
+  // is lost across the recreate that setBubbleVisible(true) itself triggers.
+  // The renderer pulls the active interaction here on mount, exactly as it
+  // re-fetches the permission queue, so the bubble survives the recreate.
+  ipcMain.handle(
+    IPC.INTERACTION_GET_ACTIVE,
+    () => foxyInteractionChannel?.getActive() ?? null,
   );
 
   // Agent runtime — scheduler/agent-loop. init() is internally defensive and

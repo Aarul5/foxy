@@ -27,8 +27,11 @@ export class NotificationChannel implements InteractionChannel {
   constructor(private readonly deps: NotificationChannelDeps) {}
 
   render(req: InteractionRequest): void {
+    // Only spell out options when there's a genuine choice (≥2). A lone
+    // dismiss/close (an acknowledge-style ask) reads as a plain notice in the
+    // feed — appending "(Close)" would just be noise.
     const optionsText =
-      req.options && req.options.length
+      req.options && req.options.length >= 2
         ? ` (${req.options.map((o) => o.label).join(" / ")})`
         : "";
     const body = (req.body ?? req.speakable) + optionsText;
