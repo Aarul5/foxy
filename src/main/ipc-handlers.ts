@@ -207,4 +207,7 @@ export function registerIpcHandlers(): void {
     (_e, clientId: string, tenant: string) =>
       agentConnectorService.setMsGraphConfig(clientId, tenant),
   );
+  ipcMain.handle(IPC.CONNECTOR_SYNC_CALENDAR, (_e, account: string) =>
+    agentConnectorService.syncCalendar(account),
+  );
 }

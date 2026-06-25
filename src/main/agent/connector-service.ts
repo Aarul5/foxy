@@ -9,10 +9,12 @@
 
 import { app, shell } from "electron";
 import * as path from "path";
+import type Database from "better-sqlite3"; // type-only — erased at compile, no runtime require
 import { settingsManager } from "../settings-manager";
 import { audit } from "../audit-logger";
 
 const SECRETS_DIRNAME = "foxy-secrets";
+const SYNC_WINDOW_DAYS = 14;
 
 export interface ConnectorAccount {
   account: string;
@@ -53,12 +55,21 @@ const MCP_CONNECTORS: { id: string; name: string }[] = [
   { id: "notion", name: "Notion" },
 ];
 
+export interface SyncResult {
+  ok: boolean;
+  created?: number;
+  updated?: number;
+  total?: number;
+  upcoming?: { title: string | null; startAt: number | null }[];
+  error?: string;
+}
+
 class AgentConnectorService {
   private initTried = false;
   private initError: string | null = null;
-  // Loosely typed: the concrete classes are lazy-required to keep the native
-  // module off the startup path.
-  private db: unknown = null;
+  // Concrete classes are lazy-required to keep the native module off the
+  // startup path; the type is import-type-only (erased), so no runtime require.
+  private db: Database.Database | null = null;
   private tokenStore: {
     listAccounts: () => Array<{
       connector: string;
@@ -268,6 +279,76 @@ class AgentConnectorService {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       };
+    }
+  }
+
+  /**
+   * Manual calendar sync: pulls the next SYNC_WINDOW_DAYS from Graph and
+   * idempotently ingests into meetings/contacts. Diagnostic trigger for the
+   * Connectors tab — the de-risking round-trip that proves the live token →
+   * fetch → parse → ingest path. (Scheduler automation is a later step.)
+   */
+  async syncCalendar(account: string): Promise<SyncResult> {
+    if (!this.ensureInit() || !this.tokenStore || !this.db) {
+      return { ok: false, error: this.initError ?? "datastore unavailable" };
+    }
+    const clientId = settingsManager.get("msGraphClientId");
+    const tenant = settingsManager.get("msGraphTenant") ?? "organizations";
+    if (!clientId) return { ok: false, error: "Set the Entra Client ID first" };
+
+    try {
+      const { MsGraphAuth, createAccessTokenProvider } = require("./auth");
+      const {
+        GraphCalendarClient,
+        CalendarIngestor,
+        syncCalendar,
+      } = require("./connectors/calendar");
+
+      const auth = new MsGraphAuth({ clientId, tenant });
+      const getAccessToken = createAccessTokenProvider(
+        auth,
+        this.tokenStore,
+        account,
+      );
+      const client = new GraphCalendarClient({ getAccessToken });
+      const ingestor = new CalendarIngestor(this.db);
+
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start.getTime() + SYNC_WINDOW_DAYS * 86_400_000);
+      const result = await syncCalendar(
+        client,
+        ingestor,
+        start.toISOString(),
+        end.toISOString(),
+      );
+
+      const upcoming = this.db
+        .prepare(
+          "SELECT title, start_at FROM meetings WHERE start_at >= ? ORDER BY start_at LIMIT 5",
+        )
+        .all(Date.now()) as { title: string | null; start_at: number | null }[];
+
+      audit.log("AGENT", "INFO", "calendar sync complete", {
+        account,
+        created: result.created,
+        updated: result.updated,
+        total: result.meetingsTotal,
+      });
+      return {
+        ok: true,
+        created: result.created,
+        updated: result.updated,
+        total: result.meetingsTotal,
+        upcoming: upcoming.map((u) => ({
+          title: u.title,
+          startAt: u.start_at,
+        })),
+      };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      audit.log("AGENT", "WARN", "calendar sync failed", { account, error });
+      return { ok: false, error };
     }
   }
 }

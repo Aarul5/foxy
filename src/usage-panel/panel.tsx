@@ -709,6 +709,28 @@ function ConnectorsTab() {
     setBusy(null);
   };
 
+  const syncCalendar = async (account: string) => {
+    setBusy("sync");
+    setMsg("Syncing your calendar…");
+    const r = await window.foxy.connectorSyncCalendar(account);
+    if (r.ok) {
+      const next = (r.upcoming || [])
+        .map(
+          (u: { title: string | null; startAt: number | null }) =>
+            `${u.title ?? "(untitled)"}${u.startAt ? " — " + new Date(u.startAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : ""}`,
+        )
+        .slice(0, 3)
+        .join("; ");
+      setMsg(
+        `Synced ${r.total} meetings (${r.created} new, ${r.updated} updated).` +
+          (next ? ` Next: ${next}` : ""),
+      );
+    } else {
+      setMsg(`Sync failed: ${r.error}`);
+    }
+    setBusy(null);
+  };
+
   if (!list) return <EmptyState message="Loading connectors…" />;
 
   const graph = list.find((c) => c.id === "msgraph-calendar");
@@ -791,6 +813,16 @@ function ConnectorsTab() {
           >
             {graph.connected ? "Reconnect / add account" : "Connect"}
           </button>
+          {graph.connected && graph.accounts.length > 0 && (
+            <button
+              className="btn-secondary"
+              style={{ marginTop: 8, marginLeft: 8 }}
+              disabled={!!busy}
+              onClick={() => syncCalendar(graph.accounts[0].account)}
+            >
+              {busy === "sync" ? "Syncing…" : "Sync calendar now"}
+            </button>
+          )}
           {!clientId && (
             <div className="warn-note">
               Enter and save a Client ID to enable Connect.

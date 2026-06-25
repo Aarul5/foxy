@@ -64,4 +64,5 @@ export const IPC = {
   CONNECTOR_SIGN_IN: "connector:sign-in", // renderer → main (interactive OAuth)
   CONNECTOR_DISCONNECT: "connector:disconnect", // renderer → main (revoke local token)
   CONNECTOR_SET_CONFIG: "connector:set-config", // renderer → main (Entra client id/tenant)
+  CONNECTOR_SYNC_CALENDAR: "connector:sync-calendar", // renderer → main (manual calendar pull)
 } as const;
