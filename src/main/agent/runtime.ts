@@ -133,6 +133,9 @@ export class AgentRuntime {
     const {
       selectDueForPrep,
       MeetingPrepService,
+      buildPrepMarkdown,
+      buildPrepFilename,
+      buildPrepSummary,
       PREP_READ_TOOLS,
       PREP_MODEL,
       PREP_MAX_TURNS,
@@ -160,27 +163,34 @@ export class AgentRuntime {
 
     for (const m of due) {
       try {
+        const now = Date.now();
         const attendees = agentConnectorService.getAttendees(m.id);
-        const brief = await svc.generate(m, attendees, Date.now());
-        const footer =
-          (brief.sources.length
-            ? `\n\n_Sources: ${brief.sources.join("; ")}_`
-            : "") +
-          (brief.confidence === "low"
-            ? `\n\n_⚠ Low confidence — limited context found.${brief.unknowns.length ? " Unknown: " + brief.unknowns.join("; ") : ""}_`
-            : "");
+        const brief = await svc.generate(m, attendees, now);
+
+        // Persist the full brief as a Markdown artifact; DB keeps only the ref.
+        const markdown = buildPrepMarkdown(m, attendees, brief, now);
+        const filename = buildPrepFilename(m, now);
+        const saved = agentConnectorService.saveMeetingPrep(
+          m,
+          brief.confidence,
+          filename,
+          markdown,
+        );
+
+        // Alert: title + when + summary + a link to the full artifact.
         interactionBroker.present({
           title: `Prep: ${m.title ?? "meeting"}`,
-          body: brief.brief + footer,
+          body: buildPrepSummary(m, brief),
           speakable: brief.speakable,
           source: "meeting-prep",
+          link: saved?.filePath,
         });
-        agentConnectorService.markMeetingPrepped(m.id);
         audit.log("AGENT", "INFO", "meeting prepped", {
           meetingId: m.id,
           title: m.title,
           confidence: brief.confidence,
           sources: brief.sources.length,
+          file: saved?.filePath,
         });
       } catch (err) {
         audit.log("AGENT", "WARN", "meeting prep failed", {

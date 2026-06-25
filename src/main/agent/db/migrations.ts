@@ -220,6 +220,23 @@ CREATE INDEX idx_audit_occurred ON audit_log(occurred_at);
 CREATE INDEX idx_audit_billed ON audit_log(billed, occurred_at);
 `;
 
+// A prep is persisted as an .md file on disk; the DB keeps only a lean
+// reference row (path + meeting id + topic + time + confidence). One per meeting.
+const MEETING_PREPS_SQL = `
+CREATE TABLE meeting_preps (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  title      TEXT,
+  meeting_at INTEGER,
+  file_path  TEXT NOT NULL,
+  confidence TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE (meeting_id)
+);
+CREATE INDEX idx_meeting_preps_meeting ON meeting_preps(meeting_id);
+`;
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "init", up: INIT_SQL },
+  { version: 2, name: "meeting_preps", up: MEETING_PREPS_SQL },
 ];

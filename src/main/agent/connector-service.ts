@@ -359,22 +359,51 @@ class AgentConnectorService {
   getPreppedMeetingIds(): Set<number> {
     if (!this.ensureInit() || !this.db) return new Set();
     const rows = this.db
-      .prepare(
-        "SELECT external_event_id FROM processed_events WHERE source = 'meeting-prep'",
-      )
-      .all() as { external_event_id: string }[];
-    return new Set(rows.map((r) => Number(r.external_event_id)));
+      .prepare("SELECT meeting_id FROM meeting_preps")
+      .all() as { meeting_id: number }[];
+    return new Set(rows.map((r) => r.meeting_id));
   }
 
-  /** Mark a meeting as prepped so it isn't prepped again. */
-  markMeetingPrepped(meetingId: number): void {
-    if (!this.ensureInit() || !this.db) return;
+  /** Folder where prep .md artifacts are written. */
+  getPrepFolder(): string {
+    return path.join(app.getPath("userData"), "meeting-prep");
+  }
+
+  /**
+   * Persist a prep: write the Markdown artifact to disk and store a lean
+   * reference row (path + meeting id + topic + time + confidence) in the DB.
+   * Returns the file path (used for the "open detailed view" link). Idempotent
+   * per meeting (UNIQUE meeting_id → REPLACE).
+   */
+  saveMeetingPrep(
+    meeting: { id: number; title: string | null; startAt: number | null },
+    confidence: string,
+    filename: string,
+    markdown: string,
+  ): { filePath: string } | null {
+    if (!this.ensureInit() || !this.db) return null;
+    const fs = require("fs") as typeof import("fs");
+    const dir = this.getPrepFolder();
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const filePath = path.join(dir, filename);
+    fs.writeFileSync(filePath, markdown, "utf-8");
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO processed_events (source, external_event_id, processed_at)
-         VALUES ('meeting-prep', ?, ?)`,
+        `INSERT INTO meeting_preps (meeting_id, title, meeting_at, file_path, confidence, created_at)
+         VALUES (@meetingId, @title, @meetingAt, @filePath, @confidence, @now)
+         ON CONFLICT(meeting_id) DO UPDATE SET
+           title=@title, meeting_at=@meetingAt, file_path=@filePath,
+           confidence=@confidence, created_at=@now`,
       )
-      .run(String(meetingId), Date.now());
+      .run({
+        meetingId: meeting.id,
+        title: meeting.title,
+        meetingAt: meeting.startAt,
+        filePath,
+        confidence,
+        now: Date.now(),
+      });
+    return { filePath };
   }
 
   /**

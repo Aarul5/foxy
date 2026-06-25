@@ -34,6 +34,8 @@ export interface InteractionRequest {
   options?: InteractionOption[];
   risk?: RiskClass;
   source?: string;
+  /** Optional path/URL for a "detailed view" (e.g. a prep .md artifact). */
+  link?: string;
 }
 
 /** A modality (notch UI, voice, …) that can render requests and report responses. */
@@ -48,6 +50,7 @@ export interface PresentInput {
   body?: string;
   speakable: string;
   source?: string;
+  link?: string;
 }
 export interface AskInput {
   title?: string;
@@ -99,6 +102,7 @@ export class InteractionBroker {
       body: input.body,
       speakable: input.speakable,
       source: input.source,
+      link: input.link,
     };
     this.renderAll(req);
     return req.id;

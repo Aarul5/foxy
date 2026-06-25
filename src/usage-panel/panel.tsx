@@ -353,6 +353,7 @@ interface NotificationItem {
   timestamp: number;
   read: boolean;
   color?: string;
+  filePath?: string;
 }
 
 function ActivityTab() {
@@ -433,6 +434,18 @@ function ActivityTab() {
             <span className="card-subtitle dim">{fmtWhen(n.timestamp)}</span>
           </div>
           {n.body && <MarkdownLite text={n.body} />}
+          {n.filePath && (
+            <button
+              className="btn-secondary"
+              style={{ marginTop: 8 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                window.foxy.openFile(n.filePath);
+              }}
+            >
+              Open full prep ↗
+            </button>
+          )}
         </div>
       ))}
     </div>

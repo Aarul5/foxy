@@ -106,6 +106,13 @@ export function registerIpcHandlers(): void {
     notificationStore.clearAll();
   });
 
+  // Open a prep artifact (.md) in the OS default app.
+  ipcMain.handle(IPC.AGENT_OPEN_FILE, async (_e, filePath: string) => {
+    const { shell } = await import("electron");
+    const err = await shell.openPath(filePath);
+    return { ok: !err, error: err || undefined };
+  });
+
   // --- Mascot ---
   ipcMain.handle(IPC.MASCOT_STATE, () => mascotEngine.getState());
   ipcMain.handle(IPC.MASCOT_CONFIG_LIST, () => mascotStore.listMascots());

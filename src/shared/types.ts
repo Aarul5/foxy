@@ -124,6 +124,8 @@ export interface NotificationItem {
   color: string;
   sessionId?: string;
   resolution?: "pending" | "allowed" | "denied" | "expired";
+  /** Path to a detailed artifact (e.g. a meeting-prep .md) to open on click. */
+  filePath?: string;
 }
 
 // ─── Mascot Types ─────────────────────────────────────────────────

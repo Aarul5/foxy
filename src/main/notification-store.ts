@@ -85,6 +85,7 @@ class NotificationStore {
     priority?: NotificationPriority;
     color?: string;
     source?: string;
+    filePath?: string;
   }): NotificationItem {
     const item: NotificationItem = {
       id: randomUUID(),
@@ -95,6 +96,7 @@ class NotificationStore {
       timestamp: Date.now(),
       read: false,
       color: input.color ?? "#6c63ff",
+      filePath: input.filePath,
     };
     this.items.unshift(item);
     if (this.items.length > MAX_NOTIFICATIONS) {

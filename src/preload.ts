@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld("foxy", {
   markNotificationRead: (id: string) =>
     ipcRenderer.send(IPC.NOTIFICATION_MARK_READ, id),
   clearAllNotifications: () => ipcRenderer.send(IPC.NOTIFICATION_CLEAR_ALL),
+  openFile: (filePath: string) =>
+    ipcRenderer.invoke(IPC.AGENT_OPEN_FILE, filePath),
   onNotificationChanged: (
     fn: (data: { items: any[]; unreadCount: number }) => void,
   ) => {

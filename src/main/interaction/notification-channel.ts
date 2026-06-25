@@ -17,6 +17,7 @@ export interface NotificationChannelDeps {
     priority?: NotificationPriority;
     color?: string;
     source?: string;
+    filePath?: string;
   }) => void;
 }
 
@@ -39,6 +40,7 @@ export class NotificationChannel implements InteractionChannel {
           ? "high"
           : "normal",
       source: req.source ?? "agent",
+      filePath: req.link,
     });
   }
 

@@ -26,6 +26,7 @@ export const IPC = {
   NOTIFICATION_CLEAR_ALL: "notification:clear-all",
   NOTIFICATION_CHANGED: "notification:changed",
   NOTIFICATION_UNREAD_COUNT: "notification:unread-count",
+  AGENT_OPEN_FILE: "agent:open-file", // renderer → main (open a prep .md artifact)
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",
