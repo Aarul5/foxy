@@ -99,6 +99,13 @@ class UsageStore {
     this.panelWin = win;
   }
 
+  /** Forward an arbitrary IPC message to the panel window (if open). */
+  sendToPanel(channel: string, ...args: unknown[]): void {
+    if (this.panelWin && !this.panelWin.isDestroyed()) {
+      this.panelWin.webContents.send(channel, ...args);
+    }
+  }
+
   // ── State access ────────────────────────────────────────────────────────────
 
   getState(): UsageState | null {
@@ -429,7 +436,7 @@ class UsageStore {
       height: 580,
       minWidth: 360,
       minHeight: 400,
-      title: "Foxy — Usage",
+      title: "Foxy",
       backgroundColor: "#0f1117",
       webPreferences: {
         // From dist/main/main/usage/ → up 3 levels → dist/ → preload.js

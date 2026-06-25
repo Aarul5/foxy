@@ -295,6 +295,8 @@ app.whenReady().then(() => {
   // Notification changes → renderer
   notificationStore.onChange((items, unreadCount) => {
     notchWindow.safeSend(IPC.NOTIFICATION_CHANGED, { items, unreadCount });
+    // Also push to the settings/Activity window so its feed updates live.
+    usageStore.sendToPanel(IPC.NOTIFICATION_CHANGED, { items, unreadCount });
   });
 
   // Settings changes → renderer
