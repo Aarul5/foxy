@@ -211,6 +211,36 @@ APIs (OpenAI Realtime, Gemini Live, Azure VoiceLive) **cannot host Claude** as
 the LLM. So keeping Claude means a streaming cascade:
 `mic → wake/VAD → STT → Claude → TTS → speaker`.
 
+### "Offline" means the SPEECH LAYER, not the brain
+
+The on-device path makes **STT + TTS + wake/VAD** run locally with no network —
+**audio never leaves the machine** (the compliance win). It does **not** make
+Foxy fully offline: **Claude (the brain) and the connectors still need the
+internet.** Only _text_ crosses the wire (transcript → Claude), never the voice.
+Data flow: `audio → [all local] → text → Claude (cloud) → text → [all local] →
+speech`. A genuinely fully-offline Foxy would require swapping Claude for a
+local model (e.g. the corelm/LayerdLLM runtime) — a quality trade-off, a
+separate decision, not the default.
+
+### Both tiers, switchable: pluggable STT/TTS providers
+
+Decision: ship **on-device by default AND cloud as an opt-in**, switchable at
+runtime — so "use cloud later" is a setting flip, not a rewrite. Model each
+speech layer as an interface (`SttProvider`, `TtsProvider`) with multiple
+implementations selected by a setting — the same dependency-injection pattern
+already used for `createAccessTokenProvider` / `GraphFetch` / `Clock` /
+`Encryptor`:
+
+- `SttProvider`: `WhisperLocalStt` (default) · `AzureStt` (opt-in, UK South)
+- `TtsProvider`: `KokoroLocalTts` (default) · `SapiTts` (fallback) · `AzureTts`
+  (opt-in, UK South)
+- selection via settings (`voiceSttProvider` / `voiceTtsProvider`), defaulting
+  to local; cloud providers gated behind the DPIA/consent flags.
+
+The VoiceSession (and the rest of the agent) depend on the _interface_, never a
+concrete engine — so adding/switching a provider touches one factory, nothing
+downstream.
+
 ### Recommended stack (healthcare-safe, on-device default)
 
 | Layer      | Default (on-device)                                 | Optional (admin opt-in)                      |
