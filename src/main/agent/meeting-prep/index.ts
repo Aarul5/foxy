@@ -1,0 +1,8 @@
+// Foxy Agent — meeting prep public API.
+export {
+  MeetingPrepService,
+  buildPrepPrompt,
+  selectDueForPrep,
+  PREP_SCHEMA,
+} from "./prep-service";
+export type { PrepMeeting, PrepAttendee, PrepBrief } from "./prep-service";
