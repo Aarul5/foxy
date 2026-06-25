@@ -191,7 +191,11 @@ class AgentConnectorService {
     }
     try {
       const { MsGraphAuth, signIn } = require("./auth");
-      const auth = new MsGraphAuth({ clientId, tenant });
+      const auth = new MsGraphAuth({
+        clientId,
+        tenant,
+        fetchFn: this.electronFetch(),
+      });
       const coordinator = this.buildRedirectCoordinator();
       // Log the exact redirect URI sent — it must be registered in Entra under
       // "Mobile and desktop applications" (NOT "Web"); the port is ignored for
@@ -283,6 +287,44 @@ class AgentConnectorService {
   }
 
   /**
+   * Outbound fetch via Electron's net stack (respects the system/corporate
+   * proxy — Node's global fetch does NOT) with a hard timeout so a stalled
+   * request fails fast instead of hanging forever. Returned Response satisfies
+   * both AuthFetch and GraphFetch consumers (ok/status/json/text).
+   */
+  private electronFetch(timeoutMs = 30_000) {
+    return async (
+      url: string,
+      init: {
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+      } = {},
+    ) => {
+      const { net } = require("electron");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await net.fetch(url, {
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error(
+            `request to ${new URL(url).host} timed out after ${timeoutMs / 1000}s (network/proxy?)`,
+          );
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+  }
+
+  /**
    * Manual calendar sync: pulls the next SYNC_WINDOW_DAYS from Graph and
    * idempotently ingests into meetings/contacts. Diagnostic trigger for the
    * Connectors tab — the de-risking round-trip that proves the live token →
@@ -304,13 +346,14 @@ class AgentConnectorService {
         syncCalendar,
       } = require("./connectors/calendar");
 
-      const auth = new MsGraphAuth({ clientId, tenant });
+      const fetchFn = this.electronFetch();
+      const auth = new MsGraphAuth({ clientId, tenant, fetchFn });
       const getAccessToken = createAccessTokenProvider(
         auth,
         this.tokenStore,
         account,
       );
-      const client = new GraphCalendarClient({ getAccessToken });
+      const client = new GraphCalendarClient({ getAccessToken, fetchFn });
       const ingestor = new CalendarIngestor(this.db);
 
       const start = new Date();
