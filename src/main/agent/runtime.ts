@@ -130,7 +130,13 @@ export class AgentRuntime {
    */
   private async runMeetingPrep(): Promise<void> {
     const { agentConnectorService } = require("./connector-service");
-    const { selectDueForPrep, MeetingPrepService } = require("./meeting-prep");
+    const {
+      selectDueForPrep,
+      MeetingPrepService,
+      PREP_READ_TOOLS,
+      PREP_MODEL,
+      PREP_MAX_TURNS,
+    } = require("./meeting-prep");
     const { LlmService, ClaudeCliInvoker } = require("./llm");
     const { interactionBroker } = require("../interaction");
     const { audit } = require("../audit-logger");
@@ -140,14 +146,32 @@ export class AgentRuntime {
     const due = selectDueForPrep(meetings, Date.now(), PREP_LEAD_MS, prepped);
     if (!due.length) return;
 
-    const svc = new MeetingPrepService(new LlmService(new ClaudeCliInvoker()));
+    // Agentic invoker: read-only Slack/Notion/ADO tools, no permission prompts
+    // (bypass is safe — the toolset has no write tools), capped turns, on a
+    // balanced model to protect the usage block.
+    const invoker = new ClaudeCliInvoker({
+      model: PREP_MODEL,
+      tools: PREP_READ_TOOLS,
+      permissionMode: "bypassPermissions",
+      maxTurns: PREP_MAX_TURNS,
+      timeoutMs: 240_000,
+    });
+    const svc = new MeetingPrepService(new LlmService(invoker));
+
     for (const m of due) {
       try {
         const attendees = agentConnectorService.getAttendees(m.id);
         const brief = await svc.generate(m, attendees, Date.now());
+        const footer =
+          (brief.sources.length
+            ? `\n\n_Sources: ${brief.sources.join("; ")}_`
+            : "") +
+          (brief.confidence === "low"
+            ? `\n\n_⚠ Low confidence — limited context found.${brief.unknowns.length ? " Unknown: " + brief.unknowns.join("; ") : ""}_`
+            : "");
         interactionBroker.present({
           title: `Prep: ${m.title ?? "meeting"}`,
-          body: brief.brief,
+          body: brief.brief + footer,
           speakable: brief.speakable,
           source: "meeting-prep",
         });
@@ -155,6 +179,8 @@ export class AgentRuntime {
         audit.log("AGENT", "INFO", "meeting prepped", {
           meetingId: m.id,
           title: m.title,
+          confidence: brief.confidence,
+          sources: brief.sources.length,
         });
       } catch (err) {
         audit.log("AGENT", "WARN", "meeting prep failed", {

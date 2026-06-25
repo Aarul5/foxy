@@ -6,3 +6,9 @@ export {
   PREP_SCHEMA,
 } from "./prep-service";
 export type { PrepMeeting, PrepAttendee, PrepBrief } from "./prep-service";
+export {
+  PREP_READ_TOOLS,
+  PREP_SYSTEM,
+  PREP_MODEL,
+  PREP_MAX_TURNS,
+} from "./grounding";

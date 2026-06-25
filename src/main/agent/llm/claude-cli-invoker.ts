@@ -21,6 +21,20 @@ export interface ClaudeCliOptions {
   cwd?: string;
   /** Hard timeout per call. */
   timeoutMs?: number;
+  /**
+   * Restrict the available toolset to exactly these tool names (e.g. MCP read
+   * tools). Omit for a no-tool single-shot call. When set, the model literally
+   * cannot use any other tool — so a read-only list makes writes impossible.
+   */
+  tools?: string[];
+  /**
+   * Permission mode. Use "bypassPermissions" for autonomous runs so allowed
+   * tools execute without a prompt (which would hang headless). Safe when
+   * paired with a read-only `tools` allowlist.
+   */
+  permissionMode?: string;
+  /** Cap agentic tool-call iterations. */
+  maxTurns?: number;
 }
 
 interface ClaudeJsonEnvelope {
@@ -37,6 +51,14 @@ export class ClaudeCliInvoker implements LlmInvoker {
     const args = ["-p", "--output-format", "json"];
     if (this.opts.model) args.push("--model", this.opts.model);
     if (req.system) args.push("--append-system-prompt", req.system);
+    if (this.opts.permissionMode)
+      args.push("--permission-mode", this.opts.permissionMode);
+    if (this.opts.maxTurns)
+      args.push("--max-turns", String(this.opts.maxTurns));
+    // Comma-separated single arg (the CLI accepts comma or space lists) to avoid
+    // variadic-flag ambiguity with following flags.
+    if (this.opts.tools && this.opts.tools.length)
+      args.push("--tools", this.opts.tools.join(","));
 
     return new Promise<LlmResult>((resolve, reject) => {
       const child = spawn(command, args, {

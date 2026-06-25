@@ -3,10 +3,12 @@
 // Composes the datastore (meetings + attendees) and the LLM layer into a prep
 // brief with a `speakable` one-liner (voice-ready). The selection + prompt
 // logic is pure; generate() goes through the injected LlmService — so the core
-// is fully unit-testable. Live MCP attendee-enrichment (open Jira/ADO tickets,
-// Slack threads) is a later layer; this first cut briefs from calendar context.
+// is fully unit-testable. When the LlmService is backed by a tool-enabled
+// (agentic) invoker, the model GROUNDS the brief by searching Slack/Notion/ADO
+// (see grounding.ts); the prompt + schema below drive that.
 
 import { LlmService } from "../llm";
+import { PREP_SYSTEM } from "./grounding";
 
 export interface PrepMeeting {
   id: number;
@@ -32,6 +34,12 @@ export interface PrepBrief {
   brief: string;
   /** Short pre-meeting checklist. */
   checklist: string[];
+  /** Sources actually consulted (Slack/Notion/ADO refs) — provenance. */
+  sources: string[];
+  /** How well-grounded the brief is. */
+  confidence: string;
+  /** What the agent could NOT determine (anti-hallucination honesty). */
+  unknowns: string[];
   raw?: string;
 }
 
@@ -39,29 +47,43 @@ export interface PrepBrief {
 export const PREP_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["speakable", "brief"],
+  required: ["speakable", "brief", "confidence"],
   properties: {
     speakable: {
       type: "string",
       description:
-        "One spoken sentence: what's next, who's in it, the one thing to be ready for.",
+        "One spoken sentence: what's next, who's in it, the one thing to be ready for. Grounded in evidence only.",
     },
     brief: {
       type: "string",
       description:
-        "Concise markdown brief: purpose, attendees, key points to raise.",
+        "Concise markdown brief built ONLY from evidence found: purpose, attendees, current status, key points. If context was not found, keep it minimal and honest.",
     },
     checklist: {
       type: "array",
       items: { type: "string" },
       description: "Up to 5 short pre-meeting checklist items.",
     },
+    sources: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "What you actually consulted (e.g. 'Slack #patient-results thread', 'ADO repo cadence-portal', 'Notion: Handover spec'). Empty if nothing relevant found.",
+    },
+    confidence: {
+      type: "string",
+      enum: ["high", "medium", "low"],
+      description:
+        "high = grounded in clear evidence; low = little/no evidence found, brief is mostly calendar-only.",
+    },
+    unknowns: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "What you could NOT determine (e.g. 'could not confirm the meeting's domain'). Be honest — do not guess instead.",
+    },
   },
 } as const;
-
-const PREP_SYSTEM =
-  "You are Foxy, a concise executive meeting-prep assistant. Be brief and " +
-  "concrete. The `speakable` field must read naturally aloud in one sentence.";
 
 /** Minutes-to-start, human phrasing for the prompt. */
 function minutesToStart(meeting: PrepMeeting, nowMs: number): string {
@@ -126,18 +148,24 @@ export class MeetingPrepService {
       prompt: buildPrepPrompt(meeting, attendees, nowMs),
       schema: PREP_SCHEMA,
       system: PREP_SYSTEM,
-      requiredKeys: ["speakable", "brief"],
+      requiredKeys: ["speakable", "brief", "confidence"],
     });
     const s = structured as {
       speakable?: unknown;
       brief?: unknown;
       checklist?: unknown;
+      sources?: unknown;
+      confidence?: unknown;
+      unknowns?: unknown;
     };
     return {
       meetingId: meeting.id,
       speakable: String(s.speakable ?? ""),
       brief: String(s.brief ?? ""),
       checklist: Array.isArray(s.checklist) ? s.checklist.map(String) : [],
+      sources: Array.isArray(s.sources) ? s.sources.map(String) : [],
+      confidence: String(s.confidence ?? "low"),
+      unknowns: Array.isArray(s.unknowns) ? s.unknowns.map(String) : [],
       raw,
     };
   }
