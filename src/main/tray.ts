@@ -451,11 +451,6 @@ function updateTrayMenu(): void {
           { label: resetLabel, enabled: false },
           { type: "separator" as const },
           {
-            label: "Usage details…",
-            click: () => usageStore.openPanel(),
-          },
-          { type: "separator" as const },
-          {
             label: "Show Usage Meter",
             type: "checkbox" as const,
             checked: p.showUsage,
