@@ -138,22 +138,33 @@ Once consent lands → **one live Connect** to confirm a meeting flows into
 
 ## 8. Roadmap (after the live read is proven)
 
-Ordered by dependency. Effort is relative; not dated commitments.
+Ordered by dependency. Effort is relative; not dated commitments. **Every item
+is built voice-ready (§11): route user-facing output/decisions through the
+InteractionBroker and emit a `speakable` form — never touch the GUI directly.**
 
+0. **InteractionBroker + seams** (do first — see §11) — `present/ask/confirm`
+   resolved via registered channels (notch today, voice later); `speakable`
+   field; IntentResolver; agent→user notification entry point. The roadmap
+   below assumes these exist.
 1. **Calendar sync job** — register `syncCalendar` on the scheduler behind an
-   off-by-default setting; lazy/defensive `init()`. (Small — plumbing.)
-2. **LLM-invocation layer** — a thin `claude -p --output-format json
---json-schema` wrapper + budget guard (subscription usage = the 5-hour block
-   Foxy already tracks; coalesce, don't poll-spam).
-3. **Meeting prep** — at T-10, enrich attendees from Jira/ADO MCP, surface
-   open tickets/PRs + relevant Slack threads, DM a summary. Nudge "start the
+   off-by-default setting; lazy/defensive `init()`. Emits a `ChangeSummary` +
+   `speakable` ("Your 3pm with Priya moved to 3:30") via the broker. (Small.)
+2. **LLM-invocation layer** — returns one shape `{structured, speakable,
+displayMarkdown?, confidence?}`. Batch/extraction can use `claude -p`
+   (subscription); the **realtime voice path needs the Messages API SSE** (§11).
+   Budget guard (subscription usage = the 5-hour block Foxy already tracks).
+3. **Meeting prep** — a scheduler `once` job (catch-up) per meeting; output a
+   brief + `speakable`; confirmations via `broker.ask()`. Nudge "start the
    Notion note" at T-0.
 4. **Note-taker** — retrieve the Notion transcript post-meeting → extract
    actions/decisions/questions → write to SQLite (mirror to Notion) → reminders.
-5. **Slack triage** — user-token, batched (rate clamp); draft-then-gated-send
-   in Arul's voice.
-6. **Tool-calling** — writes routed through the permission gate, **made
-   fail-closed**; approver identity + audit redaction added.
+   Store full note; emit a short `speakable` confirmation.
+5. **Slack triage** — user-token, batched (rate clamp); decisions via
+   `broker.ask(...options)`; draft-then-gated-send in Arul's voice.
+6. **Tool-calling** — every gated call routes through `broker.confirm()`/
+   `ask()` (backed by `permission-manager`'s queue + selection verbs), **made
+   fail-closed**; approver identity + audit redaction; `speakable` + risk class
+   per request.
 
 ---
 
@@ -168,6 +179,9 @@ Ordered by dependency. Effort is relative; not dated commitments.
   agent-triggered-Notion-note premise was false; the Graph transcript scope was
   dropped to avoid an extra admin-consent ask.
 - **Writes fail closed**, reads fail open; the notch Allow/Deny is the gate.
+- **Channel-agnostic interaction** — user-facing output/decisions go through an
+  InteractionBroker, not the GUI directly, so voice (§11) layers on without
+  rework.
 
 ---
 
@@ -181,3 +195,85 @@ Ordered by dependency. Effort is relative; not dated commitments.
   the loop must be event/calendar-triggered and coalesced.
 - **Co-work hooks don't reach Foxy** (separate working dir + sandbox) — a
   platform limitation, not fixable from Foxy's localhost-HTTP model.
+
+---
+
+## 11. Voice (Phase 2 direction): Headless Personal AI _voice_ agent
+
+Goal: Foxy speaks to the user and the user speaks to Foxy, and **all the
+existing actions/workflows work through either channel** (voice or notch).
+
+### Forced architecture: STT → Claude → TTS cascade
+
+Claude is **text-only** — no Anthropic speech endpoint (its app "voice mode" is
+ElevenLabs TTS over the text model, not in the API). Speech-to-speech "Realtime"
+APIs (OpenAI Realtime, Gemini Live, Azure VoiceLive) **cannot host Claude** as
+the LLM. So keeping Claude means a streaming cascade:
+`mic → wake/VAD → STT → Claude → TTS → speaker`.
+
+### Recommended stack (healthcare-safe, on-device default)
+
+| Layer      | Default (on-device)                                 | Optional (admin opt-in)                      |
+| ---------- | --------------------------------------------------- | -------------------------------------------- |
+| Capture    | **Push-to-talk** (mascot/hotkey)                    | "Hey Foxy" always-listening (off by default) |
+| Wake / VAD | Porcupine + Silero VAD (local)                      | —                                            |
+| STT        | **whisper.cpp** (small.en/medium.en), model bundled | Azure Speech, UK South (DPA + DPIA first)    |
+| LLM        | Claude                                              | —                                            |
+| TTS        | **Kokoro-82M** (local); Windows SAPI fallback       | Azure Neural TTS UK South (DPIA first)       |
+
+On-device default → no audio/transcript egress, which sidesteps the heaviest
+UK GDPR / NHS DSPT obligations.
+
+### Blockers / decisions specific to voice
+
+- **Compliance is the gate, not the tech.** NHS ambient-scribe guidance treats
+  audio, transcripts AND generated outputs as confidential patient info. Cloud
+  STT/TTS ⇒ DPIA + signed DPA + UK residency. If the agent **summarizes** a
+  captured meeting (not verbatim), it likely becomes a **medical device** (MHRA
+  Class 1 + DCB0129/0160). → Default **push-to-talk + on-device + NO
+  meeting-transcription/always-listening by default.** The product-defining
+  decision: **single-user command capture** (low risk) vs **meeting
+  transcription** (full ambient-scribe regime).
+- **Realtime path needs the Messages API, not `claude -p`.** A conversational
+  (<1.5s) turn needs token streaming; `claude -p --output-format stream-json`
+  is block-buffered when piped (confirmed bug) + has per-turn cold start. So the
+  live voice loop uses the **Anthropic Messages API (SSE)** — which means an API
+  key (or Bedrock EU / Vertex EU for UK residency + BAA), i.e. **per-token cost +
+  a new compliance path**, distinct from the subscription CLI used for batch
+  work. Push-to-talk "assistant" UX (2–4s) could tolerate the CLI; natural
+  back-and-forth cannot.
+- **Electron quirks:** `getUserMedia` echo-cancellation is broken in Electron →
+  barge-in needs headphones / TTS-ducking / native AEC; mic needs an explicit
+  `session.setPermissionRequestHandler` in `main.ts`; STT/TTS native modules
+  need the Electron-ABI rebuild (same pattern as `better-sqlite3`).
+- **The Allow/Deny gate becomes a 2nd spoken round-trip** — design gated actions
+  as an explicit two-turn confirmation (with barge-in to cancel); only read-only
+  actions auto-execute mid-turn (with a spoken "one moment" filler).
+
+### Seams to add NOW so voice layers on without rework
+
+1. **InteractionBroker** (`src/main/interaction/`) — `present(msg)` /
+   `ask(question, options): Promise<choiceId>` / `confirm(): Promise<boolean>`.
+   Each call is an `InteractionRequest {id, kind, visual, speakable, risk}`
+   routed to registered **channels** (NotchChannel today, VoiceChannel later);
+   any channel calls `broker.resolve(id, choice)`. `permission-manager` keeps
+   its queue/dedup/history but its resolve becomes a `confirm()` body. _The
+   load-bearing seam — a spoken "approve" then equals a button click._
+2. **`speakable` field** on `NotificationItem` + `PendingPermission`, populated
+   at the source (a `toSpeakable(event)` helper) — TTS-friendly, distinct from
+   the visual text.
+3. **IntentResolver** (`src/main/intent/`) — utterance → intent enum
+   (`approve|deny|defer|next|whatsNext|…`) dispatched onto the **existing**
+   `approveSelected()/denySelected()/deferSelected()` verbs.
+4. **Reserve the plug point** — a `VOICE_*` block in `ipc-channels.ts`
+   (`VOICE_SESSION_START/STOP`, `VOICE_UTTERANCE`, `VOICE_SPEAK`, `VOICE_STATE`)
+   and a future `src/main/agent/voice/` `VoiceSession` that registers as an
+   InteractionChannel — same lazy / no-import-side-effect discipline as the rest
+   of the agent tree.
+5. **Agent→user notification entry point** — `notificationStore.addItem({…,
+speakable})` so scheduler-driven features (meeting prep, digest, triage) can
+   surface/ask through the broker, not only Claude-Code hook events.
+
+These are small, additive, and have no behavioral effect until a VoiceChannel is
+registered — but building the roadmap on them means voice is "register one more
+channel," not a rewrite.
