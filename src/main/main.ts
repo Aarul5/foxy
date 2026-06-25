@@ -15,6 +15,7 @@ import {
   unregisterGlobalShortcuts,
 } from "./global-shortcuts";
 import { registerIpcHandlers } from "./ipc-handlers";
+import { agentRuntime } from "./agent/runtime";
 import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { hookHttpServer } from "./http-server";
@@ -323,6 +324,11 @@ app.whenReady().then(() => {
   // Hook system
   audit.appEvent("Initializing hook system");
   initHookSystem();
+
+  // Agent runtime — scheduler/agent-loop. init() is internally defensive and
+  // off by default (no jobs unless the user enables auto-sync), so it can never
+  // destabilise startup.
+  agentRuntime.init();
 
   // Usage tracking — initialise after notchWindow exists so usageStore can push IPC
   const win = notchWindow.getWindow();

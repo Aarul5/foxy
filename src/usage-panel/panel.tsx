@@ -656,6 +656,7 @@ interface ConnectorStatus {
   detail: string;
   needsConfig?: boolean;
   config?: { clientId: string; tenant: string };
+  autoSync?: { enabled: boolean; intervalMin: number };
   error?: string;
 }
 
@@ -666,6 +667,8 @@ function ConnectorsTab() {
   const [clientId, setClientId] = useState("");
   const [tenant, setTenant] = useState("");
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [autoSync, setAutoSync] = useState(false);
+  const [syncInterval, setSyncInterval] = useState(30);
 
   const load = useCallback(async () => {
     const l: ConnectorStatus[] = await window.foxy.connectorList();
@@ -675,6 +678,10 @@ function ConnectorsTab() {
       if (graph?.config) {
         setClientId(graph.config.clientId || "");
         setTenant(graph.config.tenant || "");
+        if (graph.autoSync) {
+          setAutoSync(graph.autoSync.enabled);
+          setSyncInterval(graph.autoSync.intervalMin);
+        }
         setConfigLoaded(true);
       }
     }
@@ -707,6 +714,16 @@ function ConnectorsTab() {
     await window.foxy.connectorDisconnect(id, account);
     await load();
     setBusy(null);
+  };
+
+  const saveAutoSync = async () => {
+    setBusy("autosync");
+    await window.foxy.connectorSetAutoSync(autoSync, syncInterval);
+    await load();
+    setBusy(null);
+    setMsg(
+      autoSync ? `Auto-sync on — every ${syncInterval} min.` : "Auto-sync off.",
+    );
   };
 
   const syncCalendar = async (account: string) => {
@@ -826,6 +843,45 @@ function ConnectorsTab() {
           {!clientId && (
             <div className="warn-note">
               Enter and save a Client ID to enable Connect.
+            </div>
+          )}
+
+          {graph.connected && (
+            <div
+              style={{
+                marginTop: 12,
+                borderTop: "1px solid #2d3148",
+                paddingTop: 10,
+              }}
+            >
+              <label className="setting-row">
+                <input
+                  type="checkbox"
+                  checked={autoSync}
+                  onChange={(e) => setAutoSync(e.target.checked)}
+                />
+                Auto-sync calendar
+              </label>
+              <div className="setting-row">
+                <label>Every</label>
+                <input
+                  type="number"
+                  className="num-input"
+                  value={syncInterval}
+                  min={1}
+                  max={1440}
+                  disabled={!autoSync}
+                  onChange={(e) => setSyncInterval(Number(e.target.value))}
+                />
+                <label>minutes</label>
+              </div>
+              <button
+                className="btn-apply"
+                disabled={busy === "autosync"}
+                onClick={saveAutoSync}
+              >
+                Apply
+              </button>
             </div>
           )}
         </div>

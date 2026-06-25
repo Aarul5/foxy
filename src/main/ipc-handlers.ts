@@ -210,4 +210,9 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.CONNECTOR_SYNC_CALENDAR, (_e, account: string) =>
     agentConnectorService.syncCalendar(account),
   );
+  ipcMain.handle(
+    IPC.CONNECTOR_SET_AUTO_SYNC,
+    (_e, enabled: boolean, intervalMin: number) =>
+      agentConnectorService.setAutoSync(enabled, intervalMin),
+  );
 }

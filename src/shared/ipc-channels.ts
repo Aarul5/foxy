@@ -65,4 +65,5 @@ export const IPC = {
   CONNECTOR_DISCONNECT: "connector:disconnect", // renderer → main (revoke local token)
   CONNECTOR_SET_CONFIG: "connector:set-config", // renderer → main (Entra client id/tenant)
   CONNECTOR_SYNC_CALENDAR: "connector:sync-calendar", // renderer → main (manual calendar pull)
+  CONNECTOR_SET_AUTO_SYNC: "connector:set-auto-sync", // renderer → main (auto-sync enable + interval)
 } as const;

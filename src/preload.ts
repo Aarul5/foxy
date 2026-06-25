@@ -128,4 +128,6 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.CONNECTOR_SET_CONFIG, clientId, tenant),
   connectorSyncCalendar: (account: string) =>
     ipcRenderer.invoke(IPC.CONNECTOR_SYNC_CALENDAR, account),
+  connectorSetAutoSync: (enabled: boolean, intervalMin: number) =>
+    ipcRenderer.invoke(IPC.CONNECTOR_SET_AUTO_SYNC, enabled, intervalMin),
 });

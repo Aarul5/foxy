@@ -36,6 +36,8 @@ export interface ConnectorStatus {
   needsConfig?: boolean;
   /** Present config (non-secret) for prefilling the UI. */
   config?: { clientId: string; tenant: string };
+  /** Calendar auto-sync state (msgraph only). */
+  autoSync?: { enabled: boolean; intervalMin: number };
   /** Non-fatal error to surface (e.g. datastore unavailable). */
   error?: string;
 }
@@ -124,6 +126,10 @@ class AgentConnectorService {
       accounts: [],
       detail: "",
       config: { clientId, tenant },
+      autoSync: {
+        enabled: settingsManager.get("agentCalendarSyncEnabled") ?? false,
+        intervalMin: settingsManager.get("agentCalendarSyncIntervalMin") ?? 30,
+      },
       needsConfig: !clientId,
     };
 
@@ -171,6 +177,17 @@ class AgentConnectorService {
   setMsGraphConfig(clientId: string, tenant: string): ActionResult {
     settingsManager.set("msGraphClientId", clientId.trim());
     settingsManager.set("msGraphTenant", (tenant || "organizations").trim());
+    return { ok: true };
+  }
+
+  /**
+   * Persist calendar auto-sync settings. The AgentRuntime listens for the
+   * settings change and (re)schedules the job — so this just writes settings.
+   */
+  setAutoSync(enabled: boolean, intervalMin: number): ActionResult {
+    const clamped = Math.min(1440, Math.max(1, Math.round(intervalMin || 30)));
+    settingsManager.set("agentCalendarSyncEnabled", !!enabled);
+    settingsManager.set("agentCalendarSyncIntervalMin", clamped);
     return { ok: true };
   }
 

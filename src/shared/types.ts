@@ -287,6 +287,10 @@ export interface AppSettings {
   msGraphClientId?: string;
   /** Entra tenant id (or "organizations"/"common") for the MS Graph connector. */
   msGraphTenant?: string;
+  /** Auto-sync the calendar on a schedule (off by default). */
+  agentCalendarSyncEnabled?: boolean;
+  /** Calendar auto-sync interval in minutes. */
+  agentCalendarSyncIntervalMin?: number;
   // Deprecated — migrated to integrations
   claudeIntegration?: boolean;
   hookInstalled?: boolean;
@@ -314,4 +318,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoApproveDelay: 20,
   autoExpandAlerts: false,
   hookRuntime: "node",
+  agentCalendarSyncEnabled: false,
+  agentCalendarSyncIntervalMin: 30,
 };
