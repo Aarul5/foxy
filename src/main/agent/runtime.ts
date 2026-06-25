@@ -9,6 +9,11 @@
 import { Scheduler } from "./scheduler";
 
 const CALENDAR_SYNC_JOB = "calendar-sync";
+const MEETING_PREP_JOB = "meeting-prep";
+/** How often to scan for meetings entering the prep window. */
+const PREP_SCAN_MIN = 3;
+/** Lead time before a meeting to prep it. */
+const PREP_LEAD_MS = 10 * 60_000;
 
 export interface CalendarSyncConfig {
   enabled: boolean;
@@ -50,6 +55,28 @@ export class AgentRuntime {
     return this.scheduler.has(CALENDAR_SYNC_JOB);
   }
 
+  /** Register / remove the periodic meeting-prep scan. Pure (injected scanFn). */
+  configureMeetingPrep(
+    enabled: boolean,
+    scanFn: () => void | Promise<void>,
+  ): void {
+    if (this.scheduler.has(MEETING_PREP_JOB)) {
+      this.scheduler.unregister(MEETING_PREP_JOB);
+    }
+    if (!enabled) return;
+    this.scheduler.register({
+      id: MEETING_PREP_JOB,
+      kind: "interval",
+      everyMs: PREP_SCAN_MIN * 60_000,
+      runImmediately: true,
+      handler: () => scanFn(),
+    });
+  }
+
+  hasMeetingPrepJob(): boolean {
+    return this.scheduler.has(MEETING_PREP_JOB);
+  }
+
   /** Start the scheduler and wire jobs from settings. Safe to call once; never throws. */
   init(): void {
     if (this.started) return;
@@ -81,6 +108,8 @@ export class AgentRuntime {
     this.configureCalendarSync({ enabled, intervalMin }, () =>
       this.runCalendarSync(),
     );
+    // Meeting prep rides the same enable flag (no calendar sync → nothing to prep).
+    this.configureMeetingPrep(enabled, () => this.runMeetingPrep());
   }
 
   private async runCalendarSync(): Promise<void> {
@@ -91,6 +120,49 @@ export class AgentRuntime {
     const account = graph?.accounts?.[0]?.account;
     if (!account) return; // not connected — nothing to sync yet
     await agentConnectorService.syncCalendar(account);
+  }
+
+  /**
+   * Scan for meetings entering the prep window, generate a brief via the LLM
+   * layer, surface it through the InteractionBroker, and mark it prepped
+   * (idempotent). Only calls the LLM when there's actually a meeting due, so a
+   * 3-min scan with no upcoming meetings costs nothing.
+   */
+  private async runMeetingPrep(): Promise<void> {
+    const { agentConnectorService } = require("./connector-service");
+    const { selectDueForPrep, MeetingPrepService } = require("./meeting-prep");
+    const { LlmService, ClaudeCliInvoker } = require("./llm");
+    const { interactionBroker } = require("../interaction");
+    const { audit } = require("../audit-logger");
+
+    const meetings = agentConnectorService.getUpcomingMeetings(PREP_LEAD_MS);
+    const prepped = agentConnectorService.getPreppedMeetingIds();
+    const due = selectDueForPrep(meetings, Date.now(), PREP_LEAD_MS, prepped);
+    if (!due.length) return;
+
+    const svc = new MeetingPrepService(new LlmService(new ClaudeCliInvoker()));
+    for (const m of due) {
+      try {
+        const attendees = agentConnectorService.getAttendees(m.id);
+        const brief = await svc.generate(m, attendees, Date.now());
+        interactionBroker.present({
+          title: `Prep: ${m.title ?? "meeting"}`,
+          body: brief.brief,
+          speakable: brief.speakable,
+          source: "meeting-prep",
+        });
+        agentConnectorService.markMeetingPrepped(m.id);
+        audit.log("AGENT", "INFO", "meeting prepped", {
+          meetingId: m.id,
+          title: m.title,
+        });
+      } catch (err) {
+        audit.log("AGENT", "WARN", "meeting prep failed", {
+          meetingId: m.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   }
 }
 

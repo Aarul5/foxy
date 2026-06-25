@@ -16,6 +16,7 @@ import {
 } from "./global-shortcuts";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { agentRuntime } from "./agent/runtime";
+import { interactionBroker, NotificationChannel } from "./interaction";
 import { sessionStore } from "./session-store";
 import { settingsManager } from "./settings-manager";
 import { hookHttpServer } from "./http-server";
@@ -324,6 +325,11 @@ app.whenReady().then(() => {
   // Hook system
   audit.appEvent("Initializing hook system");
   initHookSystem();
+
+  // Surface agent interactions (e.g. meeting prep) via the notification feed.
+  interactionBroker.registerChannel(
+    new NotificationChannel({ addItem: (i) => notificationStore.addItem(i) }),
+  );
 
   // Agent runtime — scheduler/agent-loop. init() is internally defensive and
   // off by default (no jobs unless the user enables auto-sync), so it can never

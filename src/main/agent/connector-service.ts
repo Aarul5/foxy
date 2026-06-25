@@ -303,6 +303,80 @@ class AgentConnectorService {
     }
   }
 
+  // ── Meeting-prep data access (used by AgentRuntime's prep scan) ──
+
+  /** Meetings starting within `withinMs` from now (for prep windowing). */
+  getUpcomingMeetings(withinMs: number): Array<{
+    id: number;
+    title: string | null;
+    startAt: number | null;
+    endAt: number | null;
+    agenda: string | null;
+    status: string;
+  }> {
+    if (!this.ensureInit() || !this.db) return [];
+    const now = Date.now();
+    return this.db
+      .prepare(
+        `SELECT id, title, start_at AS startAt, end_at AS endAt, agenda, status
+         FROM meetings WHERE start_at IS NOT NULL AND start_at > ? AND start_at <= ?
+         ORDER BY start_at`,
+      )
+      .all(now, now + withinMs) as Array<{
+      id: number;
+      title: string | null;
+      startAt: number | null;
+      endAt: number | null;
+      agenda: string | null;
+      status: string;
+    }>;
+  }
+
+  /** Attendees (joined to contacts) for a meeting. */
+  getAttendees(meetingId: number): Array<{
+    name: string | null;
+    email: string;
+    role: string | null;
+    responseStatus: string | null;
+  }> {
+    if (!this.ensureInit() || !this.db) return [];
+    return this.db
+      .prepare(
+        `SELECT c.display_name AS name, c.email AS email, ma.role AS role,
+                ma.response_status AS responseStatus
+         FROM meeting_attendees ma JOIN contacts c ON c.id = ma.contact_id
+         WHERE ma.meeting_id = ?`,
+      )
+      .all(meetingId) as Array<{
+      name: string | null;
+      email: string;
+      role: string | null;
+      responseStatus: string | null;
+    }>;
+  }
+
+  /** Meeting ids already prepped (idempotency via processed_events). */
+  getPreppedMeetingIds(): Set<number> {
+    if (!this.ensureInit() || !this.db) return new Set();
+    const rows = this.db
+      .prepare(
+        "SELECT external_event_id FROM processed_events WHERE source = 'meeting-prep'",
+      )
+      .all() as { external_event_id: string }[];
+    return new Set(rows.map((r) => Number(r.external_event_id)));
+  }
+
+  /** Mark a meeting as prepped so it isn't prepped again. */
+  markMeetingPrepped(meetingId: number): void {
+    if (!this.ensureInit() || !this.db) return;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO processed_events (source, external_event_id, processed_at)
+         VALUES ('meeting-prep', ?, ?)`,
+      )
+      .run(String(meetingId), Date.now());
+  }
+
   /**
    * Outbound fetch via Electron's net stack (respects the system/corporate
    * proxy — Node's global fetch does NOT) with a hard timeout so a stalled

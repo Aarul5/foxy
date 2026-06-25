@@ -74,6 +74,44 @@ class NotificationStore {
     return item;
   }
 
+  /**
+   * Agent → user entry point (not tied to a Claude Code hook event). Lets
+   * scheduler-driven features (meeting prep, digests, triage) surface items.
+   * Routed here via the InteractionBroker's NotificationChannel.
+   */
+  addItem(input: {
+    title: string;
+    body?: string;
+    priority?: NotificationPriority;
+    color?: string;
+    source?: string;
+  }): NotificationItem {
+    const item: NotificationItem = {
+      id: randomUUID(),
+      type: input.source ?? "agent",
+      priority: input.priority ?? "normal",
+      title: input.title,
+      body: input.body ?? "",
+      timestamp: Date.now(),
+      read: false,
+      color: input.color ?? "#6c63ff",
+    };
+    this.items.unshift(item);
+    if (this.items.length > MAX_NOTIFICATIONS) {
+      this.items = this.items.slice(0, MAX_NOTIFICATIONS);
+    }
+    this.schedulePersist();
+    this.emit();
+    if (item.priority === "high" && Notification.isSupported()) {
+      new Notification({
+        title: item.title,
+        body: item.body,
+        silent: false,
+      }).show();
+    }
+    return item;
+  }
+
   markRead(id: string): void {
     const item = this.items.find((n) => n.id === id);
     if (item && !item.read) {
