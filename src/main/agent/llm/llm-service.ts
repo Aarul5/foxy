@@ -79,13 +79,21 @@ export class LlmService {
       throw new BudgetExceededError(decision.reason ?? "LLM budget exceeded");
     }
 
+    // Embed the schema + a strict JSON-only directive into the prompt so the
+    // model's answer IS the structured object. (`--output-format json` only
+    // wraps the text answer in an envelope; it does not enforce a schema.)
+    const schemaHint =
+      `\n\nReturn ONLY a single JSON object conforming to this JSON Schema — ` +
+      `no prose, no explanation, no markdown fences, just the raw object:\n` +
+      JSON.stringify(o.schema);
+
     const retries = o.retries ?? 1;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       const prompt =
         attempt === 0
-          ? o.prompt
-          : `${o.prompt}\n\nRespond with ONLY a single valid JSON object, no prose, no code fences.`;
+          ? `${o.prompt}${schemaHint}`
+          : `${o.prompt}${schemaHint}\n\nYour previous reply could not be parsed as that JSON object. Output ONLY the raw JSON now.`;
 
       const result = await this.invoker.invoke({
         prompt,
