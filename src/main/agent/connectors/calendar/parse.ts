@@ -51,6 +51,11 @@ export function parseGraphEvent(raw: RawGraphEvent): ParsedMeeting {
     (raw.body?.content ? raw.body.content.trim() : "") ||
     null;
 
+  // An organiser's cancellation often arrives on the attendee's copy with the
+  // subject prefixed "Canceled:"/"Cancelled:" while isCancelled stays false —
+  // treat that as cancelled too, so prep can filter on status alone.
+  const titleCancelled = /^\s*cancell?ed:\s/i.test(raw.subject ?? "");
+
   return {
     externalId: raw.id,
     etag: raw["@odata.etag"] ?? null,
@@ -61,7 +66,7 @@ export function parseGraphEvent(raw: RawGraphEvent): ParsedMeeting {
     originalTimezone: raw.originalStartTimeZone ?? raw.start?.timeZone ?? null,
     joinUrl: raw.isOnlineMeeting ? (raw.onlineMeeting?.joinUrl ?? null) : null,
     webLink: raw.webLink ?? null,
-    status: raw.isCancelled ? "cancelled" : "scheduled",
+    status: raw.isCancelled || titleCancelled ? "cancelled" : "scheduled",
     organizer,
     attendees,
   };
