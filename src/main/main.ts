@@ -32,6 +32,9 @@ import { mascotStore } from "./mascot-store";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
 import { usageStore } from "./usage/usage-store";
+import { randomUUID } from "crypto";
+import { agentConnectorService } from "./agent/connector-service";
+import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
 
 const MODEL_DISPLAY: Record<string, string> = {
   opus: "Claude Opus 4.7",
@@ -361,6 +364,26 @@ app.whenReady().then(() => {
     IPC.INTERACTION_DISMISS,
   );
   interactionBroker.registerChannel(foxyInteractionChannel);
+
+  // Voice: a per-launch token guards the read-only /agent/voice data endpoints
+  // that the voice MCP server proxies. Stored globally so the voice brain can
+  // build its --mcp-config (Plan 2).
+  const voiceToken = randomUUID();
+  (globalThis as any).__foxyVoiceToken = voiceToken;
+  hookHttpServer.setVoiceDataHandler(voiceToken, (path, query) =>
+    resolveVoiceData(path, query, {
+      meetingsToday: () => agentConnectorService.getMeetingsToday(),
+      meetingsUpcoming: (h) =>
+        agentConnectorService
+          .getUpcomingMeetings(h * 3_600_000)
+          .map((m) => ({ id: m.id, title: m.title, startAt: m.startAt })),
+      latestPrep: () => agentConnectorService.getLatestPrep(),
+      pending: () => ({
+        permissions: permissionManager.getQueue().length,
+        notifications: notificationStore.getUnreadCount(),
+      }),
+    }),
+  );
 
   // Re-hydrate the active Foxy alert on renderer mount. The notch window is
   // destroyed + recreated whenever it resizes (Windows transparent-window
