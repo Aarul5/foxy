@@ -332,6 +332,52 @@ class AgentConnectorService {
     }>;
   }
 
+  /** Meetings whose start is within today (local midnight → next midnight). */
+  getMeetingsToday(): Array<{
+    id: number;
+    title: string | null;
+    startAt: number | null;
+  }> {
+    if (!this.ensureInit() || !this.db) return [];
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = start.getTime() + 86_400_000;
+    return this.db
+      .prepare(
+        `SELECT id, title, start_at AS startAt FROM meetings
+         WHERE start_at >= ? AND start_at < ? ORDER BY start_at`,
+      )
+      .all(start.getTime(), end) as Array<{
+      id: number;
+      title: string | null;
+      startAt: number | null;
+    }>;
+  }
+
+  /** The most recent successfully-prepped meeting (status='prepped'), or null. */
+  getLatestPrep(): {
+    meetingId: number;
+    title: string | null;
+    meetingAt: number | null;
+    filePath: string;
+  } | null {
+    if (!this.ensureInit() || !this.db) return null;
+    const row = this.db
+      .prepare(
+        `SELECT meeting_id AS meetingId, title, meeting_at AS meetingAt, file_path AS filePath
+         FROM meeting_preps WHERE status='prepped' ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get() as
+      | {
+          meetingId: number;
+          title: string | null;
+          meetingAt: number | null;
+          filePath: string;
+        }
+      | undefined;
+    return row ?? null;
+  }
+
   /** Attendees (joined to contacts) for a meeting. */
   getAttendees(meetingId: number): Array<{
     name: string | null;
