@@ -3,28 +3,26 @@ export interface ToolCtx {
   token: string;
   fetchFn: typeof fetch;
 }
+// The MCP input schema is declared inline in server.ts (raw Zod shape); these
+// defs carry only name + description for registration.
 export const TOOL_DEFS = [
   {
     name: "meetings_today",
     description: "List the user's meetings scheduled for today (title + time).",
-    input: {},
   },
   {
     name: "meetings_upcoming",
     description: "List upcoming meetings within the next N hours.",
-    input: { hours: "number (default 24)" },
   },
   {
     name: "meeting_prep_latest",
     description:
       "The most recent prepared meeting brief (title, time, file path).",
-    input: {},
   },
   {
     name: "pending_items",
     description:
       "Counts of pending permission prompts and unread notifications.",
-    input: {},
   },
 ] as const;
 

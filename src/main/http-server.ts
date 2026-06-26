@@ -196,18 +196,31 @@ class HookHttpServer extends EventEmitter {
     res: http.ServerResponse,
     url: string,
   ): void {
-    const token = req.headers["x-foxy-voice-token"];
+    const rawToken = req.headers["x-foxy-voice-token"];
+    // A duplicated header collapses to string[] — treat that (and undefined) as
+    // no token so the comparison can't be confused by array values.
+    const token = Array.isArray(rawToken) ? undefined : rawToken;
     if (!this.voiceHandler || !this.voiceToken || token !== this.voiceToken) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "unauthorized" }));
       return;
     }
-    const u = new URL(url, "http://127.0.0.1");
-    const query: Record<string, string> = {};
-    u.searchParams.forEach((v, k) => (query[k] = v));
-    const { status, json } = this.voiceHandler(u.pathname, query);
-    res.writeHead(status, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(json));
+    // Data providers read the agent DB; a query can throw (e.g. SQLITE_BUSY).
+    // Fail with 500 rather than leaving the socket open (matches the other
+    // handlers' try/catch discipline).
+    try {
+      const u = new URL(url, "http://127.0.0.1");
+      const query: Record<string, string> = {};
+      u.searchParams.forEach((v, k) => (query[k] = v));
+      const { status, json } = this.voiceHandler(u.pathname, query);
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(json));
+    } catch {
+      if (!res.writableEnded) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "internal" }));
+      }
+    }
   }
 
   private handleHook(
