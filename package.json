@@ -12,7 +12,8 @@
     "build:panel": "vite build --config vite.panel.config.ts",
     "build:main": "tsc -p tsconfig.main.json",
     "build:preload": "tsc -p tsconfig.preload.json",
-    "build": "npm run build:main && npm run build:preload && npm run build:mascot && npm run build:panel",
+    "build": "npm run build:main && npm run build:preload && npm run build:mascot && npm run build:panel && npm run build:voice-mcp",
+    "build:voice-mcp": "node esbuild.voice-mcp.mjs",
     "dev:panel": "vite --config vite.panel.config.ts",
     "start": "electron .",
     "package": "electron-builder --win",
@@ -62,6 +63,7 @@
     }
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "better-sqlite3": "^11.10.0"
   }
 }
