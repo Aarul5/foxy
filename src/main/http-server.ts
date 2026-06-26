@@ -30,6 +30,24 @@ class HookHttpServer extends EventEmitter {
   private server: http.Server | null = null;
   private port = MIN_PORT;
   private running = false;
+  private voiceToken: string | null = null;
+  private voiceHandler:
+    | ((
+        path: string,
+        query: Record<string, string>,
+      ) => { status: number; json: any })
+    | null = null;
+
+  setVoiceDataHandler(
+    token: string,
+    handler: (
+      path: string,
+      query: Record<string, string>,
+    ) => { status: number; json: any },
+  ): void {
+    this.voiceToken = token;
+    this.voiceHandler = handler;
+  }
 
   async start(): Promise<number> {
     for (let port = MIN_PORT; port <= MAX_PORT; port++) {
@@ -108,6 +126,8 @@ class HookHttpServer extends EventEmitter {
       this.handleInstall(req, res);
     } else if (method === "POST" && url === "/model") {
       this.handleModel(req, res);
+    } else if (method === "GET" && url.startsWith("/agent/voice/")) {
+      this.handleVoiceData(req, res, url);
     } else {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Not found" }));
@@ -169,6 +189,25 @@ class HookHttpServer extends EventEmitter {
           : `Sign-in complete. You can close this window and return to Foxy.`) +
         `</body></html>`,
     );
+  }
+
+  private handleVoiceData(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    url: string,
+  ): void {
+    const token = req.headers["x-foxy-voice-token"];
+    if (!this.voiceHandler || !this.voiceToken || token !== this.voiceToken) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    const u = new URL(url, "http://127.0.0.1");
+    const query: Record<string, string> = {};
+    u.searchParams.forEach((v, k) => (query[k] = v));
+    const { status, json } = this.voiceHandler(u.pathname, query);
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(json));
   }
 
   private handleHook(
