@@ -391,6 +391,85 @@ app.whenReady().then(() => {
     }),
   );
 
+  // Voice core: write the per-launch MCP config, build the brain, and register
+  // the VoiceSession as a broker channel when the feature is enabled. Wrapped
+  // so a voice-init failure can never destabilise startup.
+  try {
+    const { buildVoiceMcpConfig } = require("./agent/voice/foxy-mcp/config");
+    const { VoiceBrain, VoiceSession } = require("./agent/voice");
+    const { PREP_READ_TOOLS } = require("./agent/meeting-prep");
+
+    const voiceDir = path.join(app.getPath("userData"), "voice");
+    if (!fs.existsSync(voiceDir)) fs.mkdirSync(voiceDir, { recursive: true });
+    const serverJsPath = path.join(
+      __dirname,
+      "..",
+      "..",
+      "..",
+      "voice-mcp",
+      "server.cjs",
+    );
+    const mcpConfigPath = path.join(voiceDir, "mcp-config.json");
+    fs.writeFileSync(
+      mcpConfigPath,
+      JSON.stringify(
+        buildVoiceMcpConfig(hookHttpServer.getPort(), voiceToken, serverJsPath),
+      ),
+      "utf-8",
+    );
+
+    const FOXY_TOOLS = [
+      "mcp__foxy__meetings_today",
+      "mcp__foxy__meetings_upcoming",
+      "mcp__foxy__meeting_prep_latest",
+      "mcp__foxy__pending_items",
+    ];
+    const VOICE_SYSTEM =
+      "You are Foxy's voice. Answer in 1-3 short spoken sentences, no markdown. " +
+      "Use the available tools to ground answers in real data (meetings, prep, Slack, Notion, ADO). " +
+      "If the answer is a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
+
+    const voiceBrain = new VoiceBrain({
+      cwd: voiceDir,
+      model: "sonnet",
+      tools: [...FOXY_TOOLS, ...PREP_READ_TOOLS],
+      mcpConfigPath,
+      system: VOICE_SYSTEM,
+      maxTurns: 12,
+    });
+    const voiceSession = new VoiceSession({
+      speak: (t: string) => notchWindow.safeSend(IPC.VOICE_SPEAK, t),
+      stopSpeaking: () => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
+      permissions: {
+        hasPending: () => permissionManager.hasPending(),
+        approveSelected: () => permissionManager.approveSelected(),
+        denySelected: () => permissionManager.denySelected(),
+        deferSelected: () => permissionManager.deferSelected(),
+      },
+      resolve: (id: string, choiceId: string) =>
+        interactionBroker.resolve(id, choiceId),
+      brain: { ask: (text: string, sid?: string) => voiceBrain.ask(text, sid) },
+    });
+
+    const applyVoiceEnabled = () => {
+      const enabled = settingsManager.get("voiceEnabled") ?? false;
+      if (enabled && !interactionBroker.hasChannel("voice")) {
+        interactionBroker.registerChannel(voiceSession);
+      }
+    };
+    applyVoiceEnabled();
+    settingsManager.onChange(applyVoiceEnabled);
+
+    ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
+      void voiceSession.handleUtterance(text);
+    });
+    ipcMain.on(IPC.VOICE_SET_ENABLED, (_e: unknown, enabled: boolean) => {
+      settingsManager.set("voiceEnabled", !!enabled);
+    });
+  } catch (err) {
+    audit.appError("voice core init failed", { error: String(err) });
+  }
+
   // Re-hydrate the active Foxy alert on renderer mount. The notch window is
   // destroyed + recreated whenever it resizes (Windows transparent-window
   // limitation), which wipes renderer React state — so a pushed INTERACTION_SHOW
