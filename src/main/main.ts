@@ -470,7 +470,24 @@ app.whenReady().then(() => {
       brain: {
         ask: (text: string, sid?: string) => {
           ensureVoiceConfig();
-          return voiceBrain.ask(text, sid);
+          console.log(
+            `[VOICE] brain ask (session=${sid ?? "new"}):`,
+            JSON.stringify(text),
+          );
+          const t0 = Date.now();
+          return voiceBrain.ask(text, sid).then(
+            (r: { text?: string; sessionId?: string }) => {
+              console.log(
+                `[VOICE] brain reply in ${Math.round((Date.now() - t0) / 1000)}s:`,
+                JSON.stringify((r.text ?? "").slice(0, 100)),
+              );
+              return r;
+            },
+            (err: unknown) => {
+              console.log("[VOICE] brain FAILED:", String(err));
+              throw err;
+            },
+          );
         },
         abort: () => voiceBrain.abort(),
       },
@@ -490,9 +507,14 @@ app.whenReady().then(() => {
     settingsManager.onChange(applyVoiceEnabled);
 
     ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
+      console.log(
+        "[VOICE] utterance received from renderer:",
+        JSON.stringify(text),
+      );
       void voiceSession.handleUtterance(text);
     });
     ipcMain.on(IPC.VOICE_SET_ENABLED, (_e: unknown, enabled: boolean) => {
+      console.log("[VOICE] voiceEnabled set to", enabled);
       settingsManager.set("voiceEnabled", !!enabled);
     });
   } catch (err) {

@@ -33,11 +33,17 @@ export class Tts {
     const u = new SpeechSynthesisUtterance(clean);
     this.picked = this.picked ?? this.pickVoice();
     if (this.picked) u.voice = this.picked;
+    u.onerror = (e) => console.log("[VOICE:tts] error", e.error);
     if (onEnd) u.onend = () => onEnd();
+    console.log(
+      `[VOICE:tts] speaking (voice=${this.picked?.name ?? "default"}, lang=${this.picked?.lang ?? "?"}):`,
+      JSON.stringify(clean.slice(0, 80)),
+    );
     window.speechSynthesis.speak(u);
   }
 
   cancel(): void {
+    console.log("[VOICE:tts] cancel");
     window.speechSynthesis.cancel();
   }
 }
