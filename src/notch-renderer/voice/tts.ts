@@ -12,13 +12,14 @@ export class Tts {
     return voices.find((v) => v.default) ?? voices[0];
   }
 
-  speak(text: string): void {
+  speak(text: string, onEnd?: () => void): void {
     const clean = toSpeakable(text);
     if (!clean) return;
     window.speechSynthesis.cancel(); // never overlap turns
     const u = new SpeechSynthesisUtterance(clean);
     this.picked = this.picked ?? this.pickVoice();
     if (this.picked) u.voice = this.picked;
+    if (onEnd) u.onend = () => onEnd();
     window.speechSynthesis.speak(u);
   }
 

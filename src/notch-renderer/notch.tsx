@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
+import { Stt, Tts, VoiceController, VoiceState } from "./voice";
 
 declare global {
   interface Window {
@@ -139,6 +140,8 @@ function MascotApp() {
   // Active agent-interaction alert (meeting prep etc.) shown as a Foxy bubble.
   const [agentInteraction, setAgentInteraction] =
     useState<AgentInteraction | null>(null);
+  // Push-to-talk voice indicator state (idle hides the badge).
+  const [voiceState, setVoiceState] = useState<VoiceState>("idle");
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -238,6 +241,30 @@ function MascotApp() {
       setAgentInteraction((cur) => (cur && cur.id === id ? null : cur)),
     );
 
+    // ── Voice (push-to-talk): toggle via hotkey, speak replies, barge-in ──
+    const tts = new Tts();
+    const stt = new Stt();
+    let voiceController: VoiceController | null = null;
+    voiceController = new VoiceController({
+      stt,
+      tts: {
+        speak: (t: string) =>
+          tts.speak(t, () => voiceController?.onSpeakDone()),
+        cancel: () => tts.cancel(),
+      },
+      send: (t: string) => window.foxy.voiceUtterance(t),
+      setState: (s: VoiceState) => setVoiceState(s),
+    });
+    const unsubVToggle = window.foxy.onVoiceToggle(() =>
+      voiceController?.toggle(),
+    );
+    const unsubVSpeak = window.foxy.onVoiceSpeak((t: string) =>
+      voiceController?.onSpeak(t),
+    );
+    const unsubVStop = window.foxy.onVoiceStopSpeaking(() =>
+      voiceController?.onStopSpeaking(),
+    );
+
     return () => {
       unsubMascot();
       unsubPerm();
@@ -246,6 +273,11 @@ function MascotApp() {
       unsubWorry();
       unsubIShow();
       unsubIDismiss();
+      unsubVToggle();
+      unsubVSpeak();
+      unsubVStop();
+      stt.stop();
+      tts.cancel();
     };
   }, []);
 
@@ -643,6 +675,11 @@ function MascotApp() {
           </span>
         )}
       </div>
+
+      {/* Voice indicator — only while a push-to-talk turn is active */}
+      {voiceState !== "idle" && (
+        <div className="voice-indicator">{voiceState}</div>
+      )}
 
       {/* Mascot character */}
       <div

@@ -2,9 +2,11 @@ import { globalShortcut } from "electron";
 import { notchWindow } from "./notch-window";
 import { settingsManager } from "./settings-manager";
 import { permissionManager } from "./permission-manager";
+import { IPC } from "../shared/ipc-channels";
 
 let registered = false;
 let permissionShortcutsRegistered = false;
+let voiceShortcutRegistered = false;
 
 export function registerGlobalShortcuts(): void {
   if (registered) return;
@@ -37,12 +39,40 @@ export function registerGlobalShortcuts(): void {
       unregisterPermissionShortcuts();
     }
   });
+
+  // Voice push-to-talk hotkey — (de)registered as the setting toggles.
+  applyVoiceShortcut();
+  settingsManager.onChange(() => applyVoiceShortcut());
 }
 
 export function unregisterGlobalShortcuts(): void {
   globalShortcut.unregisterAll();
   registered = false;
   permissionShortcutsRegistered = false;
+  voiceShortcutRegistered = false;
+}
+
+function applyVoiceShortcut(): void {
+  const enabled = settingsManager.get("voiceEnabled") ?? false;
+  const accelerator = hotkeyToAccelerator(settingsManager.get("voiceHotkey"));
+
+  if (enabled && accelerator && !voiceShortcutRegistered) {
+    try {
+      globalShortcut.register(accelerator, () =>
+        notchWindow.safeSend(IPC.VOICE_TOGGLE, null),
+      );
+      voiceShortcutRegistered = true;
+    } catch (err) {
+      console.error("[Shortcuts] Failed to register voice shortcut:", err);
+    }
+  } else if ((!enabled || !accelerator) && voiceShortcutRegistered) {
+    try {
+      if (accelerator) globalShortcut.unregister(accelerator);
+      voiceShortcutRegistered = false;
+    } catch (err) {
+      console.error("[Shortcuts] Failed to unregister voice shortcut:", err);
+    }
+  }
 }
 
 function registerPermissionShortcuts(): void {

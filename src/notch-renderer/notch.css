@@ -159,6 +159,21 @@ body,
   vertical-align: middle;
 }
 
+/* ─── Voice push-to-talk indicator — only while a turn is active ─── */
+.voice-indicator {
+  font-size: 8px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 8px;
+  margin-top: 4px;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  background: rgba(108, 99, 255, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
 /* ─── Model label — shown under the character ─── */
 .mascot-model-label {
   margin-top: 3px;
