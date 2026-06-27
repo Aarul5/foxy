@@ -7,6 +7,7 @@ import { IPC } from "../shared/ipc-channels";
 let registered = false;
 let permissionShortcutsRegistered = false;
 let voiceShortcutRegistered = false;
+let currentVoiceAccelerator: string | null = null;
 
 export function registerGlobalShortcuts(): void {
   if (registered) return;
@@ -50,11 +51,26 @@ export function unregisterGlobalShortcuts(): void {
   registered = false;
   permissionShortcutsRegistered = false;
   voiceShortcutRegistered = false;
+  currentVoiceAccelerator = null;
 }
 
 function applyVoiceShortcut(): void {
   const enabled = settingsManager.get("voiceEnabled") ?? false;
-  const accelerator = hotkeyToAccelerator(settingsManager.get("voiceHotkey"));
+  const accelerator = enabled
+    ? hotkeyToAccelerator(settingsManager.get("voiceHotkey"))
+    : null;
+
+  // Drop the previously-registered accelerator if it changed (hotkey edited)
+  // or voice was disabled — keyed on the exact accelerator, not just a flag.
+  if (currentVoiceAccelerator && currentVoiceAccelerator !== accelerator) {
+    try {
+      globalShortcut.unregister(currentVoiceAccelerator);
+    } catch (err) {
+      console.error("[Shortcuts] Failed to unregister voice shortcut:", err);
+    }
+    currentVoiceAccelerator = null;
+    voiceShortcutRegistered = false;
+  }
 
   if (enabled && accelerator && !voiceShortcutRegistered) {
     try {
@@ -62,15 +78,9 @@ function applyVoiceShortcut(): void {
         notchWindow.safeSend(IPC.VOICE_TOGGLE, null),
       );
       voiceShortcutRegistered = true;
+      currentVoiceAccelerator = accelerator;
     } catch (err) {
       console.error("[Shortcuts] Failed to register voice shortcut:", err);
-    }
-  } else if ((!enabled || !accelerator) && voiceShortcutRegistered) {
-    try {
-      if (accelerator) globalShortcut.unregister(accelerator);
-      voiceShortcutRegistered = false;
-    } catch (err) {
-      console.error("[Shortcuts] Failed to unregister voice shortcut:", err);
     }
   }
 }
@@ -116,7 +126,8 @@ function unregisterPermissionShortcuts(): void {
   }
 }
 
-function hotkeyToAccelerator(key: string): string | null {
+function hotkeyToAccelerator(key: string | undefined): string | null {
+  if (!key) return null;
   switch (key) {
     case "`":
       return "CommandOrControl+`";

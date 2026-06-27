@@ -53,7 +53,10 @@ export class Stt {
   }
 
   stop(): void {
-    void this.vad?.pause();
+    // destroy() (not pause()) releases the underlying getUserMedia MediaStream
+    // + audio context — pause() leaves the mic open, which leaks across the
+    // notch window's frequent recreates and pins the OS mic indicator on.
+    void this.vad?.destroy();
     this.vad = null;
   }
 }

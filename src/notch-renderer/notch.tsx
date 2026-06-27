@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
-import { Stt, Tts, VoiceController, VoiceState } from "./voice";
+// Type-only — the runtime voice modules (onnxruntime-web, ~MBs) are imported
+// LAZILY on first voice use so the frequently-recreated notch window doesn't
+// pay that cost when voice is unused.
+import type { Stt, Tts, VoiceController, VoiceState } from "./voice";
 
 declare global {
   interface Window {
@@ -242,28 +245,44 @@ function MascotApp() {
     );
 
     // ── Voice (push-to-talk): toggle via hotkey, speak replies, barge-in ──
-    const tts = new Tts();
-    const stt = new Stt();
+    // The STT stack (transformers/onnxruntime-web) is heavy, so build it lazily
+    // on first voice use — keeps every mascot window recreate cheap when voice
+    // is unused.
     let voiceController: VoiceController | null = null;
-    voiceController = new VoiceController({
-      stt,
-      tts: {
-        speak: (t: string) =>
-          tts.speak(t, () => voiceController?.onSpeakDone()),
-        cancel: () => tts.cancel(),
-      },
-      send: (t: string) => window.foxy.voiceUtterance(t),
-      setState: (s: VoiceState) => setVoiceState(s),
+    let voiceStt: Stt | null = null;
+    let voiceTts: Tts | null = null;
+    let voiceLoading: Promise<VoiceController> | null = null;
+    const ensureVoice = (): Promise<VoiceController> => {
+      if (!voiceLoading) {
+        voiceLoading = import("./voice").then(
+          ({ Stt, Tts, VoiceController }) => {
+            voiceTts = new Tts();
+            voiceStt = new Stt();
+            voiceController = new VoiceController({
+              stt: voiceStt,
+              tts: {
+                speak: (t: string) =>
+                  voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
+                cancel: () => voiceTts!.cancel(),
+              },
+              send: (t: string) => window.foxy.voiceUtterance(t),
+              setState: (s: VoiceState) => setVoiceState(s),
+            });
+            return voiceController;
+          },
+        );
+      }
+      return voiceLoading;
+    };
+    const unsubVToggle = window.foxy.onVoiceToggle(() => {
+      void ensureVoice().then((c) => c.toggle());
     });
-    const unsubVToggle = window.foxy.onVoiceToggle(() =>
-      voiceController?.toggle(),
-    );
-    const unsubVSpeak = window.foxy.onVoiceSpeak((t: string) =>
-      voiceController?.onSpeak(t),
-    );
-    const unsubVStop = window.foxy.onVoiceStopSpeaking(() =>
-      voiceController?.onStopSpeaking(),
-    );
+    const unsubVSpeak = window.foxy.onVoiceSpeak((t: string) => {
+      void ensureVoice().then((c) => c.onSpeak(t));
+    });
+    const unsubVStop = window.foxy.onVoiceStopSpeaking(() => {
+      void ensureVoice().then((c) => c.onStopSpeaking());
+    });
 
     return () => {
       unsubMascot();
@@ -276,8 +295,8 @@ function MascotApp() {
       unsubVToggle();
       unsubVSpeak();
       unsubVStop();
-      stt.stop();
-      tts.cancel();
+      voiceStt?.stop();
+      voiceTts?.cancel();
     };
   }, []);
 

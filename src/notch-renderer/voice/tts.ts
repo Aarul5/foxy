@@ -6,6 +6,20 @@ import { toSpeakable } from "./markdown";
 export class Tts {
   private picked: SpeechSynthesisVoice | null = null;
 
+  constructor() {
+    // The voice list can populate asynchronously (voiceschanged) — warm the
+    // pick once it's ready so the first utterance isn't stuck on the fallback.
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.addEventListener(
+        "voiceschanged",
+        () => {
+          this.picked = this.picked ?? this.pickVoice();
+        },
+        { once: true },
+      );
+    }
+  }
+
   private pickVoice(): SpeechSynthesisVoice | null {
     const voices = window.speechSynthesis.getVoices();
     if (!voices.length) return null;

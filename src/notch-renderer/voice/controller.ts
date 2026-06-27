@@ -46,12 +46,18 @@ export class VoiceController {
     } else {
       this.deps.stt.stop();
       this.deps.tts.cancel();
+      // If a turn is in flight (the brain is running in main), abort it. The
+      // renderer isn't listening during "thinking", so send the spoken "stop"
+      // intent the core router already handles (→ brain.abort()).
+      if (this.state === "thinking") this.deps.send("stop");
       this.set("idle");
     }
   }
 
-  /** The core's reply arrived → speak it. */
+  /** The core's reply arrived → speak it. Ignore a reply that lands after the
+   *  user already cancelled the turn (state back to idle). */
   onSpeak(text: string): void {
+    if (this.state === "idle") return;
     this.set("speaking");
     this.deps.tts.speak(text);
   }
