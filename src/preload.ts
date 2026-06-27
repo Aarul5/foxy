@@ -148,4 +148,24 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.INTERACTION_RESOLVE, id, choiceId),
   getActiveInteraction: () => ipcRenderer.invoke(IPC.INTERACTION_GET_ACTIVE),
   testPrepAlert: () => ipcRenderer.invoke(IPC.AGENT_TEST_PREP_ALERT),
+
+  // ─── Voice ─────────────────────────────────────────────────────────────────
+  voiceUtterance: (text: string) => ipcRenderer.send(IPC.VOICE_UTTERANCE, text),
+  voiceSetEnabled: (enabled: boolean) =>
+    ipcRenderer.send(IPC.VOICE_SET_ENABLED, enabled),
+  onVoiceSpeak: (fn: (text: string) => void) => {
+    const handler = (_e: any, text: string) => fn(text);
+    ipcRenderer.on(IPC.VOICE_SPEAK, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_SPEAK, handler);
+  },
+  onVoiceStopSpeaking: (fn: () => void) => {
+    const handler = () => fn();
+    ipcRenderer.on(IPC.VOICE_STOP_SPEAKING, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_STOP_SPEAKING, handler);
+  },
+  onVoiceToggle: (fn: () => void) => {
+    const handler = () => fn();
+    ipcRenderer.on(IPC.VOICE_TOGGLE, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_TOGGLE, handler);
+  },
 });
