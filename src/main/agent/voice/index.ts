@@ -1,0 +1,7 @@
+// Foxy Agent — voice core public API.
+export { VoiceSession } from "./voice-session";
+export type { VoiceSessionDeps } from "./voice-session";
+export { VoiceBrain, buildVoiceArgs } from "./brain";
+export type { VoiceReply, VoiceBrainOpts, VoiceArgsOpts } from "./brain";
+export { routeUtterance } from "./router";
+export type { RouterCtx, RouterDecision } from "./router";
