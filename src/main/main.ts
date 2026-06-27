@@ -193,6 +193,12 @@ app.whenReady().then(() => {
     bounds: mascot.getBounds(),
   });
 
+  // Dev: open the notch's DevTools (detached) so the renderer console is
+  // visible — useful for watching the voice loop (model download, WASM, errors).
+  if (isDev) {
+    mascot.webContents.openDevTools({ mode: "detach" });
+  }
+
   // System tray
   createTray();
   audit.tray("Tray created");

@@ -101,6 +101,18 @@ function ConnectorsTab() {
   const [configLoaded, setConfigLoaded] = useState(false);
   const [autoSync, setAutoSync] = useState(false);
   const [syncInterval, setSyncInterval] = useState(30);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+
+  useEffect(() => {
+    window.foxy
+      ?.getSettings()
+      .then((s: any) => setVoiceEnabled(s?.voiceEnabled ?? false));
+  }, []);
+
+  const toggleVoice = (next: boolean) => {
+    setVoiceEnabled(next);
+    window.foxy.voiceSetEnabled(next);
+  };
 
   const load = useCallback(async () => {
     const l: ConnectorStatus[] = await window.foxy.connectorList();
@@ -341,7 +353,26 @@ function ConnectorsTab() {
 
       <div className="card">
         <div className="card-title">Developer</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={voiceEnabled}
+            onChange={(e) => toggleVoice(e.target.checked)}
+          />
+          Voice assistant (push-to-talk)
+        </label>
         <div className="card-hint">
+          When on, press <strong>Ctrl+Shift+V</strong> to talk to Foxy. Replies
+          are spoken. First use downloads the speech model once.
+        </div>
+        <div
+          className="card-hint"
+          style={{
+            marginTop: 10,
+            borderTop: "1px solid #2d3148",
+            paddingTop: 10,
+          }}
+        >
           Preview the meeting-prep alert flow (before → after) on the mascot,
           without a real meeting.
         </div>
