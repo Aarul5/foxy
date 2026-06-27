@@ -45,7 +45,17 @@ export interface VoiceBrainOpts {
 
 /** One conversational turn on the subscription CLI, with session continuity. */
 export class VoiceBrain {
+  private child: ReturnType<typeof spawn> | null = null;
+
   constructor(private readonly opts: VoiceBrainOpts) {}
+
+  /** Kill the in-flight turn (barge-in). The pending ask() rejects. */
+  abort(): void {
+    if (this.child) {
+      this.child.kill();
+      this.child = null;
+    }
+  }
 
   ask(prompt: string, sessionId?: string): Promise<VoiceReply> {
     const command = this.opts.command ?? "claude";
@@ -63,6 +73,7 @@ export class VoiceBrain {
         shell: process.platform === "win32",
         windowsHide: true,
       });
+      this.child = child;
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {
@@ -73,10 +84,12 @@ export class VoiceBrain {
       child.stderr.on("data", (d) => (stderr += d.toString()));
       child.on("error", (err) => {
         clearTimeout(timer);
+        this.child = null;
         reject(err);
       });
       child.on("close", (code) => {
         clearTimeout(timer);
+        this.child = null;
         if (code !== 0) {
           reject(
             new Error(

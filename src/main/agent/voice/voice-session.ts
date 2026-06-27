@@ -19,6 +19,8 @@ export interface VoiceSessionDeps {
       text: string,
       sessionId?: string,
     ) => Promise<{ text: string; sessionId?: string }>;
+    /** Kill an in-flight turn (barge-in). */
+    abort?: () => void;
   };
 }
 
@@ -28,6 +30,7 @@ export class VoiceSession implements InteractionChannel {
   readonly id = "voice";
   private active: InteractionRequest | null = null;
   private sessionId: string | undefined;
+  private aborting = false;
 
   constructor(private readonly deps: VoiceSessionDeps) {}
 
@@ -46,6 +49,8 @@ export class VoiceSession implements InteractionChannel {
     });
     switch (decision.kind) {
       case "stop":
+        this.aborting = true;
+        this.deps.brain.abort?.();
         this.deps.stopSpeaking();
         return;
       case "control":
@@ -64,9 +69,17 @@ export class VoiceSession implements InteractionChannel {
         return;
       }
       case "converse": {
-        const reply = await this.deps.brain.ask(text, this.sessionId);
-        if (reply.sessionId) this.sessionId = reply.sessionId;
-        this.deps.speak(reply.text);
+        this.aborting = false;
+        try {
+          const reply = await this.deps.brain.ask(text, this.sessionId);
+          if (reply.sessionId) this.sessionId = reply.sessionId;
+          this.deps.speak(reply.text);
+        } catch {
+          // Aborted (barge-in) → stay silent; a real failure → brief apology.
+          if (!this.aborting) {
+            this.deps.speak("Sorry, I had trouble with that.");
+          }
+        }
         return;
       }
     }

@@ -401,22 +401,35 @@ app.whenReady().then(() => {
 
     const voiceDir = path.join(app.getPath("userData"), "voice");
     if (!fs.existsSync(voiceDir)) fs.mkdirSync(voiceDir, { recursive: true });
+    // From dist/main/main/main.js, the bundled MCP server is at dist/voice-mcp/.
     const serverJsPath = path.join(
       __dirname,
-      "..",
       "..",
       "..",
       "voice-mcp",
       "server.cjs",
     );
     const mcpConfigPath = path.join(voiceDir, "mcp-config.json");
-    fs.writeFileSync(
-      mcpConfigPath,
-      JSON.stringify(
-        buildVoiceMcpConfig(hookHttpServer.getPort(), voiceToken, serverJsPath),
-      ),
-      "utf-8",
-    );
+    // Write the config LAZILY (first turn). The hook server's real port isn't
+    // bound yet at startup (initHookSystem is async, not awaited), so calling
+    // getPort() here would capture the stale default. By the first voice turn
+    // the server has long since bound.
+    let voiceConfigWritten = false;
+    const ensureVoiceConfig = () => {
+      if (voiceConfigWritten) return;
+      fs.writeFileSync(
+        mcpConfigPath,
+        JSON.stringify(
+          buildVoiceMcpConfig(
+            hookHttpServer.getPort(),
+            voiceToken,
+            serverJsPath,
+          ),
+        ),
+        "utf-8",
+      );
+      voiceConfigWritten = true;
+    };
 
     const FOXY_TOOLS = [
       "mcp__foxy__meetings_today",
@@ -448,13 +461,23 @@ app.whenReady().then(() => {
       },
       resolve: (id: string, choiceId: string) =>
         interactionBroker.resolve(id, choiceId),
-      brain: { ask: (text: string, sid?: string) => voiceBrain.ask(text, sid) },
+      brain: {
+        ask: (text: string, sid?: string) => {
+          ensureVoiceConfig();
+          return voiceBrain.ask(text, sid);
+        },
+        abort: () => voiceBrain.abort(),
+      },
     });
 
+    let unregisterVoice: (() => void) | null = null;
     const applyVoiceEnabled = () => {
       const enabled = settingsManager.get("voiceEnabled") ?? false;
       if (enabled && !interactionBroker.hasChannel("voice")) {
-        interactionBroker.registerChannel(voiceSession);
+        unregisterVoice = interactionBroker.registerChannel(voiceSession);
+      } else if (!enabled && interactionBroker.hasChannel("voice")) {
+        unregisterVoice?.();
+        unregisterVoice = null;
       }
     };
     applyVoiceEnabled();
