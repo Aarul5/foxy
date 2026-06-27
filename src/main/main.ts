@@ -1,4 +1,4 @@
-import { app, powerMonitor, ipcMain } from "electron";
+import { app, powerMonitor, ipcMain, session } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -112,6 +112,12 @@ app.whenReady().then(() => {
     windowId: mascot.id,
     bounds: mascot.getBounds(),
     isVisible: mascot.isVisible(),
+  });
+
+  // Allow the renderer to capture the microphone (push-to-talk). Scope to media
+  // only; everything else stays denied.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+    cb(permission === "media");
   });
 
   // Pipe ALL renderer console messages to audit log

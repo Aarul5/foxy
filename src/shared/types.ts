@@ -273,6 +273,8 @@ export interface AppSettings {
   showNotch: boolean;
   integrations: Record<string, CliIntegrationStatus>;
   globalHotkey: string;
+  voiceEnabled: boolean;
+  voiceHotkey: string;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -309,6 +311,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showNotch: true,
   integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
+  voiceEnabled: false,
+  voiceHotkey: "Shift+V",
   httpPort: 49152,
   overlaySize: "XS",
   activeMascot: "default",

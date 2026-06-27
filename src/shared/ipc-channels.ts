@@ -35,6 +35,14 @@ export const IPC = {
   INTERACTION_GET_ACTIVE: "interaction:get-active", // renderer → main (re-hydrate after window recreate)
   AGENT_TEST_PREP_ALERT: "agent:test-prep-alert", // renderer → main (mockup before/after flow)
 
+  // ─── Voice (push-to-talk assistant) ───────────────────────────────────────
+  VOICE_SET_ENABLED: "voice:set-enabled", // renderer → main (toggle the feature)
+  VOICE_TOGGLE: "voice:toggle", // renderer → main (start/stop a capture turn)
+  VOICE_STATE: "voice:state", // main → renderer (idle/listening/thinking/speaking)
+  VOICE_UTTERANCE: "voice:utterance", // renderer → main (final transcript text)
+  VOICE_SPEAK: "voice:speak", // main → renderer (text for TTS)
+  VOICE_STOP_SPEAKING: "voice:stop-speaking", // main → renderer (barge-in cancel)
+
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",
   WINDOW_SET_BUBBLE_EXPANDED: "window:set-bubble-expanded",
