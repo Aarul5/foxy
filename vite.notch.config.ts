@@ -27,5 +27,6 @@ export default defineConfig({
     // Force fresh pre-bundle of React on each dev server start
     force: false,
     include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+    exclude: ["@huggingface/transformers", "@ricky0123/vad-web"],
   },
 });

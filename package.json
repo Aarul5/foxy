@@ -63,7 +63,9 @@
     }
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@ricky0123/vad-web": "^0.0.30",
     "better-sqlite3": "^11.10.0"
   }
 }
