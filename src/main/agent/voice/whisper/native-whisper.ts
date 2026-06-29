@@ -1,0 +1,115 @@
+import { spawn, ChildProcess } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+
+const log = (...a: unknown[]) => console.log("[VOICE:whisper]", ...a);
+
+export interface NativeWhisperOpts {
+  /** Python executable; default "python". */
+  python?: string;
+  /** Absolute path to transcribe_server.py. */
+  scriptPath: string;
+  /** faster-whisper model name; default "base.en" (English). */
+  model?: string;
+  cwd?: string;
+}
+
+/**
+ * Persistent faster-whisper transcription worker (spawned Python). The model is
+ * loaded ONCE in the child (~6s) and kept warm; transcribe() writes the PCM to a
+ * temp file and round-trips a single line over the worker's stdio. One request
+ * in flight at a time (voice is sequential). On-device — audio never leaves.
+ */
+export class NativeWhisper {
+  private child: ChildProcess | null = null;
+  private ready: Promise<void> | null = null;
+  private queue: Array<(line: string) => void> = [];
+  private buf = "";
+
+  constructor(private readonly opts: NativeWhisperOpts) {}
+
+  /** Spawn + wait for READY (lazily, once). */
+  private ensure(): Promise<void> {
+    if (this.ready) return this.ready;
+    this.ready = new Promise<void>((resolve, reject) => {
+      const py = this.opts.python ?? "python";
+      const model = this.opts.model ?? "base.en";
+      log("spawning worker:", py, this.opts.scriptPath, model);
+      const child = spawn(py, [this.opts.scriptPath, model], {
+        cwd: this.opts.cwd,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+          PYTHONIOENCODING: "utf-8",
+        },
+      });
+      this.child = child;
+      let started = false;
+      child.stdout?.on("data", (d: Buffer) => {
+        this.buf += d.toString("utf-8");
+        let nl: number;
+        while ((nl = this.buf.indexOf("\n")) >= 0) {
+          const line = this.buf.slice(0, nl).replace(/\r$/, "");
+          this.buf = this.buf.slice(nl + 1);
+          if (!started && line === "READY") {
+            started = true;
+            log("worker ready");
+            resolve();
+            continue;
+          }
+          const cb = this.queue.shift();
+          if (cb) cb(line);
+        }
+      });
+      child.stderr?.on("data", (d: Buffer) =>
+        log("worker stderr:", d.toString().trim().slice(0, 200)),
+      );
+      child.on("error", (e) => {
+        log("spawn error:", e);
+        if (!started) reject(e);
+      });
+      child.on("close", (code) => {
+        log("worker exited", code);
+        this.child = null;
+        this.ready = null;
+        if (!started)
+          reject(new Error(`whisper worker exited (${code}) before READY`));
+      });
+    });
+    return this.ready;
+  }
+
+  /** Transcribe 16kHz mono float32 PCM → text (may be empty). */
+  async transcribe(pcm: Float32Array): Promise<string> {
+    await this.ensure();
+    if (!this.child?.stdin) throw new Error("whisper worker not running");
+    const tmp = path.join(
+      os.tmpdir(),
+      `foxy-voice-${process.pid}-${Date.now()}.f32`,
+    );
+    fs.writeFileSync(
+      tmp,
+      Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength),
+    );
+    const line = await new Promise<string>((resolve) => {
+      this.queue.push(resolve);
+      this.child!.stdin!.write(tmp + "\n");
+    });
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* best effort */
+    }
+    if (line.startsWith("OK\t")) return line.slice(3);
+    if (line === "OK") return "";
+    throw new Error(line.replace(/^ERR\t?/, ""));
+  }
+
+  dispose(): void {
+    this.child?.kill();
+    this.child = null;
+    this.ready = null;
+  }
+}

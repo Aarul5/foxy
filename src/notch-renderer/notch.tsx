@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 // Type-only — the runtime voice modules (onnxruntime-web, ~MBs) are imported
 // LAZILY on first voice use so the frequently-recreated notch window doesn't
 // pay that cost when voice is unused.
-import type { Stt, Tts, VoiceController, VoiceState } from "./voice";
+import type { Tts, VoiceController, VoiceState } from "./voice";
 
 declare global {
   interface Window {
@@ -244,28 +244,27 @@ function MascotApp() {
       setAgentInteraction((cur) => (cur && cur.id === id ? null : cur)),
     );
 
-    // ── Voice (push-to-talk): toggle via hotkey, speak replies, barge-in ──
-    // The STT stack (transformers/onnxruntime-web) is heavy, so build it lazily
-    // on first voice use — keeps every mascot window recreate cheap when voice
-    // is unused.
+    // ── Voice (push-to-talk): tap the hotkey to record, tap again to send.
+    // Transcription happens natively in main; the renderer only records + speaks.
+    // Built lazily on first use so the frequent window recreates stay cheap. ──
     let voiceController: VoiceController | null = null;
-    let voiceStt: Stt | null = null;
     let voiceTts: Tts | null = null;
     let voiceLoading: Promise<VoiceController> | null = null;
     const ensureVoice = (): Promise<VoiceController> => {
       if (!voiceLoading) {
         voiceLoading = import("./voice").then(
-          ({ Stt, Tts, VoiceController }) => {
+          ({ Recorder, Tts, VoiceController }) => {
             voiceTts = new Tts();
-            voiceStt = new Stt();
+            const recorder = new Recorder();
             voiceController = new VoiceController({
-              stt: voiceStt,
+              recorder,
               tts: {
                 speak: (t: string) =>
                   voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
                 cancel: () => voiceTts!.cancel(),
               },
-              send: (t: string) => window.foxy.voiceUtterance(t),
+              sendAudio: (pcm: Float32Array) => window.foxy.voiceAudio(pcm),
+              abort: () => window.foxy.voiceAbort(),
               setState: (s: VoiceState) => setVoiceState(s),
             });
             return voiceController;
@@ -295,7 +294,6 @@ function MascotApp() {
       unsubVToggle();
       unsubVSpeak();
       unsubVStop();
-      voiceStt?.stop();
       voiceTts?.cancel();
     };
   }, []);

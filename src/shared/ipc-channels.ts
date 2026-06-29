@@ -37,11 +37,13 @@ export const IPC = {
 
   // ─── Voice (push-to-talk assistant) ───────────────────────────────────────
   VOICE_SET_ENABLED: "voice:set-enabled", // renderer → main (toggle the feature)
-  VOICE_TOGGLE: "voice:toggle", // renderer → main (start/stop a capture turn)
-  VOICE_STATE: "voice:state", // main → renderer (idle/listening/thinking/speaking)
-  VOICE_UTTERANCE: "voice:utterance", // renderer → main (final transcript text)
+  VOICE_TOGGLE: "voice:toggle", // main → renderer (hotkey → start/stop a capture turn)
+  VOICE_STATE: "voice:state", // main → renderer (idle/recording/thinking/speaking)
+  VOICE_AUDIO: "voice:audio", // renderer → main (captured 16kHz mono float32 PCM)
+  VOICE_UTTERANCE: "voice:utterance", // renderer → main (text drive, optional)
+  VOICE_ABORT: "voice:abort", // renderer → main (barge-in: abort in-flight turn)
   VOICE_SPEAK: "voice:speak", // main → renderer (text for TTS)
-  VOICE_STOP_SPEAKING: "voice:stop-speaking", // main → renderer (barge-in cancel)
+  VOICE_STOP_SPEAKING: "voice:stop-speaking", // main → renderer (turn over / barge-in)
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

@@ -1,27 +1,21 @@
 const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
-export type VoiceState =
-  "idle" | "loading" | "listening" | "transcribing" | "thinking" | "speaking";
+export type VoiceState = "idle" | "recording" | "thinking" | "speaking";
 
 export interface VoiceControllerDeps {
-  stt: {
-    start: (cb: {
-      onReady: () => void;
-      onSpeechStart: () => void;
-      onTranscribing: () => void;
-      onTranscript: (text: string) => void;
-      onError: (e: unknown) => void;
-    }) => Promise<void>;
-    stop: () => void;
-  };
+  recorder: { start: () => Promise<void>; stop: () => Float32Array };
   tts: { speak: (text: string) => void; cancel: () => void };
-  send: (text: string) => void; // → VOICE_UTTERANCE
-  setState: (state: VoiceState) => void; // → UI / VOICE_STATE
+  /** Send captured PCM to main for native transcription → routing. */
+  sendAudio: (pcm: Float32Array) => void;
+  /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
+  abort: () => void;
+  setState: (state: VoiceState) => void;
 }
 
-/** Renderer push-to-talk state machine. DOM-free (stt/tts injected) → testable.
- *  States surface to the mascot status: loading → listening → transcribing →
- *  thinking → speaking → idle. */
+/** Renderer push-to-talk state machine: tap to record, tap to send. The audio
+ *  is transcribed + answered by main; this drives the mic + TTS + status.
+ *  States: idle → recording → thinking → speaking → idle. DOM-free (deps
+ *  injected) → testable. */
 export class VoiceController {
   private state: VoiceState = "idle";
   constructor(private readonly deps: VoiceControllerDeps) {}
@@ -35,65 +29,49 @@ export class VoiceController {
     this.deps.setState(s);
   }
 
-  /** Tap: idle → start listening; anything else → cancel + idle. */
+  /** Tap: idle → record; recording → stop + send; otherwise → cancel. */
   toggle(): void {
     if (this.state === "idle") {
-      log("toggle → starting");
-      this.set("loading"); // mic + model warming up
-      void this.deps.stt.start({
-        onReady: () => {
-          if (this.state === "loading") this.set("listening");
-        },
-        onSpeechStart: () => {},
-        onTranscribing: () => {
-          if (this.state === "listening") this.set("transcribing");
-        },
-        onTranscript: (text) => {
-          if (this.state === "idle") {
-            log("transcript arrived after cancel — ignoring");
-            return;
-          }
-          this.deps.stt.stop();
-          this.set("thinking");
-          log("→ sending to core:", text);
-          this.deps.send(text);
-        },
-        onError: (e) => {
-          log("stt error → idle:", e);
-          this.deps.stt.stop();
-          this.set("idle");
-        },
+      this.set("recording");
+      void this.deps.recorder.start().catch((e) => {
+        log("recorder start failed → idle:", e);
+        this.set("idle");
       });
+    } else if (this.state === "recording") {
+      const pcm = this.deps.recorder.stop();
+      if (pcm.length === 0) {
+        log("no audio captured → idle");
+        this.set("idle");
+        return;
+      }
+      this.set("thinking");
+      log("→ sending", pcm.length, "samples to main");
+      this.deps.sendAudio(pcm);
     } else {
+      // thinking/speaking → cancel
       log("toggle → cancel (was", this.state + ")");
-      this.deps.stt.stop();
       this.deps.tts.cancel();
-      // If the brain is running in main, abort it — the renderer isn't
-      // listening during "thinking", so send the spoken "stop" intent the core
-      // router already handles (→ brain.abort()).
-      if (this.state === "thinking") this.deps.send("stop");
+      if (this.state === "thinking") this.deps.abort();
       this.set("idle");
     }
   }
 
-  /** The core's reply arrived → speak it. Ignore a reply that lands after the
-   *  user already cancelled the turn (state back to idle). */
+  /** Main's spoken reply arrived. Ignore one that lands after a cancel. */
   onSpeak(text: string): void {
     if (this.state === "idle") {
-      log("reply arrived after cancel — not speaking");
+      log("reply after cancel — not speaking");
       return;
     }
-    log("speaking reply");
     this.set("speaking");
     this.deps.tts.speak(text);
   }
-  /** TTS finished (renderer wires this to the utterance 'end' event). */
+  /** TTS finished (wired to the utterance 'end' event). */
   onSpeakDone(): void {
     if (this.state === "speaking") this.set("idle");
   }
-  /** Barge-in from the core. */
+  /** Main says the turn is over with nothing (more) to speak, or barge-in. */
   onStopSpeaking(): void {
-    log("barge-in from core");
+    log("stop/idle from main");
     this.deps.tts.cancel();
     this.set("idle");
   }

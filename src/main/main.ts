@@ -448,6 +448,19 @@ app.whenReady().then(() => {
       "Use the available tools to ground answers in real data (meetings, prep, Slack, Notion, ADO). " +
       "If the answer is a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
 
+    // Native on-device STT: a persistent Python faster-whisper worker (model
+    // loaded once). The renderer records audio; main transcribes here.
+    const { NativeWhisper } = require("./agent/voice/whisper/native-whisper");
+    const whisperScript = path.resolve(
+      __dirname,
+      "../../../src/main/agent/voice/whisper/transcribe_server.py",
+    );
+    const nativeWhisper = new NativeWhisper({
+      scriptPath: whisperScript,
+      model: "base.en", // English; swap to "base" for multilingual input
+      cwd: voiceDir,
+    });
+
     const voiceBrain = new VoiceBrain({
       cwd: voiceDir,
       model: "sonnet",
@@ -516,6 +529,42 @@ app.whenReady().then(() => {
     ipcMain.on(IPC.VOICE_SET_ENABLED, (_e: unknown, enabled: boolean) => {
       console.log("[VOICE] voiceEnabled set to", enabled);
       settingsManager.set("voiceEnabled", !!enabled);
+    });
+
+    // Renderer captured audio → transcribe natively → route through the brain.
+    ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
+      const pcm =
+        data instanceof Float32Array
+          ? data
+          : ArrayBuffer.isView(data)
+            ? new Float32Array(
+                (data as ArrayBufferView).buffer,
+                (data as ArrayBufferView).byteOffset,
+                Math.floor((data as ArrayBufferView).byteLength / 4),
+              )
+            : new Float32Array(data as ArrayBuffer);
+      console.log(
+        `[VOICE] audio received: ${pcm.length} samples (${(pcm.length / 16000).toFixed(1)}s) — transcribing`,
+      );
+      try {
+        const text = (await nativeWhisper.transcribe(pcm)).trim();
+        console.log("[VOICE] transcript:", JSON.stringify(text));
+        if (!text) {
+          notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null); // nothing heard → idle
+          return;
+        }
+        await voiceSession.handleUtterance(text);
+      } catch (e) {
+        console.log("[VOICE] transcribe/handle failed:", String(e));
+        notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+      }
+    });
+
+    // Barge-in: abort an in-flight brain turn and return the renderer to idle.
+    ipcMain.on(IPC.VOICE_ABORT, () => {
+      console.log("[VOICE] abort (barge-in)");
+      voiceBrain.abort();
+      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
     });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });

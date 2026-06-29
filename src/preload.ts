@@ -151,6 +151,10 @@ contextBridge.exposeInMainWorld("foxy", {
 
   // ─── Voice ─────────────────────────────────────────────────────────────────
   voiceUtterance: (text: string) => ipcRenderer.send(IPC.VOICE_UTTERANCE, text),
+  // Send the captured PCM as a transferable ArrayBuffer (main reconstructs it).
+  voiceAudio: (pcm: Float32Array) =>
+    ipcRenderer.send(IPC.VOICE_AUDIO, pcm.buffer),
+  voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voiceSetEnabled: (enabled: boolean) =>
     ipcRenderer.send(IPC.VOICE_SET_ENABLED, enabled),
   onVoiceSpeak: (fn: (text: string) => void) => {

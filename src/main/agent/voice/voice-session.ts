@@ -66,6 +66,9 @@ export class VoiceSession implements InteractionChannel {
         const id = decision.id;
         this.active = null;
         this.deps.resolve(id, decision.choiceId);
+        // No spoken reply for an alert answer — tell the channel the turn is
+        // over so a voice client returns to idle.
+        this.deps.stopSpeaking();
         return;
       }
       case "converse": {
