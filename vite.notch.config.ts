@@ -69,14 +69,19 @@ export default defineConfig({
   assetsInclude: ["**/*.onnx"],
   optimizeDeps: {
     force: false,
-    include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
-    // Keep ORT + the voice libs OUT of pre-bundling: pre-bundling rewrites ORT's
-    // wasm .mjs import into .vite/deps (404). stt.ts uses a namespace import so
-    // vad-web's CJS named export still resolves while excluded.
-    exclude: [
-      "onnxruntime-web",
+    // PRE-BUNDLE vad-web: it's CJS, so serving it raw (excluded) throws
+    // "exports is not defined" in the browser; pre-bundling converts it to ESM.
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-runtime",
       "@ricky0123/vad-web",
-      "@huggingface/transformers",
     ],
+    // EXTERNALIZE onnxruntime-web so it is NOT inlined into vad-web's pre-bundled
+    // chunk — that inlining rewrote ORT's wasm .mjs import into .vite/deps (404).
+    // Excluded, ORT loads its .mjs/.wasm from ort.env.wasm.wasmPaths (=/ort).
+    // transformers is ESM with its own ORT worker URLs → also excluded.
+    exclude: ["onnxruntime-web", "@huggingface/transformers"],
   },
 });
