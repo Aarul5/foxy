@@ -14,10 +14,24 @@ const norm = (t: string) =>
 const has = (t: string, words: string[]) =>
   words.some((w) => t.includes(` ${w} `));
 
-/** Barge-in / abort. */
+/** Barge-in / abort — only when the WHOLE utterance is a stop command, so a
+ *  normal query that merely contains "stop"/"cancel" isn't cancelled. */
 export function matchStop(text: string): boolean {
-  const t = norm(text);
-  return has(t, ["stop", "cancel", "nevermind"]) || t.includes(" never mind ");
+  const t = norm(text).trim();
+  const EXACT = [
+    "stop",
+    "cancel",
+    "nevermind",
+    "never mind",
+    "stop it",
+    "cancel that",
+    "shut up",
+    "be quiet",
+  ];
+  if (EXACT.includes(t)) return true;
+  // also a ≤2-word utterance that starts with stop/cancel (e.g. "stop now")
+  const words = t.split(" ").filter(Boolean);
+  return words.length <= 2 && (words[0] === "stop" || words[0] === "cancel");
 }
 
 /** Map an utterance to a permission-bubble verb, or null. */
