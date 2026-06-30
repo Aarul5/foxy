@@ -5,7 +5,19 @@
 **Goal:** Close the push-to-talk loop in the renderer: tap → capture mic → VAD auto-stop → Whisper (WASM) transcribe → send `VOICE_UTTERANCE` to the Plan-2 core; and speak the core's `VOICE_SPEAK` replies via local TTS (markdown-stripped), with barge-in. Mascot shows listening/thinking/speaking.
 **Architecture:** All on-device in the notch renderer (Vite). `@ricky0123/vad-web` (Silero) owns capture + auto-stop and hands 16 kHz Float32 to `@huggingface/transformers` Whisper. TTS is `speechSynthesis`. A `VoiceController` ties capture↔STT↔IPC↔TTS to a small state machine. Triggered by the `voiceHotkey` (main global-shortcut → `VOICE_TOGGLE`) or a mascot click.
 **Tech Stack:** Vite + React renderer, `@huggingface/transformers@4.2.0` (Whisper, WASM/ONNX — no native build), `@ricky0123/vad-web@0.0.30` (Silero VAD), Web Speech `speechSynthesis`. Plan-2 IPC (`VOICE_*`).
-**Status:** Tasks 1–7 complete + cross-task review fixes applied & verified (pure helpers + controller harness-verified; renderer wiring build + tsc clean; lazy-chunk split confirmed — main notch chunk ~161KB, voice JS/WASM lazy). Task 8 = live mic test + tuning (user — audio can't be driven headlessly).
+**Status:** ✅ COMPLETE — voice loop **live-verified end-to-end** (tap → record → native transcribe → claude+MCP grounded answer → spoken reply).
+
+> **PIVOT (after live testing):** the original in-renderer WASM STT below (vad-web
+>
+> - Transformers.js + onnxruntime-web under Vite) failed three distinct
+>   structural ways and was **abandoned**. STT now runs **natively in the main
+>   process**: a persistent Python faster-whisper worker
+>   (`agent/voice/whisper/`), fed 16 kHz PCM captured by a dependency-free
+>   renderer `Recorder` (tap-to-toggle) over `VOICE_AUDIO`. The
+>   markdown-strip/TTS/controller/IPC scaffolding from Tasks 1–6 was kept; the
+>   `stt.ts`/vad-web/transformers parts were removed. See commits
+>   `cdf8d72` (pivot) + `2a8c7ae` (matchStop fix). The sections below are the
+>   superseded WASM design, kept for history.
 
 Series: Plan 1 (done) → Plan 2 (done) → Plan 3 (this). Spec: [../2026-06-26-voice-agent-design.md](../2026-06-26-voice-agent-design.md).
 
