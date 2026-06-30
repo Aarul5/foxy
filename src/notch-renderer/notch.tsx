@@ -261,6 +261,11 @@ function MascotApp() {
               tts: {
                 speak: (t: string) =>
                   voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
+                playAudio: (
+                  bytes: Uint8Array,
+                  mime: string,
+                  onEnd?: () => void,
+                ) => voiceTts!.playAudio(bytes, mime, onEnd),
                 cancel: () => voiceTts!.cancel(),
               },
               sendAudio: (pcm: Float32Array) => window.foxy.voiceAudio(pcm),
@@ -282,6 +287,11 @@ function MascotApp() {
     const unsubVStop = window.foxy.onVoiceStopSpeaking(() => {
       void ensureVoice().then((c) => c.onStopSpeaking());
     });
+    const unsubVPlay = window.foxy.onVoicePlayAudio(
+      (d: { bytes: Uint8Array; mime: string }) => {
+        void ensureVoice().then((c) => c.onPlayAudio(d.bytes, d.mime));
+      },
+    );
 
     return () => {
       unsubMascot();
@@ -294,6 +304,7 @@ function MascotApp() {
       unsubVToggle();
       unsubVSpeak();
       unsubVStop();
+      unsubVPlay();
       voiceTts?.cancel();
     };
   }, []);

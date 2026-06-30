@@ -5,6 +5,7 @@ import { toSpeakable } from "./markdown";
  *  tuning can refine to match the reply language). */
 export class Tts {
   private picked: SpeechSynthesisVoice | null = null;
+  private audio: HTMLAudioElement | null = null;
 
   constructor() {
     // The voice list can populate asynchronously (voiceschanged) — warm the
@@ -42,8 +43,37 @@ export class Tts {
     window.speechSynthesis.speak(u);
   }
 
+  /** Play pre-synthesized audio bytes (remote TTS). Replaces any current audio. */
+  playAudio(bytes: Uint8Array, mime: string, onEnd?: () => void): void {
+    this.cancel(); // stop local speech / prior clip
+    const blob = new Blob([bytes as BlobPart], { type: mime || "audio/mpeg" });
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    this.audio = audio;
+    const done = () => {
+      URL.revokeObjectURL(url);
+      if (this.audio === audio) this.audio = null;
+      onEnd?.();
+    };
+    audio.onended = done;
+    audio.onerror = () => {
+      console.log("[VOICE:tts] audio playback error");
+      done();
+    };
+    console.log(`[VOICE:tts] playing ${bytes.length}b ${mime}`);
+    void audio.play().catch((e) => {
+      console.log("[VOICE:tts] play() rejected:", e?.message);
+      done();
+    });
+  }
+
   cancel(): void {
     console.log("[VOICE:tts] cancel");
     window.speechSynthesis.cancel();
+    if (this.audio) {
+      this.audio.onended = null;
+      this.audio.pause();
+      this.audio = null;
+    }
   }
 }

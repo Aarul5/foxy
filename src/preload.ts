@@ -172,4 +172,17 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.VOICE_TOGGLE, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_TOGGLE, handler);
   },
+  onVoicePlayAudio: (
+    fn: (data: { bytes: Uint8Array; mime: string }) => void,
+  ) => {
+    const handler = (_e: any, data: { bytes: Uint8Array; mime: string }) =>
+      fn(data);
+    ipcRenderer.on(IPC.VOICE_PLAY_AUDIO, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_PLAY_AUDIO, handler);
+  },
+  // Remote TTS config (Settings window)
+  voiceTtsTest: () => ipcRenderer.invoke(IPC.VOICE_TTS_TEST),
+  voiceTtsSetKey: (key: string) =>
+    ipcRenderer.invoke(IPC.VOICE_TTS_SET_KEY, key),
+  voiceTtsHasKey: () => ipcRenderer.invoke(IPC.VOICE_TTS_HAS_KEY),
 });

@@ -4,7 +4,11 @@ export type VoiceState = "idle" | "recording" | "thinking" | "speaking";
 
 export interface VoiceControllerDeps {
   recorder: { start: () => Promise<void>; stop: () => Float32Array };
-  tts: { speak: (text: string) => void; cancel: () => void };
+  tts: {
+    speak: (text: string) => void;
+    playAudio: (bytes: Uint8Array, mime: string, onEnd?: () => void) => void;
+    cancel: () => void;
+  };
   /** Send captured PCM to main for native transcription → routing. */
   sendAudio: (pcm: Float32Array) => void;
   /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
@@ -65,7 +69,16 @@ export class VoiceController {
     this.set("speaking");
     this.deps.tts.speak(text);
   }
-  /** TTS finished (wired to the utterance 'end' event). */
+  /** Main sent synthesized audio (remote TTS) → play it. */
+  onPlayAudio(bytes: Uint8Array, mime: string): void {
+    if (this.state === "idle") {
+      this.deps.tts.cancel();
+      return;
+    }
+    this.set("speaking");
+    this.deps.tts.playAudio(bytes, mime, () => this.onSpeakDone());
+  }
+  /** TTS finished (wired to the utterance 'end' / audio 'ended' event). */
   onSpeakDone(): void {
     if (this.state === "speaking") this.set("idle");
   }

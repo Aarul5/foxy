@@ -102,16 +102,39 @@ function ConnectorsTab() {
   const [autoSync, setAutoSync] = useState(false);
   const [syncInterval, setSyncInterval] = useState(30);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [ttsProvider, setTtsProvider] = useState<"local" | "remote">("local");
+  const [ttsUrl, setTtsUrl] = useState("");
+  const [ttsInstruct, setTtsInstruct] = useState("");
+  const [ttsKey, setTtsKey] = useState("");
+  const [ttsHasKey, setTtsHasKey] = useState(false);
+  const [ttsMsg, setTtsMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    window.foxy
-      ?.getSettings()
-      .then((s: any) => setVoiceEnabled(s?.voiceEnabled ?? false));
+    window.foxy?.getSettings().then((s: any) => {
+      setVoiceEnabled(s?.voiceEnabled ?? false);
+      setTtsProvider(s?.voiceTtsProvider ?? "local");
+      setTtsUrl(s?.voiceTtsUrl ?? "");
+      setTtsInstruct(s?.voiceTtsInstruct ?? "");
+    });
+    window.foxy?.voiceTtsHasKey().then((h: boolean) => setTtsHasKey(!!h));
   }, []);
 
   const toggleVoice = (next: boolean) => {
     setVoiceEnabled(next);
     window.foxy.voiceSetEnabled(next);
+  };
+
+  const saveTtsKey = async () => {
+    if (!ttsKey.trim()) return;
+    await window.foxy.voiceTtsSetKey(ttsKey.trim());
+    setTtsKey("");
+    setTtsHasKey(true);
+    setTtsMsg("API key saved.");
+  };
+  const testTts = async () => {
+    setTtsMsg("Testing…");
+    const r = await window.foxy.voiceTtsTest();
+    setTtsMsg(r.ok ? "✓ Connected — key valid." : `✗ ${r.error}`);
   };
 
   const load = useCallback(async () => {
@@ -382,6 +405,68 @@ function ConnectorsTab() {
         >
           Test prep alert (mockup)
         </button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Voice — speech (TTS)</div>
+        <label className="setting-row">
+          Engine
+          <select
+            value={ttsProvider}
+            onChange={(e) => {
+              const v = e.target.value as "local" | "remote";
+              setTtsProvider(v);
+              window.foxy.setSetting("voiceTtsProvider", v);
+            }}
+          >
+            <option value="local">Local (Windows voice)</option>
+            <option value="remote">Remote TTS API (neural)</option>
+          </select>
+        </label>
+        {ttsProvider === "remote" && (
+          <>
+            <div className="setting-row">
+              <label>Server URL</label>
+              <input
+                type="text"
+                value={ttsUrl}
+                placeholder="https://192.168.1.137:8000"
+                onChange={(e) => setTtsUrl(e.target.value)}
+                onBlur={() =>
+                  window.foxy.setSetting("voiceTtsUrl", ttsUrl.trim())
+                }
+              />
+            </div>
+            <div className="setting-row">
+              <label>Voice</label>
+              <input
+                type="text"
+                value={ttsInstruct}
+                placeholder="female, young adult, indian accent"
+                onChange={(e) => setTtsInstruct(e.target.value)}
+                onBlur={() =>
+                  window.foxy.setSetting("voiceTtsInstruct", ttsInstruct.trim())
+                }
+              />
+            </div>
+            <div className="setting-row">
+              <label>API key</label>
+              <input
+                type="password"
+                value={ttsKey}
+                placeholder={ttsHasKey ? "•••••• (saved)" : "Bearer key"}
+                onChange={(e) => setTtsKey(e.target.value)}
+              />
+              <button className="btn-secondary" onClick={saveTtsKey}>
+                Save key
+              </button>
+            </div>
+            <button className="btn-secondary" onClick={testTts}>
+              Test connection
+            </button>
+            {ttsMsg && <div className="card-hint">{ttsMsg}</div>}
+          </>
+        )}
       </div>
     </div>
   );

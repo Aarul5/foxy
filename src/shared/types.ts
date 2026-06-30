@@ -275,6 +275,14 @@ export interface AppSettings {
   globalHotkey: string;
   voiceEnabled: boolean;
   voiceHotkey: string;
+  /** TTS engine: "local" = Windows speechSynthesis, "remote" = the TTS API. */
+  voiceTtsProvider?: "local" | "remote";
+  /** Base URL of the remote TTS API (api-key auth). */
+  voiceTtsUrl?: string;
+  /** Voice persona for the remote TTS ("instruct" field). */
+  voiceTtsInstruct?: string;
+  /** Remote TTS output format. */
+  voiceTtsFormat?: "mp3" | "wav";
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -313,6 +321,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   globalHotkey: "`",
   voiceEnabled: false,
   voiceHotkey: "Shift+V",
+  voiceTtsProvider: "local",
+  voiceTtsUrl: "https://192.168.1.137:8000",
+  voiceTtsInstruct: "female, young adult, moderate pitch, indian accent",
+  voiceTtsFormat: "mp3",
   httpPort: 49152,
   overlaySize: "XS",
   activeMascot: "default",
