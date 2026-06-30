@@ -57,13 +57,13 @@ export class VoiceBrain {
     }
   }
 
-  ask(prompt: string, sessionId?: string): Promise<VoiceReply> {
+  ask(prompt: string, sessionId?: string, model?: string): Promise<VoiceReply> {
     const command = this.opts.command ?? "claude";
     const args = buildVoiceArgs({
       tools: this.opts.tools,
       mcpConfigPath: this.opts.mcpConfigPath,
       system: this.opts.system,
-      model: this.opts.model,
+      model: model ?? this.opts.model, // per-turn tier (haiku/sonnet) overrides default
       maxTurns: this.opts.maxTurns,
       sessionId,
     });

@@ -46,9 +46,6 @@ export const IPC = {
   VOICE_PLAY_AUDIO: "voice:play-audio", // main → renderer (synthesized audio bytes + mime)
   VOICE_STOP_SPEAKING: "voice:stop-speaking", // main → renderer (turn over / barge-in)
   VOICE_TEXT_QUERY: "voice:text-query", // renderer → main (type a command → reply text, optionally spoken)
-  VOICE_TTS_TEST: "voice:tts-test", // renderer → main (test the remote TTS key)
-  VOICE_TTS_SET_KEY: "voice:tts-set-key", // renderer → main (store the API key)
-  VOICE_TTS_HAS_KEY: "voice:tts-has-key", // renderer → main (is a key stored?)
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

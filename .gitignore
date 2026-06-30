@@ -5,3 +5,5 @@ release/
 .env
 .claude/
 .superpowers/
+# Kokoro TTS model (~311 MB) — regenerate with: npm run fetch-tts-model
+resources/kokoro-model/

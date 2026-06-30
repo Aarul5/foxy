@@ -190,9 +190,4 @@ contextBridge.exposeInMainWorld("foxy", {
   // Text-drive (voice replica): type a command → reply text, optionally spoken.
   voiceTextQuery: (text: string, speak: boolean) =>
     ipcRenderer.invoke(IPC.VOICE_TEXT_QUERY, text, speak),
-  // Remote TTS config (Settings window)
-  voiceTtsTest: () => ipcRenderer.invoke(IPC.VOICE_TTS_TEST),
-  voiceTtsSetKey: (key: string) =>
-    ipcRenderer.invoke(IPC.VOICE_TTS_SET_KEY, key),
-  voiceTtsHasKey: () => ipcRenderer.invoke(IPC.VOICE_TTS_HAS_KEY),
 });

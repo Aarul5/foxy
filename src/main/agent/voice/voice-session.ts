@@ -18,6 +18,7 @@ export interface VoiceSessionDeps {
     ask: (
       text: string,
       sessionId?: string,
+      model?: string,
     ) => Promise<{ text: string; sessionId?: string }>;
     /** Kill an in-flight turn (barge-in). */
     abort?: () => void;
@@ -74,7 +75,11 @@ export class VoiceSession implements InteractionChannel {
       case "converse": {
         this.aborting = false;
         try {
-          const reply = await this.deps.brain.ask(text, this.sessionId);
+          const reply = await this.deps.brain.ask(
+            text,
+            this.sessionId,
+            decision.model,
+          );
           if (reply.sessionId) this.sessionId = reply.sessionId;
           this.deps.speak(reply.text);
         } catch {

@@ -1,4 +1,11 @@
-import { matchStop, matchPermissionVerb, matchOption, Option } from "./intents";
+import {
+  matchStop,
+  matchPermissionVerb,
+  matchOption,
+  pickVoiceModel,
+  Option,
+  VoiceModel,
+} from "./intents";
 
 export interface RouterCtx {
   hasPendingPermission: boolean;
@@ -8,7 +15,7 @@ export type RouterDecision =
   | { kind: "stop" }
   | { kind: "control"; verb: "approve" | "deny" | "defer" }
   | { kind: "resolve"; id: string; choiceId: string }
-  | { kind: "converse" };
+  | { kind: "converse"; model: VoiceModel };
 
 /** Decide what to do with a spoken utterance. Pure. Precedence: stop →
  *  pending-permission verb → active-request option → converse. */
@@ -23,5 +30,5 @@ export function routeUtterance(text: string, ctx: RouterCtx): RouterDecision {
     if (choiceId)
       return { kind: "resolve", id: ctx.activeRequest.id, choiceId };
   }
-  return { kind: "converse" };
+  return { kind: "converse", model: pickVoiceModel(text) };
 }

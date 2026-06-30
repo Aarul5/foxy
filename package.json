@@ -16,7 +16,8 @@
     "build:voice-mcp": "node esbuild.voice-mcp.mjs",
     "dev:panel": "vite --config vite.panel.config.ts",
     "start": "electron .",
-    "package": "electron-builder --win",
+    "fetch-tts-model": "node scripts/fetch-tts-model.mjs",
+    "package": "npm run fetch-tts-model && electron-builder --win",
     "rebuild": "electron-rebuild -f -w better-sqlite3"
   },
   "keywords": [
@@ -64,6 +65,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "better-sqlite3": "^11.10.0"
+    "better-sqlite3": "^11.10.0",
+    "kokoro-js": "^1.2.1"
   }
 }

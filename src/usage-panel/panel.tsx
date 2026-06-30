@@ -102,21 +102,13 @@ function ConnectorsTab() {
   const [autoSync, setAutoSync] = useState(false);
   const [syncInterval, setSyncInterval] = useState(30);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [ttsProvider, setTtsProvider] = useState<"local" | "remote">("local");
-  const [ttsUrl, setTtsUrl] = useState("");
-  const [ttsInstruct, setTtsInstruct] = useState("");
-  const [ttsKey, setTtsKey] = useState("");
-  const [ttsHasKey, setTtsHasKey] = useState(false);
-  const [ttsMsg, setTtsMsg] = useState<string | null>(null);
+  const [ttsVoice, setTtsVoice] = useState("af_heart");
 
   useEffect(() => {
     window.foxy?.getSettings().then((s: any) => {
       setVoiceEnabled(s?.voiceEnabled ?? false);
-      setTtsProvider(s?.voiceTtsProvider ?? "local");
-      setTtsUrl(s?.voiceTtsUrl ?? "");
-      setTtsInstruct(s?.voiceTtsInstruct ?? "");
+      setTtsVoice(s?.voiceTtsVoice ?? "af_heart");
     });
-    window.foxy?.voiceTtsHasKey().then((h: boolean) => setTtsHasKey(!!h));
   }, []);
 
   const toggleVoice = (next: boolean) => {
@@ -124,18 +116,16 @@ function ConnectorsTab() {
     window.foxy.voiceSetEnabled(next);
   };
 
-  const saveTtsKey = async () => {
-    if (!ttsKey.trim()) return;
-    await window.foxy.voiceTtsSetKey(ttsKey.trim());
-    setTtsKey("");
-    setTtsHasKey(true);
-    setTtsMsg("API key saved.");
-  };
-  const testTts = async () => {
-    setTtsMsg("Testing…");
-    const r = await window.foxy.voiceTtsTest();
-    setTtsMsg(r.ok ? "✓ Connected — key valid." : `✗ ${r.error}`);
-  };
+  // Local Kokoro voices (the model ships these; no key/server needed).
+  const KOKORO_VOICES = [
+    { id: "af_heart", label: "Heart — American female (warm)" },
+    { id: "af_bella", label: "Bella — American female" },
+    { id: "af_nicole", label: "Nicole — American female (soft)" },
+    { id: "am_michael", label: "Michael — American male" },
+    { id: "am_fenrir", label: "Fenrir — American male (deep)" },
+    { id: "bf_emma", label: "Emma — British female" },
+    { id: "bm_george", label: "George — British male" },
+  ];
 
   const load = useCallback(async () => {
     const l: ConnectorStatus[] = await window.foxy.connectorList();
@@ -410,63 +400,25 @@ function ConnectorsTab() {
       <div className="card">
         <div className="card-title">Voice — speech (TTS)</div>
         <label className="setting-row">
-          Engine
+          Voice
           <select
-            value={ttsProvider}
+            value={ttsVoice}
             onChange={(e) => {
-              const v = e.target.value as "local" | "remote";
-              setTtsProvider(v);
-              window.foxy.setSetting("voiceTtsProvider", v);
+              const v = e.target.value;
+              setTtsVoice(v);
+              window.foxy.setSetting("voiceTtsVoice", v);
             }}
           >
-            <option value="local">Local (Windows voice)</option>
-            <option value="remote">Remote TTS API (neural)</option>
+            {KOKORO_VOICES.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
           </select>
         </label>
-        {ttsProvider === "remote" && (
-          <>
-            <div className="setting-row">
-              <label>Server URL</label>
-              <input
-                type="text"
-                value={ttsUrl}
-                placeholder="https://192.168.1.137:8000"
-                onChange={(e) => setTtsUrl(e.target.value)}
-                onBlur={() =>
-                  window.foxy.setSetting("voiceTtsUrl", ttsUrl.trim())
-                }
-              />
-            </div>
-            <div className="setting-row">
-              <label>Voice</label>
-              <input
-                type="text"
-                value={ttsInstruct}
-                placeholder="female, young adult, indian accent"
-                onChange={(e) => setTtsInstruct(e.target.value)}
-                onBlur={() =>
-                  window.foxy.setSetting("voiceTtsInstruct", ttsInstruct.trim())
-                }
-              />
-            </div>
-            <div className="setting-row">
-              <label>API key</label>
-              <input
-                type="password"
-                value={ttsKey}
-                placeholder={ttsHasKey ? "•••••• (saved)" : "Bearer key"}
-                onChange={(e) => setTtsKey(e.target.value)}
-              />
-              <button className="btn-secondary" onClick={saveTtsKey}>
-                Save key
-              </button>
-            </div>
-            <button className="btn-secondary" onClick={testTts}>
-              Test connection
-            </button>
-            {ttsMsg && <div className="card-hint">{ttsMsg}</div>}
-          </>
-        )}
+        <div className="card-hint">
+          Natural local voice (Kokoro). Runs offline — no key or server needed.
+        </div>
       </div>
     </div>
   );

@@ -470,30 +470,26 @@ app.whenReady().then(() => {
       maxTurns: 12,
     });
 
-    // TTS routing: remote API (synthesized audio) when selected + a key is
-    // stored, else local Windows speechSynthesis. Remote failure falls back to
-    // local so Foxy always speaks.
+    // TTS: synthesize in-process with Kokoro (offline, natural voice) and play
+    // the audio bytes in the renderer (from memory, never written to disk). The
+    // browser speechSynthesis path is only an emergency fallback if local synth
+    // throws, so Foxy always speaks.
     const {
-      synthesizeRemote,
-      testVoiceTtsConnection,
-      setVoiceTtsKey,
-      getVoiceTtsKey,
-      hasVoiceTtsKey,
-    } = require("./agent/voice/remote-tts");
+      synthesizeLocal,
+      warmupLocalTts,
+      DEFAULT_VOICE,
+    } = require("./agent/voice/local-kokoro");
+    warmupLocalTts(); // start loading the model now so the first reply isn't blocked
+
+    // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
+    const { pickVoiceModel } = require("./agent/voice/intents");
+
     // outOfBand=true for replies that didn't run the renderer mic flow (the
     // text-drive / Testing tab). The notch controller is idle then, so it must
     // be told to speak anyway rather than treat it as a post-cancel stray.
     const speakText = (t: string, outOfBand = false): void => {
-      const provider = settingsManager.get("voiceTtsProvider") ?? "local";
-      if (provider !== "remote" || !hasVoiceTtsKey()) {
-        notchWindow.safeSend(IPC.VOICE_SPEAK, { text: t, outOfBand });
-        return;
-      }
-      synthesizeRemote(t, getVoiceTtsKey(), {
-        url: settingsManager.get("voiceTtsUrl") ?? "",
-        instruct: settingsManager.get("voiceTtsInstruct") ?? "",
-        format: settingsManager.get("voiceTtsFormat") ?? "mp3",
-      }).then(
+      const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
+      synthesizeLocal(t, voice).then(
         (r: { audio: Buffer; mime: string }) =>
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
@@ -502,7 +498,7 @@ app.whenReady().then(() => {
           }),
         (err: unknown) => {
           console.log(
-            "[VOICE] remote TTS failed → local fallback:",
+            "[VOICE] local TTS failed → speechSynthesis fallback:",
             String(err),
           );
           notchWindow.safeSend(IPC.VOICE_SPEAK, { text: t, outOfBand });
@@ -522,14 +518,14 @@ app.whenReady().then(() => {
       resolve: (id: string, choiceId: string) =>
         interactionBroker.resolve(id, choiceId),
       brain: {
-        ask: (text: string, sid?: string) => {
+        ask: (text: string, sid?: string, model?: string) => {
           ensureVoiceConfig();
           console.log(
-            `[VOICE] brain ask (session=${sid ?? "new"}):`,
+            `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}):`,
             JSON.stringify(text),
           );
           const t0 = Date.now();
-          return voiceBrain.ask(text, sid).then(
+          return voiceBrain.ask(text, sid, model).then(
             (r: { text?: string; sessionId?: string }) => {
               console.log(
                 `[VOICE] brain reply in ${Math.round((Date.now() - t0) / 1000)}s:`,
@@ -589,7 +585,7 @@ app.whenReady().then(() => {
         );
         try {
           ensureVoiceConfig();
-          const reply = await voiceBrain.ask(q, textSession);
+          const reply = await voiceBrain.ask(q, textSession, pickVoiceModel(q));
           if (reply.sessionId) textSession = reply.sessionId;
           if (speak) speakText(reply.text, true);
           return { ok: true, text: reply.text };
@@ -602,21 +598,6 @@ app.whenReady().then(() => {
         }
       },
     );
-
-    // Remote TTS config (Settings window): store key, check key, test connection.
-    ipcMain.handle(IPC.VOICE_TTS_SET_KEY, (_e: unknown, key: string) => {
-      setVoiceTtsKey(typeof key === "string" ? key : "");
-      return { ok: true };
-    });
-    ipcMain.handle(IPC.VOICE_TTS_HAS_KEY, () => hasVoiceTtsKey());
-    ipcMain.handle(IPC.VOICE_TTS_TEST, async () => {
-      const key = getVoiceTtsKey();
-      if (!key) return { ok: false, error: "No API key saved" };
-      return testVoiceTtsConnection(
-        settingsManager.get("voiceTtsUrl") ?? "",
-        key,
-      );
-    });
 
     // Renderer captured audio → transcribe natively → route through the brain.
     ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {

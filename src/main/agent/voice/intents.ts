@@ -99,3 +99,44 @@ export function matchOption(text: string, options: Option[]): string | null {
     return find(["no", "close", "cancel", "deny", "dismiss"]) ?? null;
   return null;
 }
+
+export type VoiceModel = "haiku" | "sonnet";
+
+// Synthesis / multi-source processing signals → the heavier model. Tune freely:
+// add words that should make Foxy "think harder". Everything not matched here
+// defaults to the fast model, so add words to ESCALATE, not to speed up.
+const COMPLEX_SIGNALS = [
+  "prep",
+  "prepare",
+  "preparation",
+  "brief",
+  "briefing",
+  "cross check",
+  "compare",
+  "comparison",
+  "analyse",
+  "analyze",
+  "analysis",
+  "summarise",
+  "summarize",
+  "summary",
+  "draft",
+  "report",
+  "correlate",
+  "combine",
+  "reconcile",
+  "across",
+  "plan",
+  "strategy",
+  "breakdown",
+  "deep dive",
+  "investigate",
+  "write",
+];
+
+/** Pick the model tier for a conversational turn. Cheap lookups (meetings,
+ *  messages, status) default to "haiku" (fast); synthesis, data processing and
+ *  cross-checking across sources → "sonnet" (capable). Pure, zero latency. */
+export function pickVoiceModel(text: string): VoiceModel {
+  return has(norm(text), COMPLEX_SIGNALS) ? "sonnet" : "haiku";
+}

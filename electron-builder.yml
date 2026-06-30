@@ -6,6 +6,15 @@ files:
   - dist/**/*
   - assets/**/*
   - node_modules/**/*
+# onnxruntime-node loads a native .node addon via dlopen, which cannot be read
+# from inside the asar archive — unpack it so the TTS engine can load.
+asarUnpack:
+  - "**/node_modules/onnxruntime-node/**"
+# Bundle the Kokoro fp32 model into the app's resources dir (resolved at runtime
+# as process.resourcesPath/kokoro-model). Voices ship inside the kokoro-js package.
+extraResources:
+  - from: resources/kokoro-model
+    to: kokoro-model
 win:
   target:
     - portable
