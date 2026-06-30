@@ -281,15 +281,19 @@ function MascotApp() {
     const unsubVToggle = window.foxy.onVoiceToggle(() => {
       void ensureVoice().then((c) => c.toggle());
     });
-    const unsubVSpeak = window.foxy.onVoiceSpeak((t: string) => {
-      void ensureVoice().then((c) => c.onSpeak(t));
-    });
+    const unsubVSpeak = window.foxy.onVoiceSpeak(
+      (d: { text: string; outOfBand?: boolean }) => {
+        void ensureVoice().then((c) => c.onSpeak(d.text, d.outOfBand));
+      },
+    );
     const unsubVStop = window.foxy.onVoiceStopSpeaking(() => {
       void ensureVoice().then((c) => c.onStopSpeaking());
     });
     const unsubVPlay = window.foxy.onVoicePlayAudio(
-      (d: { bytes: Uint8Array; mime: string }) => {
-        void ensureVoice().then((c) => c.onPlayAudio(d.bytes, d.mime));
+      (d: { bytes: Uint8Array; mime: string; outOfBand?: boolean }) => {
+        void ensureVoice().then((c) =>
+          c.onPlayAudio(d.bytes, d.mime, d.outOfBand),
+        );
       },
     );
 

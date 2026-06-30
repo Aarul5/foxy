@@ -157,8 +157,9 @@ contextBridge.exposeInMainWorld("foxy", {
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voiceSetEnabled: (enabled: boolean) =>
     ipcRenderer.send(IPC.VOICE_SET_ENABLED, enabled),
-  onVoiceSpeak: (fn: (text: string) => void) => {
-    const handler = (_e: any, text: string) => fn(text);
+  onVoiceSpeak: (fn: (data: { text: string; outOfBand?: boolean }) => void) => {
+    const handler = (_e: any, data: { text: string; outOfBand?: boolean }) =>
+      fn(data);
     ipcRenderer.on(IPC.VOICE_SPEAK, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_SPEAK, handler);
   },
@@ -173,10 +174,16 @@ contextBridge.exposeInMainWorld("foxy", {
     return () => ipcRenderer.removeListener(IPC.VOICE_TOGGLE, handler);
   },
   onVoicePlayAudio: (
-    fn: (data: { bytes: Uint8Array; mime: string }) => void,
+    fn: (data: {
+      bytes: Uint8Array;
+      mime: string;
+      outOfBand?: boolean;
+    }) => void,
   ) => {
-    const handler = (_e: any, data: { bytes: Uint8Array; mime: string }) =>
-      fn(data);
+    const handler = (
+      _e: any,
+      data: { bytes: Uint8Array; mime: string; outOfBand?: boolean },
+    ) => fn(data);
     ipcRenderer.on(IPC.VOICE_PLAY_AUDIO, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_PLAY_AUDIO, handler);
   },

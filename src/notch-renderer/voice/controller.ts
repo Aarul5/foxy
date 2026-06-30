@@ -60,18 +60,21 @@ export class VoiceController {
     }
   }
 
-  /** Main's spoken reply arrived. Ignore one that lands after a cancel. */
-  onSpeak(text: string): void {
-    if (this.state === "idle") {
+  /** Main's spoken reply arrived. While idle we normally ignore a reply that
+   *  lands after a cancel (barge-in) — but an out-of-band reply (text-drive /
+   *  Testing tab) never ran the mic flow, so it should always be spoken. */
+  onSpeak(text: string, outOfBand = false): void {
+    if (this.state === "idle" && !outOfBand) {
       log("reply after cancel — not speaking");
       return;
     }
     this.set("speaking");
     this.deps.tts.speak(text);
   }
-  /** Main sent synthesized audio (remote TTS) → play it. */
-  onPlayAudio(bytes: Uint8Array, mime: string): void {
-    if (this.state === "idle") {
+  /** Main sent synthesized audio (remote TTS) → play it. Same out-of-band rule
+   *  as onSpeak: a text-drive reply plays even from idle. */
+  onPlayAudio(bytes: Uint8Array, mime: string, outOfBand = false): void {
+    if (this.state === "idle" && !outOfBand) {
       this.deps.tts.cancel();
       return;
     }

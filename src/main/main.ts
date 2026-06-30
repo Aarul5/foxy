@@ -480,10 +480,13 @@ app.whenReady().then(() => {
       getVoiceTtsKey,
       hasVoiceTtsKey,
     } = require("./agent/voice/remote-tts");
-    const speakText = (t: string): void => {
+    // outOfBand=true for replies that didn't run the renderer mic flow (the
+    // text-drive / Testing tab). The notch controller is idle then, so it must
+    // be told to speak anyway rather than treat it as a post-cancel stray.
+    const speakText = (t: string, outOfBand = false): void => {
       const provider = settingsManager.get("voiceTtsProvider") ?? "local";
       if (provider !== "remote" || !hasVoiceTtsKey()) {
-        notchWindow.safeSend(IPC.VOICE_SPEAK, t);
+        notchWindow.safeSend(IPC.VOICE_SPEAK, { text: t, outOfBand });
         return;
       }
       synthesizeRemote(t, getVoiceTtsKey(), {
@@ -495,13 +498,14 @@ app.whenReady().then(() => {
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
             mime: r.mime,
+            outOfBand,
           }),
         (err: unknown) => {
           console.log(
             "[VOICE] remote TTS failed → local fallback:",
             String(err),
           );
-          notchWindow.safeSend(IPC.VOICE_SPEAK, t);
+          notchWindow.safeSend(IPC.VOICE_SPEAK, { text: t, outOfBand });
         },
       );
     };
@@ -587,7 +591,7 @@ app.whenReady().then(() => {
           ensureVoiceConfig();
           const reply = await voiceBrain.ask(q, textSession);
           if (reply.sessionId) textSession = reply.sessionId;
-          if (speak) speakText(reply.text);
+          if (speak) speakText(reply.text, true);
           return { ok: true, text: reply.text };
         } catch (e) {
           console.log("[VOICE] text query failed:", String(e));
