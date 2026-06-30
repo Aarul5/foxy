@@ -584,9 +584,105 @@ function ActivityTab() {
 
 // ─── App ──────────────────────────────────────────────────────────────────────
 
-type Tab = "connectors" | "activity";
+// ─── Testing tab — text drive (voice replica) ──────────────────────────────────
+
+const TEST_PRESETS = [
+  "Do I have any meetings today?",
+  "Any new messages or replies for me in Slack?",
+  "Find recent meeting notes for Nic and me in Notion.",
+  "Hey Foxy, are you there?",
+];
+
+function TestingTab() {
+  const [input, setInput] = useState("");
+  const [speak, setSpeak] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [log, setLog] = useState<{ q: string; a: string }[]>([]);
+
+  const run = async (text: string) => {
+    const q = text.trim();
+    if (!q || busy) return;
+    setBusy(true);
+    setLog((l) => [{ q, a: "…thinking" }, ...l]);
+    const r = await window.foxy.voiceTextQuery(q, speak);
+    setLog((l) =>
+      l.map((e, i) => (i === 0 ? { q, a: r.ok ? r.text : `⚠ ${r.error}` } : e)),
+    );
+    setBusy(false);
+  };
+
+  return (
+    <div className="tab-content settings-tab">
+      <div className="card">
+        <div className="card-title">Text drive (voice replica)</div>
+        <div className="card-hint">
+          Type or pick a command — it runs through Claude + your connectors,
+          exactly like a spoken turn. The reply shows below
+          {speak ? " and is spoken aloud" : ""}.
+        </div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={speak}
+            onChange={(e) => setSpeak(e.target.checked)}
+          />
+          Speak the reply
+        </label>
+        {TEST_PRESETS.map((p) => (
+          <button
+            key={p}
+            className="btn-secondary"
+            style={{ display: "block", width: "100%", marginTop: 6 }}
+            disabled={busy}
+            onClick={() => run(p)}
+          >
+            {p}
+          </button>
+        ))}
+        <div className="setting-row" style={{ marginTop: 10 }}>
+          <input
+            type="text"
+            value={input}
+            placeholder="Type a command…"
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                run(input);
+                setInput("");
+              }
+            }}
+          />
+          <button
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => {
+              run(input);
+              setInput("");
+            }}
+          >
+            Send
+          </button>
+        </div>
+      </div>
+      {log.map((e, i) => (
+        <div className="card" key={i}>
+          <div className="card-title">You: {e.q}</div>
+          <div
+            className="card-hint"
+            style={{ whiteSpace: "pre-wrap", marginTop: 6 }}
+          >
+            {e.a}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type Tab = "connectors" | "testing" | "activity";
 const TABS: { id: Tab; label: string }[] = [
   { id: "connectors", label: "Connectors" },
+  { id: "testing", label: "Testing" },
   { id: "activity", label: "Activity" },
 ];
 
@@ -609,7 +705,13 @@ function App() {
         ))}
       </nav>
       <main className="tab-body">
-        {tab === "connectors" ? <ConnectorsTab /> : <ActivityTab />}
+        {tab === "connectors" ? (
+          <ConnectorsTab />
+        ) : tab === "testing" ? (
+          <TestingTab />
+        ) : (
+          <ActivityTab />
+        )}
       </main>
     </div>
   );

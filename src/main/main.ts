@@ -568,6 +568,37 @@ app.whenReady().then(() => {
       settingsManager.set("voiceEnabled", !!enabled);
     });
 
+    // Text-drive (voice replica): type a command → run the SAME brain (claude +
+    // MCP), return the reply text, and optionally voice it. For when speaking
+    // isn't possible (public place). Multi-turn via its own session.
+    let textSession: string | undefined;
+    ipcMain.handle(
+      IPC.VOICE_TEXT_QUERY,
+      async (_e: unknown, text: string, speak: boolean) => {
+        const q = (text ?? "").trim();
+        if (!q) return { ok: false, error: "empty" };
+        console.log(
+          "[VOICE] text query:",
+          JSON.stringify(q),
+          "speak=",
+          !!speak,
+        );
+        try {
+          ensureVoiceConfig();
+          const reply = await voiceBrain.ask(q, textSession);
+          if (reply.sessionId) textSession = reply.sessionId;
+          if (speak) speakText(reply.text);
+          return { ok: true, text: reply.text };
+        } catch (e) {
+          console.log("[VOICE] text query failed:", String(e));
+          return {
+            ok: false,
+            error: e instanceof Error ? e.message : String(e),
+          };
+        }
+      },
+    );
+
     // Remote TTS config (Settings window): store key, check key, test connection.
     ipcMain.handle(IPC.VOICE_TTS_SET_KEY, (_e: unknown, key: string) => {
       setVoiceTtsKey(typeof key === "string" ? key : "");
