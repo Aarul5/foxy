@@ -101,32 +101,6 @@ function ConnectorsTab() {
   const [configLoaded, setConfigLoaded] = useState(false);
   const [autoSync, setAutoSync] = useState(false);
   const [syncInterval, setSyncInterval] = useState(30);
-  const [voiceEnabled, setVoiceEnabled] = useState(false);
-  const [ttsVoice, setTtsVoice] = useState("af_heart");
-
-  useEffect(() => {
-    window.foxy?.getSettings().then((s: any) => {
-      setVoiceEnabled(s?.voiceEnabled ?? false);
-      setTtsVoice(s?.voiceTtsVoice ?? "af_heart");
-    });
-  }, []);
-
-  const toggleVoice = (next: boolean) => {
-    setVoiceEnabled(next);
-    window.foxy.voiceSetEnabled(next);
-  };
-
-  // Local Kokoro voices (the model ships these; no key/server needed).
-  const KOKORO_VOICES = [
-    { id: "af_heart", label: "Heart — American female (warm)" },
-    { id: "af_bella", label: "Bella — American female" },
-    { id: "af_nicole", label: "Nicole — American female (soft)" },
-    { id: "am_michael", label: "Michael — American male" },
-    { id: "am_fenrir", label: "Fenrir — American male (deep)" },
-    { id: "bf_emma", label: "Emma — British female" },
-    { id: "bm_george", label: "George — British male" },
-  ];
-
   const load = useCallback(async () => {
     const l: ConnectorStatus[] = await window.foxy.connectorList();
     setList(l);
@@ -366,26 +340,7 @@ function ConnectorsTab() {
 
       <div className="card">
         <div className="card-title">Developer</div>
-        <label className="setting-row">
-          <input
-            type="checkbox"
-            checked={voiceEnabled}
-            onChange={(e) => toggleVoice(e.target.checked)}
-          />
-          Voice assistant (push-to-talk)
-        </label>
         <div className="card-hint">
-          When on, press <strong>Ctrl+Shift+V</strong> to talk to Foxy. Replies
-          are spoken. First use downloads the speech model once.
-        </div>
-        <div
-          className="card-hint"
-          style={{
-            marginTop: 10,
-            borderTop: "1px solid #2d3148",
-            paddingTop: 10,
-          }}
-        >
           Preview the meeting-prep alert flow (before → after) on the mascot,
           without a real meeting.
         </div>
@@ -395,30 +350,6 @@ function ConnectorsTab() {
         >
           Test prep alert (mockup)
         </button>
-      </div>
-
-      <div className="card">
-        <div className="card-title">Voice — speech (TTS)</div>
-        <label className="setting-row">
-          Voice
-          <select
-            value={ttsVoice}
-            onChange={(e) => {
-              const v = e.target.value;
-              setTtsVoice(v);
-              window.foxy.setSetting("voiceTtsVoice", v);
-            }}
-          >
-            {KOKORO_VOICES.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="card-hint">
-          Natural local voice (Kokoro). Runs offline — no key or server needed.
-        </div>
       </div>
     </div>
   );
@@ -631,9 +562,124 @@ function TestingTab() {
   );
 }
 
-type Tab = "connectors" | "testing" | "activity";
+// ─── Voice tab ──────────────────────────────────────────────────────────────
+
+const KOKORO_VOICES = [
+  { id: "af_bella", label: "Bella — American female (expressive)" },
+  { id: "af_heart", label: "Heart — American female (warm)" },
+  { id: "af_nicole", label: "Nicole — American female (soft)" },
+  { id: "am_michael", label: "Michael — American male" },
+  { id: "am_fenrir", label: "Fenrir — American male (deep)" },
+  { id: "bf_emma", label: "Emma — British female" },
+  { id: "bm_george", label: "George — British male" },
+];
+
+function VoiceTab() {
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [ttsVoice, setTtsVoice] = useState("af_bella");
+  const [ttsSpeed, setTtsSpeed] = useState(1.1);
+
+  useEffect(() => {
+    window.foxy?.getSettings().then((s: any) => {
+      setVoiceEnabled(s?.voiceEnabled ?? false);
+      setTtsVoice(s?.voiceTtsVoice ?? "af_bella");
+      setTtsSpeed(s?.voiceTtsSpeed ?? 1.1);
+    });
+  }, []);
+
+  const toggleVoice = (next: boolean) => {
+    setVoiceEnabled(next);
+    window.foxy.voiceSetEnabled(next);
+  };
+
+  return (
+    <div className="tab-content settings-tab">
+      <div className="card">
+        <div className="card-title">Voice assistant</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={voiceEnabled}
+            onChange={(e) => toggleVoice(e.target.checked)}
+          />
+          Enable voice (push-to-talk)
+        </label>
+        <div className="card-hint">
+          When on, press <strong>Ctrl+Shift+V</strong> to talk to Foxy. Replies
+          are spoken. First use loads the speech model once.
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Speech (TTS)</div>
+        <label className="setting-row">
+          Voice
+          <select
+            value={ttsVoice}
+            onChange={(e) => {
+              const v = e.target.value;
+              setTtsVoice(v);
+              window.foxy.setSetting("voiceTtsVoice", v);
+            }}
+          >
+            {KOKORO_VOICES.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="setting-row">
+          Speed
+          <input
+            type="range"
+            min="0.8"
+            max="1.3"
+            step="0.05"
+            value={ttsSpeed}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              setTtsSpeed(v);
+              window.foxy.setSetting("voiceTtsSpeed", v);
+            }}
+          />
+          <span style={{ minWidth: 42, textAlign: "right" }}>
+            {ttsSpeed.toFixed(2)}×
+          </span>
+        </label>
+        <div className="card-hint">
+          Natural local voice (Kokoro), generated on-device. Runs offline — no
+          key or server needed.
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Connected data sources</div>
+        <div className="card-hint">
+          Foxy reads from these through your Claude CLI connection. Any write
+          (send, create, update) is spoken back for your confirmation first.
+        </div>
+        <div className="conn-account-row">
+          <span className="conn-account">Slack</span>
+          <span className="conn-pill ok">via Claude CLI</span>
+        </div>
+        <div className="conn-account-row">
+          <span className="conn-account">Notion</span>
+          <span className="conn-pill ok">via Claude CLI</span>
+        </div>
+        <div className="conn-account-row">
+          <span className="conn-account">Azure DevOps</span>
+          <span className="conn-pill ok">via Claude CLI</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Tab = "connectors" | "voice" | "testing" | "activity";
 const TABS: { id: Tab; label: string }[] = [
   { id: "connectors", label: "Connectors" },
+  { id: "voice", label: "Voice" },
   { id: "testing", label: "Testing" },
   { id: "activity", label: "Activity" },
 ];
@@ -659,6 +705,8 @@ function App() {
       <main className="tab-body">
         {tab === "connectors" ? (
           <ConnectorsTab />
+        ) : tab === "voice" ? (
+          <VoiceTab />
         ) : tab === "testing" ? (
           <TestingTab />
         ) : (

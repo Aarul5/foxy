@@ -403,7 +403,6 @@ app.whenReady().then(() => {
   try {
     const { buildVoiceMcpConfig } = require("./agent/voice/foxy-mcp/config");
     const { VoiceBrain, VoiceSession } = require("./agent/voice");
-    const { PREP_READ_TOOLS } = require("./agent/meeting-prep");
 
     const voiceDir = path.join(app.getPath("userData"), "voice");
     if (!fs.existsSync(voiceDir)) fs.mkdirSync(voiceDir, { recursive: true });
@@ -437,16 +436,56 @@ app.whenReady().then(() => {
       voiceConfigWritten = true;
     };
 
-    const FOXY_TOOLS = [
-      "mcp__foxy__meetings_today",
-      "mcp__foxy__meetings_upcoming",
-      "mcp__foxy__meeting_prep_latest",
-      "mcp__foxy__pending_items",
+    // Write/destructive MCP tools — blocked on every normal turn. A write only
+    // runs on a follow-up turn after the user verbally confirms it.
+    const WRITE_TOOLS = [
+      // Slack
+      "mcp__claude_ai_Slack__slack_send_message",
+      "mcp__claude_ai_Slack__slack_send_message_draft",
+      "mcp__claude_ai_Slack__slack_schedule_message",
+      "mcp__claude_ai_Slack__slack_add_reaction",
+      "mcp__claude_ai_Slack__slack_create_canvas",
+      "mcp__claude_ai_Slack__slack_update_canvas",
+      // Notion
+      "mcp__claude_ai_Notion__notion-create-pages",
+      "mcp__claude_ai_Notion__notion-update-page",
+      "mcp__claude_ai_Notion__notion-create-database",
+      "mcp__claude_ai_Notion__notion-update-data-source",
+      "mcp__claude_ai_Notion__notion-create-comment",
+      "mcp__claude_ai_Notion__notion-duplicate-page",
+      "mcp__claude_ai_Notion__notion-move-pages",
+      "mcp__claude_ai_Notion__notion-create-view",
+      "mcp__claude_ai_Notion__notion-update-view",
+      // Azure DevOps
+      "mcp__ado__wit_create_work_item",
+      "mcp__ado__wit_update_work_item",
+      "mcp__ado__wit_update_work_items_batch",
+      "mcp__ado__wit_add_work_item_comment",
+      "mcp__ado__wit_add_child_work_items",
+      "mcp__ado__wit_update_work_item_comment",
+      "mcp__ado__repo_create_pull_request",
+      "mcp__ado__repo_update_pull_request",
+      "mcp__ado__repo_create_pull_request_thread",
+      "mcp__ado__repo_reply_to_comment",
+      "mcp__ado__repo_create_branch",
+      "mcp__ado__repo_update_pull_request_reviewers",
+      "mcp__ado__repo_vote_pull_request",
+      "mcp__ado__pipelines_run_pipeline",
+      "mcp__ado__pipelines_create_pipeline",
+      "mcp__ado__wiki_create_or_update_page",
+      "mcp__ado__testplan_create_test_case",
+      "mcp__ado__testplan_create_test_plan",
+      "mcp__ado__testplan_create_test_suite",
     ];
     const VOICE_SYSTEM =
-      "You are Foxy's voice. Answer in 1-3 short spoken sentences, no markdown. " +
-      "Use the available tools to ground answers in real data (meetings, prep, Slack, Notion, ADO). " +
-      "If the answer is a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
+      "You are Foxy's voice. Everything you write is spoken aloud — no markdown, emoji, or symbols. " +
+      "Begin every reply with a delivery tag in square brackets: [tone:warm], [tone:neutral], [tone:excited], [tone:calm], or [tone:serious] — whichever genuinely fits. " +
+      "Be clean and clear: no filler, no padding, no throat-clearing ('well', 'let me', 'I think', 'just', 'actually'). Every sentence earns its place. " +
+      "Default to one or two short sentences. Go longer only when the answer truly needs it, and stay tight even then. " +
+      "Speak naturally: contractions, plain words, and punctuation that carries the rhythm — commas and ellipses for pauses, a question mark or exclamation only where the feeling is real, never as decoration. " +
+      "Ground answers in real data with your tools — meetings, prep, Slack, Notion, and Azure DevOps (ADO); you may freely READ from these. " +
+      "You must NOT send, create, update, or delete anything on your own. If asked to do such a write, do not perform it and do not use a tone tag — instead reply with the single token [CONFIRM] then one short sentence describing exactly what you would do (example: [CONFIRM] Send the message running late to your team channel on Slack?). Perform it only when a later message says the user confirmed. " +
+      "For a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
 
     // Native on-device STT: a persistent Python faster-whisper worker (model
     // loaded once). The renderer records audio; main transcribes here.
@@ -464,7 +503,7 @@ app.whenReady().then(() => {
     const voiceBrain = new VoiceBrain({
       cwd: voiceDir,
       model: "sonnet",
-      tools: [...FOXY_TOOLS, ...PREP_READ_TOOLS],
+      writeTools: WRITE_TOOLS,
       mcpConfigPath,
       system: VOICE_SYSTEM,
       maxTurns: 12,
@@ -487,9 +526,30 @@ app.whenReady().then(() => {
     // outOfBand=true for replies that didn't run the renderer mic flow (the
     // text-drive / Testing tab). The notch controller is idle then, so it must
     // be told to speak anyway rather than treat it as a post-cancel stray.
+    // The brain prefixes replies with [tone:X]; map it to a speed nudge around
+    // the user's base speed so delivery matches the feeling. Tag is stripped
+    // before synthesis so it's never spoken.
+    const TONE_DELTA: Record<string, number> = {
+      excited: 0.12,
+      warm: 0.0,
+      neutral: 0.0,
+      calm: -0.12,
+      serious: -0.18,
+    };
+    const parseTone = (t: string): { text: string; tone?: string } => {
+      const m = t.match(/^\s*\[tone:\s*([a-z]+)\s*\]\s*/i);
+      return m
+        ? { text: t.slice(m[0].length), tone: m[1].toLowerCase() }
+        : { text: t };
+    };
+
     const speakText = (t: string, outOfBand = false): void => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
-      synthesizeLocal(t, voice).then(
+      const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
+      const { text, tone } = parseTone(t);
+      const delta = tone ? (TONE_DELTA[tone] ?? 0) : 0;
+      const speed = Math.min(1.3, Math.max(0.8, baseSpeed + delta));
+      synthesizeLocal(text, voice, speed).then(
         (r: { audio: Buffer; mime: string }) =>
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
@@ -501,7 +561,7 @@ app.whenReady().then(() => {
             "[VOICE] local TTS failed → speechSynthesis fallback:",
             String(err),
           );
-          notchWindow.safeSend(IPC.VOICE_SPEAK, { text: t, outOfBand });
+          notchWindow.safeSend(IPC.VOICE_SPEAK, { text, outOfBand });
         },
       );
     };
@@ -518,14 +578,19 @@ app.whenReady().then(() => {
       resolve: (id: string, choiceId: string) =>
         interactionBroker.resolve(id, choiceId),
       brain: {
-        ask: (text: string, sid?: string, model?: string) => {
+        ask: (
+          text: string,
+          sid?: string,
+          model?: string,
+          allowWrites?: boolean,
+        ) => {
           ensureVoiceConfig();
           console.log(
-            `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}):`,
+            `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${!!allowWrites}):`,
             JSON.stringify(text),
           );
           const t0 = Date.now();
-          return voiceBrain.ask(text, sid, model).then(
+          return voiceBrain.ask(text, sid, model, allowWrites).then(
             (r: { text?: string; sessionId?: string }) => {
               console.log(
                 `[VOICE] brain reply in ${Math.round((Date.now() - t0) / 1000)}s:`,
@@ -588,7 +653,7 @@ app.whenReady().then(() => {
           const reply = await voiceBrain.ask(q, textSession, pickVoiceModel(q));
           if (reply.sessionId) textSession = reply.sessionId;
           if (speak) speakText(reply.text, true);
-          return { ok: true, text: reply.text };
+          return { ok: true, text: parseTone(reply.text).text };
         } catch (e) {
           console.log("[VOICE] text query failed:", String(e));
           return {

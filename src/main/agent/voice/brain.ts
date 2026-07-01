@@ -1,7 +1,11 @@
 import { spawn } from "child_process";
 
+// Built-in tools the voice brain must never use (it's a conversational + MCP
+// assistant, not a coding agent). Always blocked, on every turn.
+const BUILTIN_BLOCK = ["Bash", "Write", "Edit", "NotebookEdit", "KillShell"];
+
 export interface VoiceArgsOpts {
-  tools: string[];
+  disallowedTools?: string[];
   mcpConfigPath: string;
   system: string;
   sessionId?: string;
@@ -20,7 +24,11 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
   ];
   if (o.model) args.push("--model", o.model);
   if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
-  if (o.tools.length) args.push("--tools", o.tools.join(","));
+  // No --tools allowlist: all MCP read tools (foxy, Slack, Notion, ADO) stay
+  // available. We instead DENY: dangerous built-ins always, plus write MCP
+  // tools on normal turns (omitted on a confirmed-write turn).
+  const disallowed = [...BUILTIN_BLOCK, ...(o.disallowedTools ?? [])];
+  args.push("--disallowed-tools", disallowed.join(","));
   args.push("--mcp-config", o.mcpConfigPath);
   if (o.sessionId) args.push("--resume", o.sessionId);
   args.push("--append-system-prompt", o.system);
@@ -37,7 +45,9 @@ export interface VoiceBrainOpts {
   cwd: string; // STABLE per launch — --resume is dir-scoped
   timeoutMs?: number; // default 60_000
   model?: string;
-  tools: string[];
+  /** Write/destructive MCP tools blocked on normal turns; allowed only on a
+   *  confirmed-write turn (allowWrites=true). */
+  writeTools: string[];
   mcpConfigPath: string;
   system: string;
   maxTurns?: number;
@@ -57,10 +67,16 @@ export class VoiceBrain {
     }
   }
 
-  ask(prompt: string, sessionId?: string, model?: string): Promise<VoiceReply> {
+  ask(
+    prompt: string,
+    sessionId?: string,
+    model?: string,
+    allowWrites = false,
+  ): Promise<VoiceReply> {
     const command = this.opts.command ?? "claude";
     const args = buildVoiceArgs({
-      tools: this.opts.tools,
+      // Writes blocked on normal turns; allowed only after spoken confirmation.
+      disallowedTools: allowWrites ? undefined : this.opts.writeTools,
       mcpConfigPath: this.opts.mcpConfigPath,
       system: this.opts.system,
       model: model ?? this.opts.model, // per-turn tier (haiku/sonnet) overrides default

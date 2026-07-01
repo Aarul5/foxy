@@ -9,11 +9,11 @@ const log = (...a: unknown[]) => console.log("[VOICE:local-tts]", ...a);
 interface KokoroLike {
   generate(
     text: string,
-    opts: { voice: string },
+    opts: { voice: string; speed?: number },
   ): Promise<{ audio: Float32Array; sampling_rate: number }>;
 }
 
-export const DEFAULT_VOICE = "af_heart";
+export const DEFAULT_VOICE = "af_bella";
 
 // kokoro-js and @huggingface/transformers are ESM-only. main is compiled to
 // CommonJS, so a plain import() would be down-levelled to require() and fail.
@@ -71,14 +71,17 @@ export function warmupLocalTts(): void {
 export async function synthesizeLocal(
   text: string,
   voice: string = DEFAULT_VOICE,
+  speed = 1.1,
 ): Promise<{ audio: Buffer; mime: string }> {
   const clean = toSpeakable(text);
   if (!clean) throw new Error("nothing speakable after markdown strip");
   const tts = await getTts();
   const t0 = Date.now();
-  const result = await tts.generate(clean, { voice });
+  const result = await tts.generate(clean, { voice, speed });
   const wav = encodeWav(result.audio, result.sampling_rate);
-  log(`synthesized ${wav.length}b in ${Date.now() - t0}ms (voice=${voice})`);
+  log(
+    `synthesized ${wav.length}b in ${Date.now() - t0}ms (voice=${voice}, speed=${speed})`,
+  );
   return { audio: wav, mime: "audio/wav" };
 }
 

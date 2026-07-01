@@ -275,8 +275,10 @@ export interface AppSettings {
   globalHotkey: string;
   voiceEnabled: boolean;
   voiceHotkey: string;
-  /** Local Kokoro voice id (e.g. "af_heart", "am_michael", "bf_emma"). */
+  /** Local Kokoro voice id (e.g. "af_bella", "am_michael", "bf_emma"). */
   voiceTtsVoice?: string;
+  /** Local Kokoro speaking speed (0.8–1.3, default 1.1). */
+  voiceTtsSpeed?: number;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -315,7 +317,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   globalHotkey: "`",
   voiceEnabled: false,
   voiceHotkey: "Shift+V",
-  voiceTtsVoice: "af_heart",
+  voiceTtsVoice: "af_bella",
+  voiceTtsSpeed: 1.1,
   httpPort: 49152,
   overlaySize: "XS",
   activeMascot: "default",

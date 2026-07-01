@@ -100,6 +100,15 @@ export function matchOption(text: string, options: Option[]): string | null {
   return null;
 }
 
+/** Yes/no for a spoken write-confirmation. Stop/cancel words count as "no". */
+export function matchYesNo(text: string): "yes" | "no" | null {
+  if (matchStop(text)) return "no";
+  const t = norm(text);
+  if (has(t, NEGATE)) return "no";
+  if (has(t, AFFIRM)) return "yes";
+  return null;
+}
+
 export type VoiceModel = "haiku" | "sonnet";
 
 // Synthesis / multi-source processing signals → the heavier model. Tune freely:

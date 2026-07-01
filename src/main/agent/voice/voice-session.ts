@@ -3,6 +3,7 @@ import {
   InteractionRequest,
 } from "../../interaction/broker";
 import { routeUtterance } from "./router";
+import { matchYesNo } from "./intents";
 
 export interface VoiceSessionDeps {
   speak: (text: string) => void;
@@ -19,6 +20,7 @@ export interface VoiceSessionDeps {
       text: string,
       sessionId?: string,
       model?: string,
+      allowWrites?: boolean,
     ) => Promise<{ text: string; sessionId?: string }>;
     /** Kill an in-flight turn (barge-in). */
     abort?: () => void;
@@ -32,6 +34,8 @@ export class VoiceSession implements InteractionChannel {
   private active: InteractionRequest | null = null;
   private sessionId: string | undefined;
   private aborting = false;
+  // A write the brain proposed and is waiting on a spoken yes/no for.
+  private pendingConfirm = false;
 
   constructor(private readonly deps: VoiceSessionDeps) {}
 
@@ -44,6 +48,11 @@ export class VoiceSession implements InteractionChannel {
   }
 
   async handleUtterance(text: string): Promise<void> {
+    // A write is awaiting confirmation — this utterance is the yes/no for it.
+    if (this.pendingConfirm) {
+      await this.resolveConfirm(text);
+      return;
+    }
     const decision = routeUtterance(text, {
       hasPendingPermission: this.deps.permissions.hasPending(),
       activeRequest: this.active,
@@ -81,7 +90,15 @@ export class VoiceSession implements InteractionChannel {
             decision.model,
           );
           if (reply.sessionId) this.sessionId = reply.sessionId;
-          this.deps.speak(reply.text);
+          // [CONFIRM] <desc> → the brain wants to do a write; speak the proposal
+          // and wait for a spoken yes/no instead of saying it verbatim.
+          const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
+          if (proposal) {
+            this.pendingConfirm = true;
+            this.deps.speak(proposal[1].trim() || "Should I go ahead?");
+          } else {
+            this.deps.speak(reply.text);
+          }
         } catch {
           // Aborted (barge-in) → stay silent; a real failure → brief apology.
           if (!this.aborting) {
@@ -91,5 +108,37 @@ export class VoiceSession implements InteractionChannel {
         return;
       }
     }
+  }
+
+  /** Resolve a pending write proposal from the user's spoken yes/no. */
+  private async resolveConfirm(text: string): Promise<void> {
+    const answer = matchYesNo(text);
+    if (answer === "no") {
+      this.pendingConfirm = false;
+      this.deps.speak("Okay, cancelled.");
+      return;
+    }
+    if (answer === "yes") {
+      this.pendingConfirm = false;
+      this.aborting = false;
+      try {
+        // Confirmed-write turn: resume the session with writes enabled so the
+        // brain actually performs the action it proposed.
+        const reply = await this.deps.brain.ask(
+          "The user confirmed. Perform that action now and report the result in one short sentence.",
+          this.sessionId,
+          "sonnet",
+          true,
+        );
+        if (reply.sessionId) this.sessionId = reply.sessionId;
+        this.deps.speak(reply.text);
+      } catch {
+        if (!this.aborting) this.deps.speak("Sorry, I couldn't complete that.");
+      }
+      return;
+    }
+    // Neither yes nor no → treat it as a fresh request.
+    this.pendingConfirm = false;
+    await this.handleUtterance(text);
   }
 }
