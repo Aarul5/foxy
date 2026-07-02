@@ -516,9 +516,10 @@ app.whenReady().then(() => {
     const {
       synthesizeLocal,
       warmupLocalTts,
+      createSpeechStream,
       DEFAULT_VOICE,
     } = require("./agent/voice/local-kokoro");
-    warmupLocalTts(); // start loading the model now so the first reply isn't blocked
+    const { startSpeechTurn } = require("./agent/voice/speech-pipeline");
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
@@ -543,6 +544,61 @@ app.whenReady().then(() => {
         : { text: t };
     };
 
+    // ─── Streamed speech turns ────────────────────────────────────────────
+    // Monotonic turn id shared by streamed turns AND one-shot speech, so the
+    // renderer queue can always tell "newer turn" from "stale chunk".
+    let voiceTurnSeq = 0;
+    const nextTurnId = () => ++voiceTurnSeq;
+
+    // Smart-ack cache: a few short phrases pre-synthesized once Kokoro is warm,
+    // re-synthesized if the user changes the voice. Rotated per use.
+    const ACK_PHRASES = ["Mm, let me see.", "One sec.", "Checking.", "On it."];
+    let ackWavs: Buffer[] = [];
+    let ackIdx = 0;
+    let ackVoice = "";
+    const refreshAckCache = () => {
+      const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
+      if (voice === ackVoice) return;
+      ackVoice = voice;
+      Promise.all(
+        ACK_PHRASES.map((p) =>
+          synthesizeLocal(p, voice, 1.1).then(
+            (r: { audio: Buffer }) => r.audio,
+          ),
+        ),
+      ).then(
+        (ws: Buffer[]) => {
+          ackWavs = ws;
+          console.log(
+            `[VOICE] ack cache ready (${ws.length} phrases, voice=${voice})`,
+          );
+        },
+        (e: unknown) => console.log("[VOICE] ack cache failed:", String(e)),
+      );
+    };
+
+    const speakStream = (outOfBand = false) => {
+      const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
+      const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
+      return startSpeechTurn(
+        {
+          createSynth: (
+            o: { voice: string; speed: number },
+            onWav: (w: Buffer) => void,
+            onDone: () => void,
+          ) =>
+            createSpeechStream(o.voice, o.speed, onWav, onDone, (e: unknown) =>
+              console.log("[VOICE] stream synth error:", String(e)),
+            ),
+          send: (p: unknown) => notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, p),
+          ackWav: () =>
+            ackWavs.length ? ackWavs[ackIdx++ % ackWavs.length] : null,
+          toneDelta: (t: string | undefined) => (t ? (TONE_DELTA[t] ?? 0) : 0),
+        },
+        { turnId: nextTurnId(), voice, baseSpeed, outOfBand },
+      );
+    };
+
     const speakText = (t: string, outOfBand = false): void => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
@@ -554,6 +610,9 @@ app.whenReady().then(() => {
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
             mime: r.mime,
+            turnId: nextTurnId(),
+            seq: 0,
+            final: true,
             outOfBand,
           }),
         (err: unknown) => {
@@ -568,6 +627,7 @@ app.whenReady().then(() => {
 
     const voiceSession = new VoiceSession({
       speak: speakText,
+      speakStream: () => speakStream(false),
       stopSpeaking: () => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
       permissions: {
         hasPending: () => permissionManager.hasPending(),
@@ -604,6 +664,48 @@ app.whenReady().then(() => {
             },
           );
         },
+        askStream: (
+          text: string,
+          sid: string | undefined,
+          model: string | undefined,
+          allowWrites: boolean,
+          onDelta: (t: string, m: number) => void,
+        ) => {
+          ensureVoiceConfig();
+          console.log(
+            `[VOICE] brain askStream (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${allowWrites}):`,
+            JSON.stringify(text),
+          );
+          const t0 = Date.now();
+          let first = 0;
+          return voiceBrain
+            .askStream(
+              text,
+              sid,
+              model,
+              allowWrites,
+              (t: string, m: number) => {
+                if (!first) {
+                  first = Date.now();
+                  console.log(`[VOICE] first delta in ${first - t0}ms`);
+                }
+                onDelta(t, m);
+              },
+            )
+            .then(
+              (r: { text?: string; sessionId?: string }) => {
+                console.log(
+                  `[VOICE] stream turn done in ${Math.round((Date.now() - t0) / 1000)}s (first delta ${first ? first - t0 : "-"}ms):`,
+                  JSON.stringify((r.text ?? "").slice(0, 100)),
+                );
+                return r;
+              },
+              (err: unknown) => {
+                console.log("[VOICE] brain stream FAILED:", String(err));
+                throw err;
+              },
+            );
+        },
         abort: () => voiceBrain.abort(),
       },
     });
@@ -613,6 +715,11 @@ app.whenReady().then(() => {
       const enabled = settingsManager.get("voiceEnabled") ?? false;
       if (enabled && !interactionBroker.hasChannel("voice")) {
         unregisterVoice = interactionBroker.registerChannel(voiceSession);
+        // Pre-warm the whole voice stack so the first turn is instant-ish:
+        // STT model, TTS model, then the ack phrases (needs TTS warm).
+        nativeWhisper.warmup();
+        warmupLocalTts();
+        refreshAckCache();
       } else if (!enabled && interactionBroker.hasChannel("voice")) {
         unregisterVoice?.();
         unregisterVoice = null;
@@ -620,6 +727,10 @@ app.whenReady().then(() => {
     };
     applyVoiceEnabled();
     settingsManager.onChange(applyVoiceEnabled);
+    // Voice change → re-synthesize the ack phrases in the new voice.
+    settingsManager.onChange(() => {
+      if (settingsManager.get("voiceEnabled")) refreshAckCache();
+    });
 
     ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
       console.log(
@@ -650,7 +761,33 @@ app.whenReady().then(() => {
         );
         try {
           ensureVoiceConfig();
-          const reply = await voiceBrain.ask(q, textSession, pickVoiceModel(q));
+          const model = pickVoiceModel(q);
+          if (speak) {
+            const stream = speakStream(true);
+            try {
+              const reply = await voiceBrain.askStream(
+                q,
+                textSession,
+                model,
+                false,
+                (t: string, m: number) => stream.feed(t, m),
+              );
+              if (reply.sessionId) textSession = reply.sessionId;
+              const { confirm } = await stream.finish();
+              // A write proposal from the Testing tab: show + speak it; the
+              // user types yes/no as their next message (same session).
+              if (confirm) speakText(`[tone:neutral] ${confirm}`, true);
+              return { ok: true, text: parseTone(reply.text).text };
+            } catch (streamErr) {
+              stream.abort();
+              console.log(
+                "[VOICE] text query stream failed → batch:",
+                String(streamErr),
+              );
+              // fall through to the batch path below
+            }
+          }
+          const reply = await voiceBrain.ask(q, textSession, model);
           if (reply.sessionId) textSession = reply.sessionId;
           if (speak) speakText(reply.text, true);
           return { ok: true, text: parseTone(reply.text).text };
