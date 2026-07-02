@@ -145,6 +145,8 @@ function MascotApp() {
     useState<AgentInteraction | null>(null);
   // Push-to-talk voice indicator state (idle hides the badge).
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [wakeListening, setWakeListening] = useState(false);
+  const voiceStateRef = useRef<VoiceState>("idle");
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -271,7 +273,10 @@ function MascotApp() {
               },
               sendAudio: (pcm: Float32Array) => window.foxy.voiceAudio(pcm),
               abort: () => window.foxy.voiceAbort(),
-              setState: (s: VoiceState) => setVoiceState(s),
+              setState: (s: VoiceState) => {
+                voiceStateRef.current = s;
+                setVoiceState(s);
+              },
             });
             return voiceController;
           },
@@ -314,6 +319,33 @@ function MascotApp() {
       },
     );
 
+    // Wake word lifecycle: main broadcasts whether listening should be on
+    // (voiceEnabled && voiceWakeEnabled). The listener is created lazily.
+    let wakeListener: import("./voice/wake-listener").WakeListener | null =
+      null;
+    const unsubWake = window.foxy.onVoiceWakeState((listening: boolean) => {
+      void (async () => {
+        if (listening && !wakeListener) {
+          const { WakeListener } = await import("./voice/wake-listener");
+          wakeListener = new WakeListener({
+            send: (pcm: Float32Array) => window.foxy.voiceWakeAudio(pcm),
+            isPaused: () => voiceStateRef.current !== "idle",
+          });
+        }
+        if (listening) {
+          await wakeListener!
+            .start()
+            .catch((e: unknown) =>
+              console.log("[VOICE:wake] start failed:", e),
+            );
+          setWakeListening(wakeListener!.isRunning());
+        } else {
+          wakeListener?.stop();
+          setWakeListening(false);
+        }
+      })();
+    });
+
     return () => {
       unsubMascot();
       unsubPerm();
@@ -326,6 +358,8 @@ function MascotApp() {
       unsubVSpeak();
       unsubVStop();
       unsubVPlay();
+      unsubWake();
+      wakeListener?.stop();
       voiceTts?.cancel();
     };
   }, []);
@@ -728,6 +762,22 @@ function MascotApp() {
       {/* Voice indicator — only while a push-to-talk turn is active */}
       {voiceState !== "idle" && (
         <div className="voice-indicator">{voiceState}</div>
+      )}
+
+      {/* Wake-word armed badge — idle only, hidden while a turn is live */}
+      {wakeListening && voiceState === "idle" && (
+        <div
+          title="Wake word armed — say 'Hey Foxy'"
+          style={{
+            position: "absolute",
+            top: 2,
+            right: 2,
+            fontSize: 9,
+            opacity: 0.8,
+          }}
+        >
+          {"\u{1F399}"}
+        </div>
       )}
 
       {/* Mascot character */}

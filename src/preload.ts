@@ -190,4 +190,16 @@ contextBridge.exposeInMainWorld("foxy", {
   // Text-drive (voice replica): type a command → reply text, optionally spoken.
   voiceTextQuery: (text: string, speak: boolean) =>
     ipcRenderer.invoke(IPC.VOICE_TEXT_QUERY, text, speak),
+  // Wake word ("hey foxy") + presence
+  voiceWakeAudio: (pcm: Float32Array) =>
+    ipcRenderer.send(IPC.VOICE_WAKE_AUDIO, pcm.buffer),
+  onVoiceWakeState: (fn: (listening: boolean) => void) => {
+    const handler = (_e: any, listening: boolean) => fn(listening);
+    ipcRenderer.on(IPC.VOICE_WAKE_STATE, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_WAKE_STATE, handler);
+  },
+  autostartGet: () => ipcRenderer.invoke(IPC.AUTOSTART_GET),
+  autostartSet: (enabled: boolean) =>
+    ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled),
+  testGreeting: () => ipcRenderer.invoke(IPC.AGENT_TEST_GREETING),
 });
