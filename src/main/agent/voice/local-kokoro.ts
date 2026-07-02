@@ -11,6 +11,13 @@ interface KokoroLike {
     text: string,
     opts: { voice: string; speed?: number },
   ): Promise<{ audio: Float32Array; sampling_rate: number }>;
+  stream(
+    splitter: unknown,
+    opts: { voice: string; speed?: number },
+  ): AsyncGenerator<{
+    text: string;
+    audio: { audio: Float32Array; sampling_rate: number };
+  }>;
 }
 
 export const DEFAULT_VOICE = "af_bella";
@@ -109,4 +116,68 @@ function encodeWav(samples: Float32Array, sampleRate: number): Buffer {
     off += 2;
   }
   return buf;
+}
+
+export interface SpeechStream {
+  /** Push streamed text (any granularity; kokoro splits sentences itself). */
+  push(text: string): void;
+  /** No more text — remaining sentences flush, then onDone fires. */
+  close(): void;
+  /** Barge-in: stop synthesizing; pending sentences are dropped. */
+  abort(): void;
+}
+
+/** Streaming synthesis: text goes in as it arrives, per-sentence WAV buffers
+ *  come out via onWav. onDone fires after the last sentence (or on abort). */
+export function createSpeechStream(
+  voice: string,
+  speed: number,
+  onWav: (wav: Buffer) => void,
+  onDone: () => void,
+  onError: (e: unknown) => void,
+): SpeechStream {
+  let aborted = false;
+  const splitterP: Promise<any> = (async () => {
+    const { TextSplitterStream } = await esmImport("kokoro-js");
+    const tts = await getTts();
+    const splitter = new TextSplitterStream();
+    void (async () => {
+      try {
+        for await (const chunk of tts.stream(splitter, { voice, speed })) {
+          if (aborted) break;
+          onWav(encodeWav(chunk.audio.audio, chunk.audio.sampling_rate));
+        }
+      } catch (e) {
+        if (!aborted) onError(e);
+      } finally {
+        onDone();
+      }
+    })();
+    return splitter;
+  })();
+  splitterP.catch((e) => {
+    onError(e); // model failed to load — surface once
+    onDone();
+  });
+  return {
+    push: (t) =>
+      void splitterP
+        .then((s) => {
+          if (!aborted && t) s.push(t);
+        })
+        .catch(() => {}),
+    close: () => void splitterP.then((s) => s.close()).catch(() => {}),
+    abort: () => {
+      aborted = true;
+      void splitterP
+        .then((s) => {
+          try {
+            s.close();
+          } catch {
+            /* already closed */
+          }
+        })
+        .catch(() => {});
+    },
+  };
 }
