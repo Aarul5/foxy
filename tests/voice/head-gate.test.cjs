@@ -79,4 +79,14 @@ function mk() {
   eq(out.text.join(""), "[", "tiny buffered head flushed on end");
 }
 
+// 8. Tag delivered char-by-char: the space AFTER "]" must not leak into the
+//    spoken text (single-feed strips it; chunked delivery must match).
+{
+  const { g, out } = mk();
+  for (const ch of "[tone:excited] Go go go!") g.feed(ch, 0);
+  g.end();
+  eq(out.tones, ["excited"], "char-by-char tag parses");
+  eq(out.text.join(""), "Go go go!", "no leading-space leak after chunked tag");
+}
+
 report("head-gate");

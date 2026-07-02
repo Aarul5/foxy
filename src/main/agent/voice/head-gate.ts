@@ -17,6 +17,9 @@ export class HeadGate {
   private headDone = false;
   private confirm = false;
   private confirmBuf = "";
+  // A tag consumed the head but its trailing space hasn't arrived yet (tag
+  // split across deltas) — strip leading whitespace from the next text.
+  private stripNext = false;
 
   constructor(private readonly ev: GateEvents) {}
 
@@ -28,12 +31,18 @@ export class HeadGate {
       this.headDone = false;
       this.confirm = false;
       this.confirmBuf = "";
+      this.stripNext = false;
     }
     if (this.confirm) {
       this.confirmBuf += text;
       return;
     }
     if (this.headDone) {
+      if (this.stripNext) {
+        text = text.replace(/^\s+/, "");
+        if (!text) return; // still only whitespace — keep stripping
+        this.stripNext = false;
+      }
       this.ev.onText(text);
       return;
     }
@@ -55,6 +64,7 @@ export class HeadGate {
         this.ev.onTone(tag.slice(5).trim());
         this.headDone = true;
         if (rest) this.ev.onText(rest);
+        else this.stripNext = true; // tag's trailing space arrives next delta
         return;
       }
       if (tag === "confirm") {
