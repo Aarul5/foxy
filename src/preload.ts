@@ -177,13 +177,13 @@ contextBridge.exposeInMainWorld("foxy", {
     fn: (data: {
       bytes: Uint8Array;
       mime: string;
+      turnId?: number;
+      seq?: number;
+      final?: boolean;
       outOfBand?: boolean;
     }) => void,
   ) => {
-    const handler = (
-      _e: any,
-      data: { bytes: Uint8Array; mime: string; outOfBand?: boolean },
-    ) => fn(data);
+    const handler = (_e: any, data: any) => fn(data);
     ipcRenderer.on(IPC.VOICE_PLAY_AUDIO, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_PLAY_AUDIO, handler);
   },

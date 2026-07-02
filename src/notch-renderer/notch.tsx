@@ -261,11 +261,12 @@ function MascotApp() {
               tts: {
                 speak: (t: string) =>
                   voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
-                playAudio: (
-                  bytes: Uint8Array,
-                  mime: string,
-                  onEnd?: () => void,
-                ) => voiceTts!.playAudio(bytes, mime, onEnd),
+                playChunk: (
+                  chunk: import("./voice/chunk-queue").SpeechChunk & {
+                    outOfBand?: boolean;
+                  },
+                  onAllDone?: () => void,
+                ) => voiceTts!.playChunk(chunk, onAllDone),
                 cancel: () => voiceTts!.cancel(),
               },
               sendAudio: (pcm: Float32Array) => window.foxy.voiceAudio(pcm),
@@ -290,9 +291,25 @@ function MascotApp() {
       void ensureVoice().then((c) => c.onStopSpeaking());
     });
     const unsubVPlay = window.foxy.onVoicePlayAudio(
-      (d: { bytes: Uint8Array; mime: string; outOfBand?: boolean }) => {
+      (d: {
+        bytes: Uint8Array;
+        mime: string;
+        turnId?: number;
+        seq?: number;
+        final?: boolean;
+        outOfBand?: boolean;
+      }) => {
         void ensureVoice().then((c) =>
-          c.onPlayAudio(d.bytes, d.mime, d.outOfBand),
+          c.onPlayChunk({
+            bytes: d.bytes,
+            mime: d.mime,
+            // Legacy one-shot sends carry no turn fields — treat each as its
+            // own completed turn so they still play.
+            turnId: d.turnId ?? -1,
+            seq: d.seq ?? 0,
+            final: d.final ?? true,
+            outOfBand: d.outOfBand,
+          }),
         );
       },
     );

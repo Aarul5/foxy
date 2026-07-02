@@ -2,11 +2,20 @@ const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
 export type VoiceState = "idle" | "recording" | "thinking" | "speaking";
 
+export interface SpeechChunkPayload {
+  bytes: Uint8Array;
+  mime: string;
+  turnId: number;
+  seq: number;
+  final: boolean;
+  outOfBand?: boolean;
+}
+
 export interface VoiceControllerDeps {
   recorder: { start: () => Promise<void>; stop: () => Float32Array };
   tts: {
     speak: (text: string) => void;
-    playAudio: (bytes: Uint8Array, mime: string, onEnd?: () => void) => void;
+    playChunk: (chunk: SpeechChunkPayload, onAllDone?: () => void) => void;
     cancel: () => void;
   };
   /** Send captured PCM to main for native transcription → routing. */
@@ -71,15 +80,16 @@ export class VoiceController {
     this.set("speaking");
     this.deps.tts.speak(text);
   }
-  /** Main sent synthesized audio (remote TTS) → play it. Same out-of-band rule
-   *  as onSpeak: a text-drive reply plays even from idle. */
-  onPlayAudio(bytes: Uint8Array, mime: string, outOfBand = false): void {
-    if (this.state === "idle" && !outOfBand) {
+  /** Main sent a streamed speech chunk → queue/play it. While idle we ignore
+   *  chunks from a cancelled turn (barge-in) — but an out-of-band chunk
+   *  (text-drive / Testing tab) never ran the mic flow, so it always plays. */
+  onPlayChunk(chunk: SpeechChunkPayload): void {
+    if (this.state === "idle" && !chunk.outOfBand) {
       this.deps.tts.cancel();
       return;
     }
     this.set("speaking");
-    this.deps.tts.playAudio(bytes, mime, () => this.onSpeakDone());
+    this.deps.tts.playChunk(chunk, () => this.onSpeakDone());
   }
   /** TTS finished (wired to the utterance 'end' / audio 'ended' event). */
   onSpeakDone(): void {

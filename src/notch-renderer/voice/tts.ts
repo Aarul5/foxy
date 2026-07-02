@@ -1,4 +1,5 @@
 import { toSpeakable } from "./markdown";
+import { ChunkQueue, SpeechChunk } from "./chunk-queue";
 
 /** Local Windows TTS via the Web Speech API. Strips markdown first; cancel()
  *  is barge-in. Voice selection prefers the OS default voice (callers/Plan-3
@@ -43,37 +44,78 @@ export class Tts {
     window.speechSynthesis.speak(u);
   }
 
-  /** Play pre-synthesized audio bytes (remote TTS). Replaces any current audio. */
-  playAudio(bytes: Uint8Array, mime: string, onEnd?: () => void): void {
-    this.cancel(); // stop local speech / prior clip
-    const blob = new Blob([bytes as BlobPart], { type: mime || "audio/mpeg" });
+  private queue = new ChunkQueue();
+  private chunkPlaying = false;
+  private onQueueDone: (() => void) | null = null;
+
+  /** Queue/play a streamed speech chunk. Chunks of a newer turn replace the
+   *  current queue; stale-turn chunks are dropped; a zero-length final marker
+   *  completes the turn. onAllDone fires once the final chunk finishes. */
+  playChunk(chunk: SpeechChunk, onAllDone?: () => void): void {
+    const r = this.queue.push(chunk);
+    if (r === "stale") return;
+    if (r === "reset") {
+      // New turn: silence whatever was playing, keep the fresh queue.
+      window.speechSynthesis.cancel();
+      this.stopAudioElement();
+      this.chunkPlaying = false;
+    }
+    if (onAllDone) this.onQueueDone = onAllDone;
+    console.log(
+      `[VOICE:tts] chunk turn=${chunk.turnId} seq=${chunk.seq} ${chunk.bytes.length}b${chunk.final ? " FINAL" : ""}`,
+    );
+    this.pump();
+  }
+
+  private pump(): void {
+    if (this.chunkPlaying) return;
+    const c = this.queue.next();
+    if (!c) {
+      if (this.queue.isDone()) {
+        const done = this.onQueueDone;
+        this.onQueueDone = null;
+        done?.();
+      }
+      return;
+    }
+    this.chunkPlaying = true;
+    const blob = new Blob([c.bytes as BlobPart], {
+      type: c.mime || "audio/wav",
+    });
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     this.audio = audio;
-    const done = () => {
+    const next = () => {
       URL.revokeObjectURL(url);
       if (this.audio === audio) this.audio = null;
-      onEnd?.();
+      this.chunkPlaying = false;
+      this.pump();
     };
-    audio.onended = done;
+    audio.onended = next;
     audio.onerror = () => {
-      console.log("[VOICE:tts] audio playback error");
-      done();
+      console.log("[VOICE:tts] chunk playback error");
+      next();
     };
-    console.log(`[VOICE:tts] playing ${bytes.length}b ${mime}`);
     void audio.play().catch((e) => {
       console.log("[VOICE:tts] play() rejected:", e?.message);
-      done();
+      next();
     });
   }
 
-  cancel(): void {
-    console.log("[VOICE:tts] cancel");
-    window.speechSynthesis.cancel();
+  private stopAudioElement(): void {
     if (this.audio) {
       this.audio.onended = null;
       this.audio.pause();
       this.audio = null;
     }
+  }
+
+  cancel(): void {
+    console.log("[VOICE:tts] cancel");
+    window.speechSynthesis.cancel();
+    this.queue.clear();
+    this.chunkPlaying = false;
+    this.onQueueDone = null;
+    this.stopAudioElement();
   }
 }
