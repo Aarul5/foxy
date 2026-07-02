@@ -64,15 +64,38 @@ export interface VoiceBrainOpts {
 /** One conversational turn on the subscription CLI, with session continuity. */
 export class VoiceBrain {
   private child: ReturnType<typeof spawn> | null = null;
+  // The child a barge-in killed: its turn must REJECT even if output arrives
+  // before the process tree fully dies (never speak a cancelled reply).
+  private abortedChild: ReturnType<typeof spawn> | null = null;
 
   constructor(private readonly opts: VoiceBrainOpts) {}
 
-  /** Kill the in-flight turn (barge-in). The pending ask() rejects. */
+  /** Kill the in-flight turn (barge-in). The pending ask()/askStream rejects. */
   abort(): void {
-    if (this.child) {
-      this.child.kill();
-      this.child = null;
+    const child = this.child;
+    if (!child) return;
+    this.abortedChild = child;
+    if (process.platform === "win32" && child.pid) {
+      // shell:true wraps the CLI in cmd.exe — a plain kill() only takes down
+      // the wrapper and the claude grandchild keeps streaming. Kill the tree.
+      try {
+        spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          windowsHide: true,
+        });
+      } catch {
+        child.kill();
+      }
+    } else {
+      child.kill();
     }
+    this.child = null;
+  }
+
+  /** True (once) if this child was ended by abort(); clears the flag. */
+  private consumeAborted(child: ReturnType<typeof spawn>): boolean {
+    if (this.abortedChild !== child) return false;
+    this.abortedChild = null;
+    return true;
   }
 
   ask(
@@ -114,6 +137,10 @@ export class VoiceBrain {
       child.on("close", (code) => {
         clearTimeout(timer);
         this.child = null;
+        if (this.consumeAborted(child)) {
+          reject(new Error("voice turn aborted"));
+          return;
+        }
         if (code !== 0) {
           reject(
             new Error(
@@ -187,6 +214,10 @@ export class VoiceBrain {
       child.on("close", (code) => {
         clearTimeout(timer);
         this.child = null;
+        if (this.consumeAborted(child)) {
+          reject(new Error("voice turn aborted"));
+          return;
+        }
         const env = parser.end();
         if (env) {
           resolve({
