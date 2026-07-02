@@ -107,6 +107,15 @@ export class NativeWhisper {
     throw new Error(line.replace(/^ERR\t?/, ""));
   }
 
+  /** Pre-spawn the worker and force the model load with 0.3s of silence, so
+   *  the first real utterance doesn't pay the ~6-8s cold start. Idempotent. */
+  warmup(): void {
+    this.transcribe(new Float32Array(4800)).then(
+      (t) => log("warm (silence →", JSON.stringify(t), ")"),
+      (e) => log("warmup failed:", String(e)),
+    );
+  }
+
   dispose(): void {
     this.child?.kill();
     this.child = null;
