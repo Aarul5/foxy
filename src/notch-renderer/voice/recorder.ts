@@ -12,7 +12,7 @@ export class Recorder {
   private node: ScriptProcessorNode | null = null;
   private chunks: Float32Array[] = [];
 
-  async start(): Promise<void> {
+  async start(onFrame?: (rms: number, frameMs: number) => void): Promise<void> {
     this.chunks = [];
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -27,8 +27,14 @@ export class Recorder {
     // ScriptProcessor is deprecated but dependency-free and works in Electron.
     this.node = this.ctx.createScriptProcessor(4096, 1, 1);
     this.node.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
       // Copy — the underlying buffer is reused by the audio thread.
-      this.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      this.chunks.push(new Float32Array(data));
+      if (onFrame) {
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+        onFrame(Math.sqrt(sum / data.length), (data.length / 16000) * 1000);
+      }
     };
     // Route through a muted gain so onaudioprocess fires WITHOUT echoing the
     // mic back to the speakers.

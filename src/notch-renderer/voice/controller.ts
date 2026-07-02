@@ -1,3 +1,5 @@
+import { EndpointDetector } from "./endpoint";
+
 const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
 export type VoiceState = "idle" | "recording" | "thinking" | "speaking";
@@ -12,7 +14,10 @@ export interface SpeechChunkPayload {
 }
 
 export interface VoiceControllerDeps {
-  recorder: { start: () => Promise<void>; stop: () => Float32Array };
+  recorder: {
+    start: (onFrame?: (rms: number, frameMs: number) => void) => Promise<void>;
+    stop: () => Float32Array;
+  };
   tts: {
     speak: (text: string) => void;
     playChunk: (chunk: SpeechChunkPayload, onAllDone?: () => void) => void;
@@ -46,10 +51,19 @@ export class VoiceController {
   toggle(): void {
     if (this.state === "idle") {
       this.set("recording");
-      void this.deps.recorder.start().catch((e) => {
-        log("recorder start failed → idle:", e);
-        this.set("idle");
-      });
+      const endpoint = new EndpointDetector();
+      void this.deps.recorder
+        .start((rms, frameMs) => {
+          if (this.state !== "recording") return; // sent/cancelled — ignore stragglers
+          if (endpoint.feed(rms, frameMs) === "send") {
+            log("auto-endpoint → send");
+            this.toggle(); // same path as the second tap
+          }
+        })
+        .catch((e) => {
+          log("recorder start failed → idle:", e);
+          this.set("idle");
+        });
     } else if (this.state === "recording") {
       const pcm = this.deps.recorder.stop();
       if (pcm.length === 0) {
