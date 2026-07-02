@@ -14,6 +14,7 @@
     "build:preload": "tsc -p tsconfig.preload.json",
     "build": "npm run build:main && npm run build:preload && npm run build:mascot && npm run build:panel && npm run build:voice-mcp",
     "build:voice-mcp": "node esbuild.voice-mcp.mjs",
+    "test:voice": "node tests/voice/run.cjs",
     "dev:panel": "vite --config vite.panel.config.ts",
     "start": "electron .",
     "fetch-tts-model": "node scripts/fetch-tts-model.mjs",
