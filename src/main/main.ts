@@ -831,6 +831,9 @@ app.whenReady().then(() => {
     });
 
     // Barge-in: abort an in-flight brain turn and return the renderer to idle.
+    // No explicit pipeline abort here: killing the brain rejects the in-flight
+    // askStream, whose catch aborts its SpeechTurn; STOP_SPEAKING clears
+    // renderer playback immediately as the parallel safeguard.
     ipcMain.on(IPC.VOICE_ABORT, () => {
       console.log("[VOICE] abort (barge-in)");
       voiceBrain.abort();

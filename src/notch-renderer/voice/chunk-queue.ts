@@ -1,5 +1,7 @@
 // Ordering/completion logic for streamed speech chunks — pure so it's testable
 // without DOM Audio. The Tts class drives actual playback from it.
+// SpeechChunk deliberately omits outOfBand: that's caller-side delivery
+// metadata the controller checks BEFORE queuing (controller.onPlayChunk).
 
 export interface SpeechChunk {
   turnId: number;
