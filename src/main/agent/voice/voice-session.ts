@@ -5,9 +5,18 @@ import {
 import { routeUtterance } from "./router";
 import { matchYesNo } from "./intents";
 
+export interface StreamingSpeech {
+  feed(text: string, msgIndex: number): void;
+  finish(): Promise<{ confirm: string | null }>;
+  abort(): void;
+}
+
 export interface VoiceSessionDeps {
   speak: (text: string) => void;
   stopSpeaking: () => void;
+  /** Start a streamed speech turn (Kokoro pipeline). Optional — without it
+   *  (or without brain.askStream) converse falls back to the batch path. */
+  speakStream?: () => StreamingSpeech;
   permissions: {
     hasPending: () => boolean;
     approveSelected: () => void;
@@ -21,6 +30,13 @@ export interface VoiceSessionDeps {
       sessionId?: string,
       model?: string,
       allowWrites?: boolean,
+    ) => Promise<{ text: string; sessionId?: string }>;
+    askStream?: (
+      text: string,
+      sessionId: string | undefined,
+      model: string | undefined,
+      allowWrites: boolean,
+      onDelta: (text: string, msgIndex: number) => void,
     ) => Promise<{ text: string; sessionId?: string }>;
     /** Kill an in-flight turn (barge-in). */
     abort?: () => void;
@@ -36,6 +52,7 @@ export class VoiceSession implements InteractionChannel {
   private aborting = false;
   // A write the brain proposed and is waiting on a spoken yes/no for.
   private pendingConfirm = false;
+  private activeStream: StreamingSpeech | null = null;
 
   constructor(private readonly deps: VoiceSessionDeps) {}
 
@@ -61,6 +78,8 @@ export class VoiceSession implements InteractionChannel {
       case "stop":
         this.aborting = true;
         this.deps.brain.abort?.();
+        this.activeStream?.abort();
+        this.activeStream = null;
         this.deps.stopSpeaking();
         return;
       case "control":
@@ -83,28 +102,7 @@ export class VoiceSession implements InteractionChannel {
       }
       case "converse": {
         this.aborting = false;
-        try {
-          const reply = await this.deps.brain.ask(
-            text,
-            this.sessionId,
-            decision.model,
-          );
-          if (reply.sessionId) this.sessionId = reply.sessionId;
-          // [CONFIRM] <desc> → the brain wants to do a write; speak the proposal
-          // and wait for a spoken yes/no instead of saying it verbatim.
-          const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
-          if (proposal) {
-            this.pendingConfirm = true;
-            this.deps.speak(proposal[1].trim() || "Should I go ahead?");
-          } else {
-            this.deps.speak(reply.text);
-          }
-        } catch {
-          // Aborted (barge-in) → stay silent; a real failure → brief apology.
-          if (!this.aborting) {
-            this.deps.speak("Sorry, I had trouble with that.");
-          }
-        }
+        await this.converse(text, decision.model, false);
         return;
       }
     }
@@ -121,24 +119,84 @@ export class VoiceSession implements InteractionChannel {
     if (answer === "yes") {
       this.pendingConfirm = false;
       this.aborting = false;
-      try {
-        // Confirmed-write turn: resume the session with writes enabled so the
-        // brain actually performs the action it proposed.
-        const reply = await this.deps.brain.ask(
-          "The user confirmed. Perform that action now and report the result in one short sentence.",
-          this.sessionId,
-          "sonnet",
-          true,
-        );
-        if (reply.sessionId) this.sessionId = reply.sessionId;
-        this.deps.speak(reply.text);
-      } catch {
-        if (!this.aborting) this.deps.speak("Sorry, I couldn't complete that.");
-      }
+      // Confirmed-write turn: resume the session with writes enabled so the
+      // brain actually performs the action it proposed.
+      await this.converse(
+        "The user confirmed. Perform that action now and report the result in one short sentence.",
+        "sonnet",
+        true,
+      );
       return;
     }
     // Neither yes nor no → treat it as a fresh request.
     this.pendingConfirm = false;
     await this.handleUtterance(text);
+  }
+
+  /** One conversational turn: streamed when wired, batch otherwise. A stream
+   *  failure that wasn't a barge-in gets ONE batch retry. */
+  private async converse(
+    text: string,
+    model: string | undefined,
+    allowWrites: boolean,
+  ): Promise<void> {
+    const canStream = !!(this.deps.speakStream && this.deps.brain.askStream);
+    if (!canStream) {
+      await this.converseBatch(text, model, allowWrites);
+      return;
+    }
+    const stream = this.deps.speakStream!();
+    this.activeStream = stream;
+    try {
+      const reply = await this.deps.brain.askStream!(
+        text,
+        this.sessionId,
+        model,
+        allowWrites,
+        (t, m) => stream.feed(t, m),
+      );
+      if (reply.sessionId) this.sessionId = reply.sessionId;
+      const { confirm } = await stream.finish();
+      if (confirm) {
+        this.pendingConfirm = true;
+        this.deps.speak(confirm);
+      }
+    } catch {
+      stream.abort();
+      if (!this.aborting) await this.converseBatch(text, model, allowWrites);
+    } finally {
+      if (this.activeStream === stream) this.activeStream = null;
+    }
+  }
+
+  /** Today's non-streaming turn — also the streaming path's fallback. */
+  private async converseBatch(
+    text: string,
+    model: string | undefined,
+    allowWrites: boolean,
+  ): Promise<void> {
+    try {
+      const reply = await this.deps.brain.ask(
+        text,
+        this.sessionId,
+        model,
+        allowWrites,
+      );
+      if (reply.sessionId) this.sessionId = reply.sessionId;
+      // [CONFIRM] <desc> → the brain wants to do a write; speak the proposal
+      // and wait for a spoken yes/no instead of saying it verbatim.
+      const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
+      if (proposal) {
+        this.pendingConfirm = true;
+        this.deps.speak(proposal[1].trim() || "Should I go ahead?");
+      } else {
+        this.deps.speak(reply.text);
+      }
+    } catch {
+      // Aborted (barge-in) → stay silent; a real failure → brief apology.
+      if (!this.aborting) {
+        this.deps.speak("Sorry, I had trouble with that.");
+      }
+    }
   }
 }
