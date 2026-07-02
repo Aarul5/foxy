@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { StreamJsonParser } from "./stream-parser";
 
 // Built-in tools the voice brain must never use (it's a conversational + MCP
 // assistant, not a coding agent). Always blocked, on every turn.
@@ -11,17 +12,24 @@ export interface VoiceArgsOpts {
   sessionId?: string;
   model?: string;
   maxTurns?: number;
+  /** stream-json with partial messages (requires --verbose per CLI). */
+  stream?: boolean;
 }
 
 /** Build the argv for one conversational voice turn. Pure. */
 export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
-  const args = [
-    "-p",
-    "--output-format",
-    "json",
-    "--permission-mode",
-    "bypassPermissions",
-  ];
+  const args = ["-p"];
+  if (o.stream) {
+    args.push(
+      "--output-format",
+      "stream-json",
+      "--include-partial-messages",
+      "--verbose", // the CLI refuses -p + stream-json without it
+    );
+  } else {
+    args.push("--output-format", "json");
+  }
+  args.push("--permission-mode", "bypassPermissions");
   if (o.model) args.push("--model", o.model);
   if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
   // No --tools allowlist: all MCP read tools (foxy, Slack, Notion, ADO) stay
@@ -127,6 +135,71 @@ export class VoiceBrain {
           });
         } catch {
           resolve({ text: stdout });
+        }
+      });
+      child.stdin.write(prompt);
+      child.stdin.end();
+    });
+  }
+
+  /** One streaming turn: onDelta fires per speakable text delta while the
+   *  reply is being produced; resolves with the same envelope shape as ask().
+   *  MAX_THINKING_TOKENS=0 trims silent thinking before the first word. */
+  askStream(
+    prompt: string,
+    sessionId: string | undefined,
+    model: string | undefined,
+    allowWrites: boolean,
+    onDelta: (text: string, msgIndex: number) => void,
+  ): Promise<VoiceReply> {
+    const command = this.opts.command ?? "claude";
+    const args = buildVoiceArgs({
+      disallowedTools: allowWrites ? undefined : this.opts.writeTools,
+      mcpConfigPath: this.opts.mcpConfigPath,
+      system: this.opts.system,
+      model: model ?? this.opts.model,
+      maxTurns: this.opts.maxTurns,
+      sessionId,
+      stream: true,
+    });
+    return new Promise<VoiceReply>((resolve, reject) => {
+      const child = spawn(command, args, {
+        cwd: this.opts.cwd,
+        shell: process.platform === "win32",
+        windowsHide: true,
+        env: { ...process.env, MAX_THINKING_TOKENS: "0" },
+      });
+      this.child = child;
+      const parser = new StreamJsonParser(onDelta);
+      let stderr = "";
+      // Streaming turns include tool round-trips — allow longer than batch.
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("voice claude (stream) timed out"));
+      }, this.opts.timeoutMs ?? 120_000);
+      child.stdout.on("data", (d) => parser.feed(d.toString()));
+      child.stderr.on("data", (d) => (stderr += d.toString()));
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        this.child = null;
+        reject(err);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        this.child = null;
+        const env = parser.end();
+        if (env) {
+          resolve({
+            text: env.text,
+            sessionId: env.sessionId,
+            costUsd: env.costUsd,
+          });
+        } else {
+          reject(
+            new Error(
+              `voice claude (stream) exited ${code} with no result envelope: ${stderr.trim().slice(0, 300)}`,
+            ),
+          );
         }
       });
       child.stdin.write(prompt);
