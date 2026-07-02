@@ -279,6 +279,16 @@ export interface AppSettings {
   voiceTtsVoice?: string;
   /** Local Kokoro speaking speed (0.8–1.3, default 1.1). */
   voiceTtsSpeed?: number;
+  /** Always-listening "Hey Foxy" wake word (opt-in; mic badge shows when live). */
+  voiceWakeEnabled?: boolean;
+  /** Speak a brief on the day's first unlock/login (inert unless voiceEnabled). */
+  greetingEnabled?: boolean;
+  /** Start Foxy at Windows login. */
+  autoStartEnabled?: boolean;
+  /** Last day (local YYYY-MM-DD) a first-of-day greeting was spoken. */
+  lastGreetingDate?: string;
+  /** Epoch ms of the last greeting of any kind (throttle). */
+  lastGreetingAt?: number;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
@@ -319,6 +329,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceHotkey: "Shift+V",
   voiceTtsVoice: "af_bella",
   voiceTtsSpeed: 1.1,
+  voiceWakeEnabled: false,
+  greetingEnabled: true,
+  autoStartEnabled: false,
   httpPort: 49152,
   overlaySize: "XS",
   activeMascot: "default",

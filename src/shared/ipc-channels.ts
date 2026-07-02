@@ -46,6 +46,11 @@ export const IPC = {
   VOICE_PLAY_AUDIO: "voice:play-audio", // main → renderer (synthesized audio bytes + mime)
   VOICE_STOP_SPEAKING: "voice:stop-speaking", // main → renderer (turn over / barge-in)
   VOICE_TEXT_QUERY: "voice:text-query", // renderer → main (type a command → reply text, optionally spoken)
+  VOICE_WAKE_AUDIO: "voice:wake-audio", // renderer → main (2s PCM window for wake matching)
+  VOICE_WAKE_STATE: "voice:wake-state", // main → renderer (wake listening on/off → mic badge)
+  AUTOSTART_GET: "autostart:get", // renderer → main (OS login-item truth)
+  AUTOSTART_SET: "autostart:set", // renderer → main (toggle start-at-login)
+  AGENT_TEST_GREETING: "agent:test-greeting", // renderer → main (debug: fire greeting)
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",
