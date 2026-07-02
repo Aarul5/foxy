@@ -1,7 +1,7 @@
 # Voice Streaming Design — "Foxy speaks while it thinks"
 
 - **Date:** 2026-07-02
-- **Status:** Approved design, pre-implementation
+- **Status:** Implemented (plan: `docs/specs/plans/2026-07-02-voice-streaming.md`; commits a569ee5…c84de59)
 - **Branch:** `foxy-connector`
 - **Owner ask:** "more realistic and low latency … a buddy always there to talk"
 
@@ -157,6 +157,26 @@ a single `final:true` chunk through the same player.
 4. **Ear test** (owner): sentence-gap quality, ack naturalness, barge-in.
 
 ## 6. Assumptions & Unknowns
+
+**Checkpoint results (2026-07-02, implementation day):**
+
+- Kokoro stream chunk shape: **confirmed** against the real bundled model —
+  word-by-word feed → per-sentence `{text, audio:{audio: Float32Array,
+sampling_rate}}`; model load 1.5s, 2 sentences in 1.9s (probe 9/9).
+- `MAX_THINKING_TOKENS=0`: **confirmed honored** — live smoke saw 0
+  thinking_delta lines.
+- Tone gating over a live stream: **confirmed** — `[tone:warm]` captured +
+  stripped, spoken text clean.
+- Live first-delta: 3.1s on an idle account (morning probe) but **18–22s under
+  today's heavy subagent load** (API queueing) — the smart ack (1.2s) covers
+  the gap either way. Re-measure in normal use.
+- Abort semantics: original `child.kill()` did NOT stop the claude process
+  tree on Windows (shell:true wrapper) — fixed in 269ba24 with taskkill /T +
+  aborted-turn rejection; regression harness `brain-abort` covers it.
+- Chunked tag whitespace: `[tone:x]` split across deltas leaked a leading
+  space — fixed in 1d882ba (HeadGate stripNext).
+- Kokoro inter-sentence gap quality + in-app end-to-end: **pending the
+  owner's ear test** (`npm run dev`, voice turn + Testing tab).
 
 - **Kokoro inter-sentence gap**: assumed natural; if choppy, merge short
   sentences before synth (checkpoint: ear test).

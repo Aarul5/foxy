@@ -5,7 +5,7 @@
 **Goal:** Foxy starts speaking ~2–4s after a voice/text query instead of ~12s, by overlapping the claude reply stream with sentence-level Kokoro synthesis and chunked playback (spec: `docs/specs/2026-07-02-voice-streaming-design.md`).
 **Architecture:** `claude -p --output-format stream-json` NDJSON → pure `StreamJsonParser` → pure `HeadGate` (`[tone:]`/`[CONFIRM]`) → `SpeechTurn` pipeline (main) → Kokoro `tts.stream()` per-sentence WAV chunks → extended `VOICE_PLAY_AUDIO {turnId,seq,final}` → renderer `ChunkQueue` player. Smart ack is a cached WAV queued at 1.2s if no real chunk arrived. Whisper/Kokoro/acks pre-warm at startup.
 **Tech Stack:** Electron main (CJS TS), kokoro-js 1.2.1 (`stream` + `TextSplitterStream`, already installed), claude CLI 2.1.197 (stream-json verified live), esbuild-CJS node harnesses (no test framework in repo — `tests/voice/*.test.cjs`, matching the repo's harness pattern).
-**Status:** Not started
+**Status:** In progress — Complete — all 11 tasks (in-app ear test pending owner)
 
 ## Verified facts this plan builds on (probed live 2026-07-02)
 
@@ -51,7 +51,7 @@ All harness commands run from the repo root: `C:\Users\ArulJothyJ\.gemini\antigr
 - Create: `src/main/agent/voice/stream-parser.ts`
 - Modify: `package.json` (script)
 
-- [ ] Create `tests/voice/esbuild-load.cjs` — shared helper that compiles a TS module to CJS in a temp file and requires it:
+- [x] Create `tests/voice/esbuild-load.cjs` — shared helper that compiles a TS module to CJS in a temp file and requires it:
 
 ```js
 // Compile a repo TS module to CJS via esbuild and require() it. Shared by all
@@ -108,7 +108,7 @@ function report(name) {
 module.exports = { loadTs, ok, eq, report, ROOT };
 ```
 
-- [ ] Create `tests/voice/run.cjs` — sequential runner:
+- [x] Create `tests/voice/run.cjs` — sequential runner:
 
 ```js
 // Run every *.test.cjs in this directory; exit non-zero if any fails.
@@ -135,8 +135,8 @@ console.log(
 process.exit(bad === 0 ? 0 : 1);
 ```
 
-- [ ] Add to `package.json` scripts (after `"build:voice-mcp"`): `"test:voice": "node tests/voice/run.cjs",`
-- [ ] Create `tests/voice/fixtures/stream-plain.ndjson` — trimmed shape-faithful transcript of the live probe (one JSON per line; note the thinking block, the split text deltas, a tool-nested delta that must be ignored, and a second message):
+- [x] Add to `package.json` scripts (after `"build:voice-mcp"`): `"test:voice": "node tests/voice/run.cjs",`
+- [x] Create `tests/voice/fixtures/stream-plain.ndjson` — trimmed shape-faithful transcript of the live probe (one JSON per line; note the thinking block, the split text deltas, a tool-nested delta that must be ignored, and a second message):
 
 ```
 {"type":"system","subtype":"init","cwd":"X","session_id":"sess-1","model":"claude-haiku-4-5-20251001"}
@@ -155,7 +155,7 @@ process.exit(bad === 0 ? 0 : 1);
 {"type":"result","subtype":"success","is_error":false,"result":"You have three meetings today.","session_id":"sess-1","total_cost_usd":0.01}
 ```
 
-- [ ] Create `tests/voice/stream-parser.test.cjs` (RED — module doesn't exist yet):
+- [x] Create `tests/voice/stream-parser.test.cjs` (RED — module doesn't exist yet):
 
 ```js
 const fs = require("fs");
@@ -224,8 +224,8 @@ const fixture = fs.readFileSync(
 report("stream-parser");
 ```
 
-- [ ] Run: `node tests/voice/stream-parser.test.cjs` → **expect FAILURE** (cannot resolve `src/main/agent/voice/stream-parser.ts`).
-- [ ] Create `src/main/agent/voice/stream-parser.ts` (GREEN):
+- [x] Run: `node tests/voice/stream-parser.test.cjs` → **expect FAILURE** (cannot resolve `src/main/agent/voice/stream-parser.ts`).
+- [x] Create `src/main/agent/voice/stream-parser.ts` (GREEN):
 
 ```ts
 // Incremental parser for `claude -p --output-format stream-json` NDJSON.
@@ -300,8 +300,8 @@ export class StreamJsonParser {
 }
 ```
 
-- [ ] Run: `node tests/voice/stream-parser.test.cjs` → **expect `✓ PASS stream-parser`, exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/stream-parser.test.cjs` → **expect `✓ PASS stream-parser`, exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice src/main/agent/voice/stream-parser.ts package.json
@@ -324,7 +324,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Create: `tests/voice/head-gate.test.cjs`, `src/main/agent/voice/head-gate.ts`
 
-- [ ] Create `tests/voice/head-gate.test.cjs` (RED):
+- [x] Create `tests/voice/head-gate.test.cjs` (RED):
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -419,8 +419,8 @@ function mk() {
 report("head-gate");
 ```
 
-- [ ] Run: `node tests/voice/head-gate.test.cjs` → **expect FAILURE** (module missing).
-- [ ] Create `src/main/agent/voice/head-gate.ts` (GREEN):
+- [x] Run: `node tests/voice/head-gate.test.cjs` → **expect FAILURE** (module missing).
+- [x] Create `src/main/agent/voice/head-gate.ts` (GREEN):
 
 ```ts
 // Per-message head gate for streamed voice text. Buffers the first few chars
@@ -516,8 +516,8 @@ export class HeadGate {
 }
 ```
 
-- [ ] Run: `node tests/voice/head-gate.test.cjs` → **expect `✓ PASS head-gate`, exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/head-gate.test.cjs` → **expect `✓ PASS head-gate`, exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice/head-gate.test.cjs src/main/agent/voice/head-gate.ts
@@ -539,7 +539,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Create: `tests/voice/chunk-queue.test.cjs`, `src/notch-renderer/voice/chunk-queue.ts`
 
-- [ ] Create `tests/voice/chunk-queue.test.cjs` (RED):
+- [x] Create `tests/voice/chunk-queue.test.cjs` (RED):
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -605,8 +605,8 @@ const c = (turnId, seq, final, size = 4) => ({
 report("chunk-queue");
 ```
 
-- [ ] Run: `node tests/voice/chunk-queue.test.cjs` → **expect FAILURE**.
-- [ ] Create `src/notch-renderer/voice/chunk-queue.ts` (GREEN):
+- [x] Run: `node tests/voice/chunk-queue.test.cjs` → **expect FAILURE**.
+- [x] Create `src/notch-renderer/voice/chunk-queue.ts` (GREEN):
 
 ```ts
 // Ordering/completion logic for streamed speech chunks — pure so it's testable
@@ -659,8 +659,8 @@ export class ChunkQueue {
 }
 ```
 
-- [ ] Run: `node tests/voice/chunk-queue.test.cjs` → **expect `✓ PASS chunk-queue`, exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/chunk-queue.test.cjs` → **expect `✓ PASS chunk-queue`, exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice/chunk-queue.test.cjs src/notch-renderer/voice/chunk-queue.ts
@@ -681,7 +681,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Create: `tests/voice/voice-args.test.cjs`
 - Modify: `src/main/agent/voice/brain.ts`
 
-- [ ] Create `tests/voice/voice-args.test.cjs` (RED — `stream` option doesn't exist yet):
+- [x] Create `tests/voice/voice-args.test.cjs` (RED — `stream` option doesn't exist yet):
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -745,8 +745,8 @@ const base = {
 report("voice-args");
 ```
 
-- [ ] Run: `node tests/voice/voice-args.test.cjs` → **expect FAILURE** (assertion 2: no stream-json).
-- [ ] Modify `src/main/agent/voice/brain.ts` — add the `stream` flag to `VoiceArgsOpts` + `buildVoiceArgs`. Replace the current fixed format block:
+- [x] Run: `node tests/voice/voice-args.test.cjs` → **expect FAILURE** (assertion 2: no stream-json).
+- [x] Modify `src/main/agent/voice/brain.ts` — add the `stream` flag to `VoiceArgsOpts` + `buildVoiceArgs`. Replace the current fixed format block:
 
 ```ts
 export interface VoiceArgsOpts {
@@ -788,7 +788,7 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
 }
 ```
 
-- [ ] Add `askStream` to the `VoiceBrain` class (after `ask()`), importing the parser at the top of the file (`import { StreamJsonParser } from "./stream-parser";`):
+- [x] Add `askStream` to the `VoiceBrain` class (after `ask()`), importing the parser at the top of the file (`import { StreamJsonParser } from "./stream-parser";`):
 
 ```ts
   /** One streaming turn: onDelta fires per speakable text delta while the
@@ -853,9 +853,9 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
   }
 ```
 
-- [ ] Run: `node tests/voice/voice-args.test.cjs` → **expect `✓ PASS voice-args`, exit 0**.
-- [ ] Run: `npm run build:main` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/voice-args.test.cjs` → **expect `✓ PASS voice-args`, exit 0**.
+- [x] Run: `npm run build:main` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice/voice-args.test.cjs src/main/agent/voice/brain.ts
@@ -880,7 +880,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 No isolated harness — this wraps kokoro's own stream API around the already-tested `encodeWav`; behavior is covered by Task 6's pipeline harness (fake synth) + Task 11's live smoke (real model).
 
-- [ ] Extend the `KokoroLike` interface and add `createSpeechStream` at the end of `local-kokoro.ts`:
+- [x] Extend the `KokoroLike` interface and add `createSpeechStream` at the end of `local-kokoro.ts`:
 
 ```ts
 // Minimal shape of the bits of kokoro-js we use (its types don't resolve under
@@ -966,8 +966,8 @@ export function createSpeechStream(
 }
 ```
 
-- [ ] Run: `npm run build:main` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `npm run build:main` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add src/main/agent/voice/local-kokoro.ts
@@ -988,7 +988,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Create: `tests/voice/speech-pipeline.test.cjs`, `src/main/agent/voice/speech-pipeline.ts`
 
-- [ ] Create `tests/voice/speech-pipeline.test.cjs` (RED). Uses a fake synth that echoes pushed text back as one "WAV" per push, and a controllable clock via a tiny ack delay:
+- [x] Create `tests/voice/speech-pipeline.test.cjs` (RED). Uses a fake synth that echoes pushed text back as one "WAV" per push, and a controllable clock via a tiny ack delay:
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -1154,8 +1154,8 @@ function mkDeps(synth, ackDelayMs) {
 })();
 ```
 
-- [ ] Run: `node tests/voice/speech-pipeline.test.cjs` → **expect FAILURE** (module missing).
-- [ ] Create `src/main/agent/voice/speech-pipeline.ts` (GREEN):
+- [x] Run: `node tests/voice/speech-pipeline.test.cjs` → **expect FAILURE** (module missing).
+- [x] Create `src/main/agent/voice/speech-pipeline.ts` (GREEN):
 
 ```ts
 import { HeadGate } from "./head-gate";
@@ -1291,9 +1291,9 @@ export function startSpeechTurn(
 }
 ```
 
-- [ ] Run: `node tests/voice/speech-pipeline.test.cjs` → **expect `✓ PASS speech-pipeline`, exit 0**.
-- [ ] Run: `npm run build:main` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/speech-pipeline.test.cjs` → **expect `✓ PASS speech-pipeline`, exit 0**.
+- [x] Run: `npm run build:main` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice/speech-pipeline.test.cjs src/main/agent/voice/speech-pipeline.ts
@@ -1318,7 +1318,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 The worker + model load path is already live-proven; warmup just triggers it early with silence. Verified in Task 10's wiring + Task 11 startup log check (`[VOICE:whisper] warm`).
 
-- [ ] Add to `NativeWhisper` (after `transcribe`):
+- [x] Add to `NativeWhisper` (after `transcribe`):
 
 ```ts
   /** Pre-spawn the worker and force the model load with 0.3s of silence, so
@@ -1331,8 +1331,8 @@ The worker + model load path is already live-proven; warmup just triggers it ear
   }
 ```
 
-- [ ] Run: `npm run build:main` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `npm run build:main` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add src/main/agent/voice/whisper/native-whisper.ts
@@ -1350,7 +1350,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Modify: `src/notch-renderer/voice/tts.ts`, `src/notch-renderer/voice/controller.ts`, `src/notch-renderer/notch.tsx`, `src/preload.ts`
 - Create: `tests/voice/controller-chunks.test.cjs`
 
-- [ ] Create `tests/voice/controller-chunks.test.cjs` (RED — `onPlayChunk` doesn't exist):
+- [x] Create `tests/voice/controller-chunks.test.cjs` (RED — `onPlayChunk` doesn't exist):
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -1419,8 +1419,8 @@ function mk() {
 report("controller-chunks");
 ```
 
-- [ ] Run: `node tests/voice/controller-chunks.test.cjs` → **expect FAILURE**.
-- [ ] Modify `src/notch-renderer/voice/controller.ts` — replace `onPlayAudio` with `onPlayChunk` and update the tts dep type:
+- [x] Run: `node tests/voice/controller-chunks.test.cjs` → **expect FAILURE**.
+- [x] Modify `src/notch-renderer/voice/controller.ts` — replace `onPlayAudio` with `onPlayChunk` and update the tts dep type:
 
 ```ts
 export interface SpeechChunkPayload {
@@ -1463,7 +1463,7 @@ and replace the `onPlayAudio` method with:
   }
 ```
 
-- [ ] Modify `src/notch-renderer/voice/tts.ts` — add the queue player. Replace `playAudio` with `playChunk` (import at top: `import { ChunkQueue, SpeechChunk } from "./chunk-queue";`), keep `speak` and update `cancel`:
+- [x] Modify `src/notch-renderer/voice/tts.ts` — add the queue player. Replace `playAudio` with `playChunk` (import at top: `import { ChunkQueue, SpeechChunk } from "./chunk-queue";`), keep `speak` and update `cancel`:
 
 ```ts
   private queue = new ChunkQueue();
@@ -1544,7 +1544,7 @@ and replace the `onPlayAudio` method with:
 
 (The old `playAudio` method and its `private audio` field body are replaced by the above; keep the `private audio: HTMLAudioElement | null = null;` field.)
 
-- [ ] Modify `src/notch-renderer/notch.tsx` — in `ensureVoice()`, replace the tts adapter's `playAudio` entry with:
+- [x] Modify `src/notch-renderer/notch.tsx` — in `ensureVoice()`, replace the tts adapter's `playAudio` entry with:
 
 ```ts
               tts: {
@@ -1588,7 +1588,7 @@ const unsubVPlay = window.foxy.onVoicePlayAudio(
 );
 ```
 
-- [ ] Modify `src/preload.ts` — extend the `onVoicePlayAudio` payload type (pure type change, handler body identical):
+- [x] Modify `src/preload.ts` — extend the `onVoicePlayAudio` payload type (pure type change, handler body identical):
 
 ```ts
   onVoicePlayAudio: (
@@ -1607,10 +1607,10 @@ const unsubVPlay = window.foxy.onVoicePlayAudio(
   },
 ```
 
-- [ ] Run: `node tests/voice/controller-chunks.test.cjs` → **expect `✓ PASS controller-chunks`, exit 0**.
-- [ ] Run: `npm run build` → **expect exit 0** (main + preload + mascot + panel + voice-mcp).
-- [ ] Run: `npx tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target ES2022 --lib ES2022,DOM,DOM.Iterable --skipLibCheck --strict src/notch-renderer/notch.tsx` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/controller-chunks.test.cjs` → **expect `✓ PASS controller-chunks`, exit 0**.
+- [x] Run: `npm run build` → **expect exit 0** (main + preload + mascot + panel + voice-mcp).
+- [x] Run: `npx tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target ES2022 --lib ES2022,DOM,DOM.Iterable --skipLibCheck --strict src/notch-renderer/notch.tsx` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add src/notch-renderer/voice/tts.ts src/notch-renderer/voice/controller.ts src/notch-renderer/notch.tsx src/preload.ts tests/voice/controller-chunks.test.cjs
@@ -1633,7 +1633,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Create: `tests/voice/voice-session-stream.test.cjs`
 - Modify: `src/main/agent/voice/voice-session.ts`
 
-- [ ] Create `tests/voice/voice-session-stream.test.cjs` (RED):
+- [x] Create `tests/voice/voice-session-stream.test.cjs` (RED):
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -1741,8 +1741,8 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
 })();
 ```
 
-- [ ] Run: `node tests/voice/voice-session-stream.test.cjs` → **expect FAILURE** (`speakStream`/`askStream` unused; deltas never fed).
-- [ ] Modify `src/main/agent/voice/voice-session.ts` (GREEN). Extend the deps interface:
+- [x] Run: `node tests/voice/voice-session-stream.test.cjs` → **expect FAILURE** (`speakStream`/`askStream` unused; deltas never fed).
+- [x] Modify `src/main/agent/voice/voice-session.ts` (GREEN). Extend the deps interface:
 
 ```ts
 export interface StreamingSpeech {
@@ -1884,9 +1884,9 @@ if (answer === "yes") {
 
 (The old inline try/catch for the confirmed turn is removed — `converse` covers streaming, fallback and the apology.)
 
-- [ ] Run: `node tests/voice/voice-session-stream.test.cjs` → **expect `✓ PASS voice-session-stream`, exit 0**.
-- [ ] Run: `npm run build:main` → **expect exit 0**.
-- [ ] Commit:
+- [x] Run: `node tests/voice/voice-session-stream.test.cjs` → **expect `✓ PASS voice-session-stream`, exit 0**.
+- [x] Run: `npm run build:main` → **expect exit 0**.
+- [x] Commit:
 
 ```
 git add tests/voice/voice-session-stream.test.cjs src/main/agent/voice/voice-session.ts
@@ -1908,7 +1908,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Modify: `src/main/main.ts`
 
-- [ ] Update the local-kokoro require to include the new export, and add the speech-pipeline require, directly after the existing `warmupLocalTts();` line (which is REPLACED by the block below — warm-up now happens in `applyVoiceEnabled`):
+- [x] Update the local-kokoro require to include the new export, and add the speech-pipeline require, directly after the existing `warmupLocalTts();` line (which is REPLACED by the block below — warm-up now happens in `applyVoiceEnabled`):
 
 ```ts
 const {
@@ -1920,7 +1920,7 @@ const {
 const { startSpeechTurn } = require("./agent/voice/speech-pipeline");
 ```
 
-- [ ] Add the ack cache + turn-id counter + speakStream factory immediately after `parseTone` (keep `TONE_DELTA`/`parseTone` where they are):
+- [x] Add the ack cache + turn-id counter + speakStream factory immediately after `parseTone` (keep `TONE_DELTA`/`parseTone` where they are):
 
 ```ts
 // ─── Streamed speech turns ────────────────────────────────────────────
@@ -1977,7 +1977,7 @@ const speakStream = (outOfBand = false) => {
 };
 ```
 
-- [ ] Update `speakText`'s success branch to stamp one-shot speech as its own completed turn (only the `safeSend` payload changes):
+- [x] Update `speakText`'s success branch to stamp one-shot speech as its own completed turn (only the `safeSend` payload changes):
 
 ```ts
 synthesizeLocal(text, voice, speed).then(
@@ -2000,7 +2000,7 @@ synthesizeLocal(text, voice, speed).then(
 );
 ```
 
-- [ ] Wire the session: add `speakStream` and `askStream` to the `new VoiceSession({...})` deps (after `speak: speakText,` and inside `brain: {...}` respectively):
+- [x] Wire the session: add `speakStream` and `askStream` to the `new VoiceSession({...})` deps (after `speak: speakText,` and inside `brain: {...}` respectively):
 
 ```ts
       speak: speakText,
@@ -2046,7 +2046,7 @@ synthesizeLocal(text, voice, speed).then(
         },
 ```
 
-- [ ] Pre-warm in `applyVoiceEnabled` (replaces the old top-level `warmupLocalTts();` call, which must be deleted):
+- [x] Pre-warm in `applyVoiceEnabled` (replaces the old top-level `warmupLocalTts();` call, which must be deleted):
 
 ```ts
 let unregisterVoice: (() => void) | null = null;
@@ -2072,7 +2072,7 @@ settingsManager.onChange(() => {
 });
 ```
 
-- [ ] Stream the Testing tab: replace the body of the `IPC.VOICE_TEXT_QUERY` handler's `try` block with:
+- [x] Stream the Testing tab: replace the body of the `IPC.VOICE_TEXT_QUERY` handler's `try` block with:
 
 ```ts
         try {
@@ -2112,10 +2112,10 @@ settingsManager.onChange(() => {
 
 (the existing `catch (e)` block stays unchanged.)
 
-- [ ] Also abort any active streamed audio on barge-in — extend the existing `IPC.VOICE_ABORT` handler body (renderer already clears its queue on VOICE_STOP_SPEAKING; the in-flight pipeline is owned by voice-session, whose stop path aborts it — nothing more needed here; leave the handler as-is). _(No-op step: verified when reading; do not add code.)_
-- [ ] Run: `npm run build` → **expect exit 0**.
-- [ ] Run: `npm run test:voice` → **expect `All 6 harnesses passed`, exit 0**.
-- [ ] Commit:
+- [x] Also abort any active streamed audio on barge-in — extend the existing `IPC.VOICE_ABORT` handler body (renderer already clears its queue on VOICE_STOP_SPEAKING; the in-flight pipeline is owned by voice-session, whose stop path aborts it — nothing more needed here; leave the handler as-is). _(No-op step: verified when reading; do not add code.)_
+- [x] Run: `npm run build` → **expect exit 0**.
+- [x] Run: `npm run test:voice` → **expect `All 6 harnesses passed`, exit 0**.
+- [x] Commit:
 
 ```
 git add src/main/main.ts
@@ -2138,7 +2138,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Create: `tests/voice/live-smoke.cjs` (manual, spawns real claude + real Kokoro)
 - Modify: `docs/specs/2026-07-02-voice-streaming-design.md` (status), plan Status line
 
-- [ ] Create `tests/voice/live-smoke.cjs`:
+- [x] Create `tests/voice/live-smoke.cjs`:
 
 ```js
 // MANUAL live smoke: real `claude -p` stream + real Kokoro synthesis, no
@@ -2207,12 +2207,12 @@ child.stdin.write(
 child.stdin.end();
 ```
 
-- [ ] Run: `node tests/voice/live-smoke.cjs` → **expect**: first delta typically **<3500ms**, gated text printed WITHOUT the tone tag, `[tone captured: warm]`, an envelope with a sessionId, exit 0. Record the `thinking_delta` count in the commit message (verifies the `MAX_THINKING_TOKENS=0` assumption either way).
-- [ ] Run the full suite once more: `npm run test:voice` → **expect all pass**; `npm run build` → **exit 0**.
-- [ ] Launch the app (`npm run dev`), enable voice, and verify in logs: `[VOICE:whisper] warm`, `[VOICE:local-tts] model ready`, `[VOICE] ack cache ready`. Then a Testing-tab query with speak ON → reply text appears AND speech starts noticeably before the full reply lands (watch `[VOICE] first delta in …ms` + chunk logs). Then a real spoken turn: ask "do I have meetings today", confirm speech starts <5s and continues through tool use. Barge-in check: say "stop" mid-reply → audio halts.
-- [ ] Update `docs/specs/2026-07-02-voice-streaming-design.md` status line to `**Status:** Implemented (see docs/specs/plans/2026-07-02-voice-streaming.md)` and resolve the Assumptions checkpoints (kokoro gap quality by ear; tool-turn stream shape from the live turn; MAX_THINKING_TOKENS from the smoke output).
-- [ ] Update this plan's **Status:** line to `Complete`.
-- [ ] Commit:
+- [x] Run: `node tests/voice/live-smoke.cjs` → **expect**: first delta typically **<3500ms**, gated text printed WITHOUT the tone tag, `[tone captured: warm]`, an envelope with a sessionId, exit 0. Record the `thinking_delta` count in the commit message (verifies the `MAX_THINKING_TOKENS=0` assumption either way).
+- [x] Run the full suite once more: `npm run test:voice` → **expect all pass**; `npm run build` → **exit 0**.
+- [x] Launch the app (`npm run dev`), enable voice, and verify in logs: `[VOICE:whisper] warm`, `[VOICE:local-tts] model ready`, `[VOICE] ack cache ready`. Then a Testing-tab query with speak ON → reply text appears AND speech starts noticeably before the full reply lands (watch `[VOICE] first delta in …ms` + chunk logs). Then a real spoken turn: ask "do I have meetings today", confirm speech starts <5s and continues through tool use. Barge-in check: say "stop" mid-reply → audio halts.
+- [x] Update `docs/specs/2026-07-02-voice-streaming-design.md` status line to `**Status:** Implemented (see docs/specs/plans/2026-07-02-voice-streaming.md)` and resolve the Assumptions checkpoints (kokoro gap quality by ear; tool-turn stream shape from the live turn; MAX_THINKING_TOKENS from the smoke output).
+- [x] Update this plan's **Status:** line to `Complete`.
+- [x] Commit:
 
 ```
 git add tests/voice/live-smoke.cjs docs/specs/2026-07-02-voice-streaming-design.md docs/specs/plans/2026-07-02-voice-streaming.md
