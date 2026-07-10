@@ -550,6 +550,8 @@ app.whenReady().then(() => {
     // renderer queue can always tell "newer turn" from "stale chunk".
     let voiceTurnSeq = 0;
     const nextTurnId = () => ++voiceTurnSeq;
+    // Stamped on every outgoing speech chunk — greeting suppression checks it.
+    let lastSpeechAt = 0;
 
     // Smart-ack cache: a few short phrases pre-synthesized once Kokoro is warm,
     // re-synthesized if the user changes the voice. Rotated per use.
@@ -599,7 +601,10 @@ app.whenReady().then(() => {
             createSpeechStream(o.voice, o.speed, onWav, onDone, (e: unknown) =>
               console.log("[VOICE] stream synth error:", String(e)),
             ),
-          send: (p: unknown) => notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, p),
+          send: (p: unknown) => {
+            lastSpeechAt = Date.now();
+            notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, p);
+          },
           ackWav: () =>
             ackWavs.length ? ackWavs[ackIdx++ % ackWavs.length] : null,
           toneDelta: (t: string | undefined) => (t ? (TONE_DELTA[t] ?? 0) : 0),
@@ -615,7 +620,8 @@ app.whenReady().then(() => {
       const delta = tone ? (TONE_DELTA[tone] ?? 0) : 0;
       const speed = Math.min(1.3, Math.max(0.8, baseSpeed + delta));
       synthesizeLocal(text, voice, speed).then(
-        (r: { audio: Buffer; mime: string }) =>
+        (r: { audio: Buffer; mime: string }) => {
+          lastSpeechAt = Date.now();
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
             mime: r.mime,
@@ -623,7 +629,8 @@ app.whenReady().then(() => {
             seq: 0,
             final: true,
             outOfBand,
-          }),
+          });
+        },
         (err: unknown) => {
           console.log(
             "[VOICE] local TTS failed → speechSynthesis fallback:",
@@ -754,6 +761,53 @@ app.whenReady().then(() => {
     notchWindow
       .getWindow()
       ?.webContents.on("did-finish-load", () => broadcastWakeState());
+
+    // Presence: first interaction of the day speaks the local-data brief;
+    // later unlocks a short welcome. Launch counts as a wake (after TTS warm).
+    const { GreetingService } = require("./agent/greeting/greeting-service");
+    const greetingService = new GreetingService({
+      isEnabled: () =>
+        (settingsManager.get("voiceEnabled") ?? false) &&
+        (settingsManager.get("greetingEnabled") ?? true),
+      isBusy: () => voiceBrain.busy() || Date.now() - lastSpeechAt < 10_000,
+      meetingsToday: () => agentConnectorService.getMeetingsToday(),
+      speak: (t: string) => speakText(t, true), // outOfBand: notch is idle
+      getState: () => ({
+        lastGreetingDate: settingsManager.get("lastGreetingDate"),
+        lastGreetingAt: settingsManager.get("lastGreetingAt"),
+      }),
+      setState: (s: { lastGreetingDate: string; lastGreetingAt: number }) => {
+        settingsManager.set("lastGreetingDate", s.lastGreetingDate);
+        settingsManager.set("lastGreetingAt", s.lastGreetingAt);
+      },
+      now: () => new Date(),
+    });
+    setTimeout(() => greetingService.onWake(), 4000); // let TTS warm first
+    powerMonitor.on("unlock-screen", () => greetingService.onWake());
+    // Debug: Testing tab / devtools can fire the greeting on demand.
+    ipcMain.handle(IPC.AGENT_TEST_GREETING, () => {
+      greetingService.onWake({ ignoreThrottle: true });
+      return { ok: true };
+    });
+
+    // Start-at-login: the toggle reads back OS truth, never a cached guess.
+    ipcMain.handle(IPC.AUTOSTART_GET, () => ({
+      enabled: app.getLoginItemSettings().openAtLogin,
+    }));
+    ipcMain.handle(IPC.AUTOSTART_SET, (_e: unknown, enabled: boolean) => {
+      // Dev (unpackaged) must point the login item at electron.exe + app path.
+      app.setLoginItemSettings(
+        app.isPackaged
+          ? { openAtLogin: !!enabled }
+          : {
+              openAtLogin: !!enabled,
+              path: process.execPath,
+              args: [path.resolve(app.getAppPath())],
+            },
+      );
+      settingsManager.set("autoStartEnabled", !!enabled);
+      return { enabled: app.getLoginItemSettings().openAtLogin };
+    });
 
     ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
       console.log(

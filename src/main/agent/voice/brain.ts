@@ -70,6 +70,11 @@ export class VoiceBrain {
 
   constructor(private readonly opts: VoiceBrainOpts) {}
 
+  /** A turn is currently in flight (used to suppress greetings mid-turn). */
+  busy(): boolean {
+    return this.child != null;
+  }
+
   /** Kill the in-flight turn (barge-in). The pending ask()/askStream rejects. */
   abort(): void {
     const child = this.child;
