@@ -21,10 +21,12 @@ const drive = (d, frames) => {
   eq(d.feed(QUIET, F), "send", "4th quiet frame (1024ms) → send");
 }
 
-// 2. Silence before any speech never sends (min-speech gate).
+// 2. Silence before any speech never SENDS — it cancels at the bail-out
+// (dead-air fix: a wake trigger where the user already said everything).
 {
   const d = new EndpointDetector();
-  eq(drive(d, Array(20).fill(QUIET)), "continue", "pure silence keeps waiting");
+  eq(drive(d, Array(19).fill(QUIET)), "continue", "silence under 5s waits");
+  eq(d.feed(QUIET, 256), "cancel", "5s of dead air cancels, never sends");
 }
 
 // 3. Short blip (<600ms speech) then silence → still waiting.
@@ -50,4 +52,20 @@ const drive = (d, frames) => {
   eq(drive(d, Array(frames).fill(SPEECH)), "send", "15s cap fires");
 }
 
+// ─── no-speech bail-out: dead-air recordings cancel instead of hanging ─────
+{
+  const d = new EndpointDetector();
+  let v = "continue";
+  for (let i = 0; i < 20 && v === "continue"; i++) v = d.feed(0.003, 256);
+  eq(v, "cancel", "pure silence cancels (~5s), never sends");
+}
+{
+  const d = new EndpointDetector();
+  for (let i = 0; i < 18; i++) d.feed(0.003, 256); // 4.6s silence
+  d.feed(0.05, 256); // speech arrives just in time
+  const after = d.feed(0.003, 256);
+  ok(after !== "cancel", "speech before the bail-out keeps the turn alive");
+}
+
 report("endpoint");
+

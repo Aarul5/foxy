@@ -523,7 +523,7 @@ app.whenReady().then(() => {
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
-    const { matchWake } = require("./agent/voice/wake-matcher");
+    const { wakeRemainder } = require("./agent/voice/wake-matcher");
 
     // outOfBand=true for replies that didn't run the renderer mic flow (the
     // text-drive / Testing tab). The notch controller is idle then, so it must
@@ -643,7 +643,7 @@ app.whenReady().then(() => {
 
     const voiceSession = new VoiceSession({
       speak: speakText,
-      speakStream: () => speakStream(false),
+      speakStream: (oob = false) => speakStream(oob),
       stopSpeaking: () => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
       permissions: {
         hasPending: () => permissionManager.hasPending(),
@@ -920,8 +920,20 @@ app.whenReady().then(() => {
       try {
         const pcm = toF32(data);
         const text = (await nativeWhisper.transcribe(pcm)).trim();
-        if (matchWake(text)) {
+        const remainder = wakeRemainder(text);
+        if (remainder !== null) {
           console.log("[VOICE] wake matched:", JSON.stringify(text));
+          if (remainder) {
+            // "Hey Foxy, what's new?" — the ask rode along with the wake
+            // phrase. Route it straight to the brain instead of recording
+            // dead air while the user waits for a reply they already asked for.
+            console.log(
+              "[VOICE] wake ride-along ask:",
+              JSON.stringify(remainder),
+            );
+            void voiceSession.handleUtterance(remainder, { outOfBand: true });
+            return;
+          }
           if (wakeAckWav) {
             notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
               bytes: wakeAckWav,

@@ -1,8 +1,9 @@
 import { composeGreeting, GreetingMeeting } from "./compose";
 
 // Presence: speak a brief on the day's first unlock/login, a short welcome
-// back after that. All effects injected; guards: enabled, not busy, ≥5 min
-// since the last greeting. Impure shell over the pure composer.
+// back after that. All effects injected; guards: enabled, not busy, ≥60s
+// since the last greeting (long enough to stop Win+L spam, short enough that
+// a re-unlock still says hello). Impure shell over the pure composer.
 
 export interface GreetingDeps {
   /** voiceEnabled && greetingEnabled */
@@ -17,7 +18,7 @@ export interface GreetingDeps {
   now(): Date;
 }
 
-const THROTTLE_MS = 5 * 60_000;
+const THROTTLE_MS = 60_000;
 
 const localDate = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(

@@ -11,6 +11,9 @@ export interface EndpointConfig {
   silenceMs: number;
   /** Hard cap — send regardless (mirrors max useful utterance length). */
   maxTurnMs: number;
+  /** No speech at all for this long → cancel the turn (dead-air bail-out —
+   *  e.g. a wake trigger where the user already said everything). */
+  noSpeechCancelMs: number;
 }
 
 export const DEFAULT_ENDPOINT: EndpointConfig = {
@@ -18,9 +21,10 @@ export const DEFAULT_ENDPOINT: EndpointConfig = {
   minSpeechMs: 600,
   silenceMs: 900,
   maxTurnMs: 15000,
+  noSpeechCancelMs: 5000,
 };
 
-export type EndpointVerdict = "continue" | "send";
+export type EndpointVerdict = "continue" | "send" | "cancel";
 
 export class EndpointDetector {
   private speechMs = 0;
@@ -36,6 +40,9 @@ export class EndpointDetector {
       this.silenceRunMs = 0;
     } else if (this.speechMs > 0) {
       this.silenceRunMs += frameMs;
+    }
+    if (this.speechMs === 0 && this.totalMs >= this.cfg.noSpeechCancelMs) {
+      return "cancel";
     }
     if (this.totalMs >= this.cfg.maxTurnMs) return "send";
     if (

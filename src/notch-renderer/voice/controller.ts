@@ -55,9 +55,16 @@ export class VoiceController {
       void this.deps.recorder
         .start((rms, frameMs) => {
           if (this.state !== "recording") return; // sent/cancelled — ignore stragglers
-          if (endpoint.feed(rms, frameMs) === "send") {
+          const verdict = endpoint.feed(rms, frameMs);
+          if (verdict === "send") {
             log("auto-endpoint → send");
             this.toggle(); // same path as the second tap
+          } else if (verdict === "cancel") {
+            // Dead air — nothing was said. Discard quietly instead of
+            // shipping silence to the transcriber.
+            log("auto-endpoint → cancel (no speech)");
+            this.deps.recorder.stop();
+            this.set("idle");
           }
         })
         .catch((e) => {

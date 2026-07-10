@@ -16,23 +16,28 @@ const WAKE_FORMS = [
 
 const MAX_TRAILING_WORDS = 4;
 
-export function matchWake(text: string): boolean {
+/** Normalized remainder after the wake phrase, or null if no wake match.
+ *  "" = bare wake ("hey foxy") → ack + listen; non-empty = a ride-along ask
+ *  ("hey foxy what's new" → "what s new") → route straight to the brain so
+ *  the user isn't left talking to a silent recorder. */
+export function wakeRemainder(text: string): string | null {
   const t = (text ?? "")
     .toLowerCase()
     .replace(/[^a-z ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!t) return false;
+  if (!t) return null;
   for (const form of WAKE_FORMS) {
-    if (t === form) return true;
+    if (t === form) return "";
     if (t.startsWith(form + " ")) {
-      const trailing = t
-        .slice(form.length)
-        .trim()
-        .split(" ")
-        .filter(Boolean).length;
-      if (trailing <= MAX_TRAILING_WORDS) return true;
+      const rest = t.slice(form.length).trim();
+      const trailing = rest.split(" ").filter(Boolean).length;
+      if (trailing <= MAX_TRAILING_WORDS) return rest;
     }
   }
-  return false;
+  return null;
+}
+
+export function matchWake(text: string): boolean {
+  return wakeRemainder(text) !== null;
 }

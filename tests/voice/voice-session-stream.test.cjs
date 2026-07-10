@@ -92,5 +92,39 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
     await turn;
   }
 
+  // 5. Wake ride-along: outOfBand utterance → pipeline created with oob=true,
+  //    and any one-shot speech in the turn carries the flag too.
+  {
+    const spoke = [];
+    let streamOob = null;
+    const s5 = new VoiceSession({
+      speak: (t, oob) => spoke.push([t, !!oob]),
+      stopSpeaking: () => {},
+      speakStream: (oob) => {
+        streamOob = !!oob;
+        return { feed: () => {}, finish: async () => ({ confirm: "Send it?" }), abort: () => {} };
+      },
+      permissions: {
+        hasPending: () => false,
+        approveSelected: () => {},
+        denySelected: () => {},
+        deferSelected: () => {},
+      },
+      resolve: () => {},
+      brain: {
+        ask: async () => ({ text: "x" }),
+        askStream: async (t, sid, m, w, onDelta) => {
+          onDelta("[CONFIRM] Send it?", 0);
+          return { text: "[CONFIRM] Send it?", sessionId: "s5" };
+        },
+        abort: () => {},
+      },
+    });
+    await s5.handleUtterance("what's new", { outOfBand: true });
+    eq(streamOob, true, "wake ride-along stream is out-of-band");
+    eq(spoke, [["Send it?", true]], "confirm proposal speech carries oob");
+  }
+
   report("voice-session-stream");
+
 })();

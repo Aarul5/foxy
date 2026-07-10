@@ -12,11 +12,13 @@ export interface StreamingSpeech {
 }
 
 export interface VoiceSessionDeps {
-  speak: (text: string) => void;
+  speak: (text: string, outOfBand?: boolean) => void;
   stopSpeaking: () => void;
   /** Start a streamed speech turn (Kokoro pipeline). Optional — without it
-   *  (or without brain.askStream) converse falls back to the batch path. */
-  speakStream?: () => StreamingSpeech;
+   *  (or without brain.askStream) converse falls back to the batch path.
+   *  outOfBand: the turn didn't run the renderer mic flow (wake ride-along),
+   *  so the idle-guard must not drop its audio. */
+  speakStream?: (outOfBand?: boolean) => StreamingSpeech;
   permissions: {
     hasPending: () => boolean;
     approveSelected: () => void;
@@ -52,6 +54,9 @@ export class VoiceSession implements InteractionChannel {
   private aborting = false;
   // A write the brain proposed and is waiting on a spoken yes/no for.
   private pendingConfirm = false;
+  // Current utterance came from outside the mic flow (wake ride-along) — all
+  // speech this turn must bypass the renderer's idle guard.
+  private oobTurn = false;
   private activeStream: StreamingSpeech | null = null;
 
   constructor(private readonly deps: VoiceSessionDeps) {}
@@ -64,7 +69,11 @@ export class VoiceSession implements InteractionChannel {
     if (this.active?.id === id) this.active = null;
   }
 
-  async handleUtterance(text: string): Promise<void> {
+  async handleUtterance(
+    text: string,
+    opts?: { outOfBand?: boolean },
+  ): Promise<void> {
+    this.oobTurn = !!opts?.outOfBand;
     // A write is awaiting confirmation — this utterance is the yes/no for it.
     if (this.pendingConfirm) {
       await this.resolveConfirm(text);
@@ -113,7 +122,7 @@ export class VoiceSession implements InteractionChannel {
     const answer = matchYesNo(text);
     if (answer === "no") {
       this.pendingConfirm = false;
-      this.deps.speak("Okay, cancelled.");
+      this.deps.speak("Okay, cancelled.", this.oobTurn);
       return;
     }
     if (answer === "yes") {
@@ -145,7 +154,7 @@ export class VoiceSession implements InteractionChannel {
       await this.converseBatch(text, model, allowWrites);
       return;
     }
-    const stream = this.deps.speakStream!();
+    const stream = this.deps.speakStream!(this.oobTurn);
     this.activeStream = stream;
     try {
       const reply = await this.deps.brain.askStream!(
@@ -159,7 +168,7 @@ export class VoiceSession implements InteractionChannel {
       const { confirm } = await stream.finish();
       if (confirm) {
         this.pendingConfirm = true;
-        this.deps.speak(confirm);
+        this.deps.speak(confirm, this.oobTurn);
       }
     } catch {
       stream.abort();
@@ -188,14 +197,14 @@ export class VoiceSession implements InteractionChannel {
       const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
       if (proposal) {
         this.pendingConfirm = true;
-        this.deps.speak(proposal[1].trim() || "Should I go ahead?");
+        this.deps.speak(proposal[1].trim() || "Should I go ahead?", this.oobTurn);
       } else {
-        this.deps.speak(reply.text);
+        this.deps.speak(reply.text, this.oobTurn);
       }
     } catch {
       // Aborted (barge-in) → stay silent; a real failure → brief apology.
       if (!this.aborting) {
-        this.deps.speak("Sorry, I had trouble with that.");
+        this.deps.speak("Sorry, I had trouble with that.", this.oobTurn);
       }
     }
   }
