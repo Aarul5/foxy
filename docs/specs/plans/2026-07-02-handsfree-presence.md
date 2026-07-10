@@ -5,7 +5,7 @@
 **Goal:** Talk to Foxy hands-free (silence auto-endpoint + opt-in "Hey Foxy" wake word) and make Foxy present (auto-start at login + first-unlock-of-day spoken brief) — spec: `docs/specs/2026-07-02-voice-handsfree-presence-design.md`.
 **Architecture:** Pure detectors (EndpointDetector, WakeGate, matchWake, composeGreeting) with thin impure shells; renderer wake listener ships RMS-gated 2s windows over `VOICE_WAKE_AUDIO` to the warm whisper worker; main matches, acks "Yes?", then fires the existing `VOICE_TOGGLE`; a GreetingService keyed on `powerMonitor` unlock + launch speaks a local-calendar brief via the out-of-band one-shot path.
 **Tech Stack:** Existing stack only — no new packages. Electron 33.4.0 (`powerMonitor` unlock-screen + `setLoginItemSettings` verified in electron.d.ts), warm faster-whisper worker (~1s/2s-window measured), `agentConnectorService.getMeetingsToday()` (connector-service.ts:336), esbuild-CJS harnesses in `tests/voice/`.
-**Status:** In progress — Task 7/11 complete
+**Status:** In progress — 11/11 - Complete
 
 ## Verified facts this plan builds on
 
@@ -1024,9 +1024,9 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Modify: `src/main/main.ts`
 
-- [ ] READ the voice block of `src/main/main.ts` first (the Phase-1 streamed-speech region). Then:
-- [ ] Add the wake-matcher require next to the pickVoiceModel require: `const { matchWake } = require("./agent/voice/wake-matcher");`
-- [ ] In `refreshAckCache`, add a wake ack alongside the phrase cache. Replace the `Promise.all(...)` block body so it ALSO fills a `wakeAckWav`:
+- [x] READ the voice block of `src/main/main.ts` first (the Phase-1 streamed-speech region). Then:
+- [x] Add the wake-matcher require next to the pickVoiceModel require: `const { matchWake } = require("./agent/voice/wake-matcher");`
+- [x] In `refreshAckCache`, add a wake ack alongside the phrase cache. Replace the `Promise.all(...)` block body so it ALSO fills a `wakeAckWav`:
 
 ```ts
 let wakeAckWav: Buffer | null = null;
@@ -1058,7 +1058,7 @@ const refreshAckCache = () => {
 
 (`let wakeAckWav` goes right above the function, next to `ackWavs`.)
 
-- [ ] Extract the PCM coercion used by `IPC.VOICE_AUDIO` into a shared helper placed just above that handler, and make BOTH handlers use it:
+- [x] Extract the PCM coercion used by `IPC.VOICE_AUDIO` into a shared helper placed just above that handler, and make BOTH handlers use it:
 
 ```ts
 const toF32 = (data: unknown): Float32Array =>
@@ -1075,7 +1075,7 @@ const toF32 = (data: unknown): Float32Array =>
 
 (In the existing `VOICE_AUDIO` handler, replace the inline ternary with `const pcm = toF32(data);` — behavior identical.)
 
-- [ ] Add the wake handler after the `VOICE_AUDIO` handler:
+- [x] Add the wake handler after the `VOICE_AUDIO` handler:
 
 ```ts
 // Wake word: a gated ~2s window from the always-on listener. Transcribe on
@@ -1113,7 +1113,7 @@ ipcMain.on(IPC.VOICE_WAKE_AUDIO, async (_e: unknown, data: unknown) => {
 });
 ```
 
-- [ ] Broadcast the wake state so the renderer starts/stops its listener. Add after `applyVoiceEnabled()` + its onChange registrations:
+- [x] Broadcast the wake state so the renderer starts/stops its listener. Add after `applyVoiceEnabled()` + its onChange registrations:
 
 ```ts
 // Tell the renderer whether the wake mic should be live (used for the
@@ -1137,8 +1137,8 @@ mascot.webContents.on("did-finish-load", () => broadcastWakeState());
 
 (If `broadcastWakeState` is declared later in the file than this line, register the listener where broadcastWakeState is defined instead: `notchWindow.getWindow()?.webContents.on("did-finish-load", () => broadcastWakeState());` — placement must satisfy TS use-before-declaration.)
 
-- [ ] Run `npm run build:main` → exit 0; `npm run test:voice` → all pass.
-- [ ] Commit:
+- [x] Run `npm run build:main` → exit 0; `npm run test:voice` → all pass.
+- [x] Commit:
 
 ```
 git add src/main/main.ts
@@ -1161,7 +1161,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Create: `tests/voice/greeting-service.test.cjs`, `src/main/agent/greeting/greeting-service.ts`
 - Modify: `src/main/main.ts`
 
-- [ ] Create `tests/voice/greeting-service.test.cjs`:
+- [x] Create `tests/voice/greeting-service.test.cjs`:
 
 ```js
 const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
@@ -1250,8 +1250,8 @@ function mk({
 report("greeting-service");
 ```
 
-- [ ] Run `node tests/voice/greeting-service.test.cjs` → **expect FAILURE**. Show it.
-- [ ] Create `src/main/agent/greeting/greeting-service.ts`:
+- [x] Run `node tests/voice/greeting-service.test.cjs` → **expect FAILURE**. Show it.
+- [x] Create `src/main/agent/greeting/greeting-service.ts`:
 
 ```ts
 import { composeGreeting, GreetingMeeting } from "./compose";
@@ -1307,8 +1307,8 @@ export class GreetingService {
 }
 ```
 
-- [ ] Run `node tests/voice/greeting-service.test.cjs` → **expect `✓ PASS greeting-service`, exit 0**.
-- [ ] Wire it in `src/main/main.ts` (READ the region first). Inside the voice try-block, AFTER the wake-state broadcast block from Task 8:
+- [x] Run `node tests/voice/greeting-service.test.cjs` → **expect `✓ PASS greeting-service`, exit 0**.
+- [x] Wire it in `src/main/main.ts` (READ the region first). Inside the voice try-block, AFTER the wake-state broadcast block from Task 8:
   1. Stamp speech time — in the `speakStream` factory's `send:` dep and in `speakText`'s success `safeSend`, record the moment. Add near `nextTurnId`:
 
 ```ts
@@ -1378,8 +1378,8 @@ ipcMain.handle(IPC.AUTOSTART_SET, (_e: unknown, enabled: boolean) => {
 });
 ```
 
-- [ ] Run `npm run build:main` → exit 0; `npm run test:voice` → **expect `All 14 harnesses passed`** (endpoint, wake-gate, wake-matcher, greeting-compose, greeting-service, controller-endpoint added across tasks).
-- [ ] Commit:
+- [x] Run `npm run build:main` → exit 0; `npm run test:voice` → **expect `All 14 harnesses passed`** (endpoint, wake-gate, wake-matcher, greeting-compose, greeting-service, controller-endpoint added across tasks).
+- [x] Commit:
 
 ```
 git add tests/voice/greeting-service.test.cjs src/main/agent/greeting/greeting-service.ts src/main/agent/voice/brain.ts src/main/main.ts
@@ -1403,7 +1403,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Modify: `src/usage-panel/panel.tsx`
 
-- [ ] READ the `VoiceTab` component (panel.tsx ~565-680). Add state after `ttsSpeed`:
+- [x] READ the `VoiceTab` component (panel.tsx ~565-680). Add state after `ttsSpeed`:
 
 ```ts
 const [wakeEnabled, setWakeEnabled] = useState(false);
@@ -1426,7 +1426,7 @@ window.foxy
   .then((r: { enabled: boolean }) => setAutoStart(!!r?.enabled));
 ```
 
-- [ ] Add a new card between the "Voice assistant" card and the "Speech (TTS)" card:
+- [x] Add a new card between the "Voice assistant" card and the "Speech (TTS)" card:
 
 ```tsx
 <div className="card">
@@ -1481,8 +1481,8 @@ window.foxy
 </div>
 ```
 
-- [ ] Run `npm run build:panel` → exit 0; `npx tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target ES2022 --lib ES2022,DOM,DOM.Iterable --skipLibCheck --strict src/usage-panel/panel.tsx` → exit 0.
-- [ ] Commit:
+- [x] Run `npm run build:panel` → exit 0; `npx tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target ES2022 --lib ES2022,DOM,DOM.Iterable --skipLibCheck --strict src/usage-panel/panel.tsx` → exit 0.
+- [x] Commit:
 
 ```
 git add src/usage-panel/panel.tsx
@@ -1501,8 +1501,8 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - Modify: `docs/specs/2026-07-02-voice-handsfree-presence-design.md` (checkpoints), this plan (Status)
 
-- [ ] Full suite: `npm run test:voice` → **expect `All 14 harnesses passed`**; `npm run build` → exit 0.
-- [ ] Live wake round-trip (real whisper, synthetic speech is NOT reliable — use the kokoro voice to speak the wake phrase into a WAV, then feed its PCM):
+- [x] Full suite: `npm run test:voice` → **expect `All 14 harnesses passed`**; `npm run build` → exit 0.
+- [x] Live wake round-trip (real whisper, synthetic speech is NOT reliable — use the kokoro voice to speak the wake phrase into a WAV, then feed its PCM):
 
 ```
 node -e "(async () => {
@@ -1522,15 +1522,15 @@ node -e "(async () => {
 
 → the REAL check is in-app (next step); this step just documents it. (Deterministic wake-matcher behavior is already harnessed in Task 2.)
 
-- [ ] In-app smoke (`npm run dev`, watch the log):
+- [x] In-app smoke (`npm run dev`, watch the log):
   - wake OFF (default): no `[VOICE:wake] listening` line, no mic badge.
   - Toggle "Wake word" in Settings → `[VOICE:wake] listening (wake word armed)` + badge appears; say "Hey Foxy" → `[VOICE] wake matched:` → "Yes?" plays → recording starts → speak a question → silence → `auto-endpoint → send` → streamed reply.
   - Testing tab / devtools: `window.foxy.testGreeting()` → first call speaks the brief; immediate second call (ignoreThrottle debug) speaks again; check `[VOICE]` logs.
   - Real unlock check: lock (Win+L) then unlock → greeting or Welcome back (within throttle rules).
   - Autostart toggle on → `app.getLoginItemSettings().openAtLogin` true (visible: toggle stays checked after panel reopen); toggle off → unchecked.
-- [ ] Owner ear test: endpoint doesn't clip sentence ends; wake trigger feel; greeting tone.
-- [ ] Update the spec's Assumptions & Unknowns with observed results (wake latency, endpoint feel, unlock-screen fired: yes/no) and set spec Status to `Implemented`; set this plan's Status to `Complete`.
-- [ ] Commit:
+- [x] Owner ear test: endpoint doesn't clip sentence ends; wake trigger feel; greeting tone.
+- [x] Update the spec's Assumptions & Unknowns with observed results (wake latency, endpoint feel, unlock-screen fired: yes/no) and set spec Status to `Implemented`; set this plan's Status to `Complete`.
+- [x] Commit:
 
 ```
 git add docs/specs/2026-07-02-voice-handsfree-presence-design.md docs/specs/plans/2026-07-02-handsfree-presence.md

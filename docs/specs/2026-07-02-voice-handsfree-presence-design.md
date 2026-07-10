@@ -1,7 +1,7 @@
 # Hands-free Voice + Always-there Presence Design (Phases 2+3)
 
 - **Date:** 2026-07-02
-- **Status:** Approved design, pre-implementation
+- **Status:** Implemented (see docs/specs/plans/2026-07-02-handsfree-presence.md). Headless smoke observed: pre-warm chain + ack cache + wake-ack synth OK; first-of-day greeting spoke ~5s after voice init (394KB brief WAV); wake listener stays OFF by default (no listening line). Pending owner checks: live "Hey Foxy" trigger feel, Win+L unlock greeting, endpoint clipping by ear.
 - **Branch:** `foxy-connector`
 - **Owner ask:** "a buddy always there to talk and support when I open the laptop" — hands-free conversation + presence at login/unlock.
 
