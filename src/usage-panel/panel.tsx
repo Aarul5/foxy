@@ -578,13 +578,21 @@ function VoiceTab() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("af_bella");
   const [ttsSpeed, setTtsSpeed] = useState(1.1);
+  const [wakeEnabled, setWakeEnabled] = useState(false);
+  const [greetEnabled, setGreetEnabled] = useState(true);
+  const [autoStart, setAutoStart] = useState(false);
 
   useEffect(() => {
     window.foxy?.getSettings().then((s: any) => {
       setVoiceEnabled(s?.voiceEnabled ?? false);
       setTtsVoice(s?.voiceTtsVoice ?? "af_bella");
       setTtsSpeed(s?.voiceTtsSpeed ?? 1.1);
+      setWakeEnabled(s?.voiceWakeEnabled ?? false);
+      setGreetEnabled(s?.greetingEnabled ?? true);
     });
+    window.foxy
+      ?.autostartGet?.()
+      .then((r: { enabled: boolean }) => setAutoStart(!!r?.enabled));
   }, []);
 
   const toggleVoice = (next: boolean) => {
@@ -607,6 +615,57 @@ function VoiceTab() {
         <div className="card-hint">
           When on, press <strong>Ctrl+Shift+V</strong> to talk to Foxy. Replies
           are spoken. First use loads the speech model once.
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Hands-free & presence</div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={wakeEnabled}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setWakeEnabled(v);
+              window.foxy.setSetting("voiceWakeEnabled", v);
+            }}
+          />
+          Wake word — “Hey Foxy” (always listening)
+        </label>
+        <div className="card-hint">
+          Keeps the mic open and starts a turn when you say “Hey Foxy”. A mic
+          badge shows on the mascot while armed. Recording auto-stops when you
+          finish speaking — no second press.
+        </div>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={greetEnabled}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setGreetEnabled(v);
+              window.foxy.setSetting("greetingEnabled", v);
+            }}
+          />
+          Greet me on unlock (first of the day gets the brief)
+        </label>
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={autoStart}
+            onChange={(e) => {
+              const v = e.target.checked;
+              setAutoStart(v);
+              window.foxy
+                .autostartSet(v)
+                .then((r: { enabled: boolean }) => setAutoStart(!!r?.enabled));
+            }}
+          />
+          Start Foxy at login
+        </label>
+        <div className="card-hint">
+          In dev this registers the Electron binary; the packaged app registers
+          itself.
         </div>
       </div>
 
