@@ -11,6 +11,9 @@ export interface SpeechChunkPayload {
   seq: number;
   final: boolean;
   outOfBand?: boolean;
+  /** When this turn's audio FINISHES, open the mic (wake ack → listen).
+   *  Event-driven — a fixed delay raced the clip length and cancelled it. */
+  thenRecord?: boolean;
 }
 
 export interface VoiceControllerDeps {
@@ -36,6 +39,9 @@ export interface VoiceControllerDeps {
  *  injected) → testable. */
 export class VoiceController {
   private state: VoiceState = "idle";
+  // A wake ack is playing and the mic should open when it ends. Cleared by
+  // any cancel/stop so a killed ack never ghost-opens the mic.
+  private recordAfterTurn = false;
   constructor(private readonly deps: VoiceControllerDeps) {}
 
   getState(): VoiceState {
@@ -84,6 +90,7 @@ export class VoiceController {
     } else {
       // thinking/speaking → cancel
       log("toggle → cancel (was", this.state + ")");
+      this.recordAfterTurn = false;
       this.deps.tts.cancel();
       if (this.state === "thinking") this.deps.abort();
       this.set("idle");
@@ -109,16 +116,27 @@ export class VoiceController {
       this.deps.tts.cancel();
       return;
     }
+    if (chunk.thenRecord) this.recordAfterTurn = true;
     this.set("speaking");
     this.deps.tts.playChunk(chunk, () => this.onSpeakDone());
   }
   /** TTS finished (wired to the utterance 'end' / audio 'ended' event). */
   onSpeakDone(): void {
-    if (this.state === "speaking") this.set("idle");
+    if (this.state !== "speaking") return;
+    if (this.recordAfterTurn) {
+      // The wake ack finished — open the mic now, exactly at clip end.
+      this.recordAfterTurn = false;
+      log("wake ack done → recording");
+      this.set("idle");
+      this.toggle();
+      return;
+    }
+    this.set("idle");
   }
   /** Main says the turn is over with nothing (more) to speak, or barge-in. */
   onStopSpeaking(): void {
     log("stop/idle from main");
+    this.recordAfterTurn = false;
     this.deps.tts.cancel();
     this.set("idle");
   }

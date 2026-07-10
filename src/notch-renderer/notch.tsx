@@ -303,6 +303,7 @@ function MascotApp() {
         seq?: number;
         final?: boolean;
         outOfBand?: boolean;
+        thenRecord?: boolean;
       }) => {
         void ensureVoice().then((c) =>
           c.onPlayChunk({
@@ -314,6 +315,7 @@ function MascotApp() {
             seq: d.seq ?? 0,
             final: d.final ?? true,
             outOfBand: d.outOfBand,
+            thenRecord: d.thenRecord,
           }),
         );
       },

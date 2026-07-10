@@ -181,6 +181,7 @@ contextBridge.exposeInMainWorld("foxy", {
       seq?: number;
       final?: boolean;
       outOfBand?: boolean;
+      thenRecord?: boolean;
     }) => void,
   ) => {
     const handler = (_e: any, data: any) => fn(data);

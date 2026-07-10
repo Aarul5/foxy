@@ -61,4 +61,35 @@ function mk() {
   eq(c.getState(), "idle", "oob turn completes to idle");
 }
 
+// 4. Wake ack with thenRecord: when the clip FINISHES, the mic opens —
+//    event-driven, no timer race (regression: 700ms toggle landed mid-clip
+//    and cancelled the ack instead of recording).
+{
+  const { c, calls, fireAllDone } = mk();
+  c.onPlayChunk({ ...chunk(9, 0, true, true), thenRecord: true });
+  eq(c.getState(), "speaking", "ack plays first");
+  fireAllDone();
+  eq(c.getState(), "recording", "mic opens when the ack ends");
+}
+
+// 5. Cancel during the ack (tap) → no recording afterwards.
+{
+  const { c, fireAllDone } = mk();
+  c.onPlayChunk({ ...chunk(10, 0, true, true), thenRecord: true });
+  c.toggle(); // barge-in while the ack is speaking
+  eq(c.getState(), "idle", "cancel wins");
+  fireAllDone(); // stale onAllDone from the cancelled clip
+  eq(c.getState(), "idle", "no ghost recording after cancel");
+}
+
+// 6. Stop-speaking from main during the ack also clears the pending record.
+{
+  const { c, fireAllDone } = mk();
+  c.onPlayChunk({ ...chunk(11, 0, true, true), thenRecord: true });
+  c.onStopSpeaking();
+  fireAllDone();
+  eq(c.getState(), "idle", "stop clears the then-record intent");
+}
+
 report("controller-chunks");
+

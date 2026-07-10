@@ -935,6 +935,9 @@ app.whenReady().then(() => {
             return;
           }
           if (wakeAckWav) {
+            // thenRecord: the renderer opens the mic when the clip ENDS. A
+            // fixed delay raced the clip length — the toggle landed mid-"Yes?"
+            // and cancelled it instead of recording (live-log verified).
             notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
               bytes: wakeAckWav,
               mime: "audio/wav",
@@ -942,9 +945,12 @@ app.whenReady().then(() => {
               seq: 0,
               final: true,
               outOfBand: true,
+              thenRecord: true,
             });
+          } else {
+            // No ack cached (TTS still warming) — open the mic directly.
+            notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
           }
-          setTimeout(() => notchWindow.safeSend(IPC.VOICE_TOGGLE, null), 700);
         } else if (text) {
           console.log("[VOICE] wake miss:", JSON.stringify(text.slice(0, 40)));
         }
