@@ -523,6 +523,7 @@ app.whenReady().then(() => {
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
+    const { matchWake } = require("./agent/voice/wake-matcher");
 
     // outOfBand=true for replies that didn't run the renderer mic flow (the
     // text-drive / Testing tab). The notch controller is idle then, so it must
@@ -556,6 +557,7 @@ app.whenReady().then(() => {
     let ackWavs: Buffer[] = [];
     let ackIdx = 0;
     let ackVoice = "";
+    let wakeAckWav: Buffer | null = null;
     const refreshAckCache = () => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       if (voice === ackVoice) return;
@@ -574,6 +576,13 @@ app.whenReady().then(() => {
           );
         },
         (e: unknown) => console.log("[VOICE] ack cache failed:", String(e)),
+      );
+      synthesizeLocal("Yes?", voice, 1.1).then(
+        (r: { audio: Buffer }) => {
+          wakeAckWav = r.audio;
+        },
+        (e: unknown) =>
+          console.log("[VOICE] wake ack synth failed:", String(e)),
       );
     };
 
@@ -731,6 +740,20 @@ app.whenReady().then(() => {
     settingsManager.onChange(() => {
       if (settingsManager.get("voiceEnabled")) refreshAckCache();
     });
+    // Tell the renderer whether the wake mic should be live (listener
+    // lifecycle + badge). Re-broadcast on settings change and on renderer
+    // reload (the notch window is recreated on every resize).
+    const broadcastWakeState = () => {
+      const listening =
+        (settingsManager.get("voiceEnabled") ?? false) &&
+        (settingsManager.get("voiceWakeEnabled") ?? false);
+      notchWindow.safeSend(IPC.VOICE_WAKE_STATE, listening);
+    };
+    broadcastWakeState();
+    settingsManager.onChange(broadcastWakeState);
+    notchWindow
+      .getWindow()
+      ?.webContents.on("did-finish-load", () => broadcastWakeState());
 
     ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
       console.log(
@@ -801,18 +824,20 @@ app.whenReady().then(() => {
       },
     );
 
+    const toF32 = (data: unknown): Float32Array =>
+      data instanceof Float32Array
+        ? data
+        : ArrayBuffer.isView(data)
+          ? new Float32Array(
+              (data as ArrayBufferView).buffer,
+              (data as ArrayBufferView).byteOffset,
+              Math.floor((data as ArrayBufferView).byteLength / 4),
+            )
+          : new Float32Array(data as ArrayBuffer);
+
     // Renderer captured audio → transcribe natively → route through the brain.
     ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
-      const pcm =
-        data instanceof Float32Array
-          ? data
-          : ArrayBuffer.isView(data)
-            ? new Float32Array(
-                (data as ArrayBufferView).buffer,
-                (data as ArrayBufferView).byteOffset,
-                Math.floor((data as ArrayBufferView).byteLength / 4),
-              )
-            : new Float32Array(data as ArrayBuffer);
+      const pcm = toF32(data);
       console.log(
         `[VOICE] audio received: ${pcm.length} samples (${(pcm.length / 16000).toFixed(1)}s) — transcribing`,
       );
@@ -827,6 +852,40 @@ app.whenReady().then(() => {
       } catch (e) {
         console.log("[VOICE] transcribe/handle failed:", String(e));
         notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+      }
+    });
+
+    // Wake word: a gated ~2s window from the always-on listener. Transcribe on
+    // the warm worker; if it's "hey foxy", ack ("Yes?") then start a normal
+    // turn — the 700ms delay lets the ack finish; echoCancellation keeps its
+    // tail out of the new recording.
+    let wakeInFlight = false;
+    ipcMain.on(IPC.VOICE_WAKE_AUDIO, async (_e: unknown, data: unknown) => {
+      if (wakeInFlight) return;
+      wakeInFlight = true;
+      try {
+        const pcm = toF32(data);
+        const text = (await nativeWhisper.transcribe(pcm)).trim();
+        if (matchWake(text)) {
+          console.log("[VOICE] wake matched:", JSON.stringify(text));
+          if (wakeAckWav) {
+            notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
+              bytes: wakeAckWav,
+              mime: "audio/wav",
+              turnId: nextTurnId(),
+              seq: 0,
+              final: true,
+              outOfBand: true,
+            });
+          }
+          setTimeout(() => notchWindow.safeSend(IPC.VOICE_TOGGLE, null), 700);
+        } else if (text) {
+          console.log("[VOICE] wake miss:", JSON.stringify(text.slice(0, 40)));
+        }
+      } catch (e) {
+        console.log("[VOICE] wake transcribe failed:", String(e));
+      } finally {
+        wakeInFlight = false;
       }
     });
 
