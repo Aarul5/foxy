@@ -125,6 +125,67 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
     eq(spoke, [["Send it?", true]], "confirm proposal speech carries oob");
   }
 
+  // 6. Conversational replies request the follow-up mic; persisted session is
+  //    adopted same-day, saved on reply, and a stale restored id retries fresh.
+  {
+    const store = { id: "old-sess", date: "2026-07-10" };
+    const streamCalls = [];
+    const askSessions = [];
+    let failFirst = true;
+    const s6 = new VoiceSession({
+      speak: () => {},
+      stopSpeaking: () => {},
+      speakStream: (oob, followUp) => {
+        streamCalls.push([!!oob, !!followUp]);
+        return { feed: () => {}, finish: async () => ({ confirm: null }), abort: () => {} };
+      },
+      permissions: { hasPending: () => false, approveSelected: () => {}, denySelected: () => {}, deferSelected: () => {} },
+      resolve: () => {},
+      persistedSession: {
+        get: () => store,
+        set: (id, date) => { store.id = id; store.date = date; },
+      },
+      today: () => "2026-07-10",
+      brain: {
+        ask: async () => ({ text: "x" }),
+        askStream: async (t, sid, m, w, onDelta) => {
+          askSessions.push(sid);
+          if (failFirst && sid === "old-sess") { failFirst = false; throw new Error("stale"); }
+          onDelta("ok", 0);
+          return { text: "ok", sessionId: "new-sess" };
+        },
+        abort: () => {},
+      },
+    });
+    await s6.handleUtterance("what's today");
+    eq(askSessions[0], "old-sess", "restored id used first");
+    eq(askSessions[1], undefined, "stale id cleared -> fresh retry");
+    eq(store.id, "new-sess", "new id persisted");
+    ok(streamCalls.every(([, f]) => f === true), "converse turns ask for follow-up mic");
+  }
+
+  // 7. Yesterday's persisted id is NOT adopted.
+  {
+    const asked = [];
+    const s7 = new VoiceSession({
+      speak: () => {},
+      stopSpeaking: () => {},
+      speakStream: () => ({ feed: () => {}, finish: async () => ({ confirm: null }), abort: () => {} }),
+      permissions: { hasPending: () => false, approveSelected: () => {}, denySelected: () => {}, deferSelected: () => {} },
+      resolve: () => {},
+      persistedSession: { get: () => ({ id: "yday", date: "2026-07-09" }), set: () => {} },
+      today: () => "2026-07-10",
+      brain: {
+        ask: async () => ({ text: "x" }),
+        askStream: async (t, sid) => { asked.push(sid); return { text: "x", sessionId: "s" }; },
+        abort: () => {},
+      },
+    });
+    await s7.handleUtterance("hello there");
+    eq(asked[0], undefined, "day-scoped: yesterday's thread not resumed");
+  }
+
   report("voice-session-stream");
+
 
 })();

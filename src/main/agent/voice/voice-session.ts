@@ -12,13 +12,13 @@ export interface StreamingSpeech {
 }
 
 export interface VoiceSessionDeps {
-  speak: (text: string, outOfBand?: boolean) => void;
+  speak: (text: string, outOfBand?: boolean, thenRecord?: boolean) => void;
   stopSpeaking: () => void;
   /** Start a streamed speech turn (Kokoro pipeline). Optional — without it
    *  (or without brain.askStream) converse falls back to the batch path.
    *  outOfBand: the turn didn't run the renderer mic flow (wake ride-along),
    *  so the idle-guard must not drop its audio. */
-  speakStream?: (outOfBand?: boolean) => StreamingSpeech;
+  speakStream?: (outOfBand?: boolean, followUp?: boolean) => StreamingSpeech;
   permissions: {
     hasPending: () => boolean;
     approveSelected: () => void;
@@ -26,6 +26,13 @@ export interface VoiceSessionDeps {
     deferSelected: () => void;
   };
   resolve: (id: string, choiceId: string) => void; // broker.resolve
+  /** Day-scoped persisted conversation id (settings-backed). */
+  persistedSession?: {
+    get(): { id?: string; date?: string };
+    set(id: string, date: string): void;
+  };
+  /** Injectable local-date (YYYY-MM-DD) for tests. */
+  today?: () => string;
   brain: {
     ask: (
       text: string,
@@ -58,12 +65,33 @@ export class VoiceSession implements InteractionChannel {
   // speech this turn must bypass the renderer's idle guard.
   private oobTurn = false;
   private activeStream: StreamingSpeech | null = null;
+  // The current sessionId came from disk, not this run — if its first turn
+  // fails, drop it and retry fresh (a dead CLI session must not brick a turn).
+  private restoredSession = false;
 
-  constructor(private readonly deps: VoiceSessionDeps) {}
+  constructor(private readonly deps: VoiceSessionDeps) {
+    const saved = deps.persistedSession?.get();
+    if (saved?.id && saved.date === this.localToday()) {
+      this.sessionId = saved.id;
+      this.restoredSession = true;
+    }
+  }
+
+  private localToday(): string {
+    if (this.deps.today) return this.deps.today();
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  private saveSession(id: string): void {
+    this.deps.persistedSession?.set(id, this.localToday());
+    this.restoredSession = false;
+  }
 
   render(req: InteractionRequest): void {
     if (req.options && req.options.length) this.active = req;
-    this.deps.speak(req.speakable);
+    // Spoken alerts with options expect a spoken answer — open the mic after.
+    this.deps.speak(req.speakable, false, !!(req.options && req.options.length));
   }
   dismiss(id: string): void {
     if (this.active?.id === id) this.active = null;
@@ -154,7 +182,7 @@ export class VoiceSession implements InteractionChannel {
       await this.converseBatch(text, model, allowWrites);
       return;
     }
-    const stream = this.deps.speakStream!(this.oobTurn);
+    const stream = this.deps.speakStream!(this.oobTurn, true);
     this.activeStream = stream;
     try {
       const reply = await this.deps.brain.askStream!(
@@ -164,14 +192,23 @@ export class VoiceSession implements InteractionChannel {
         allowWrites,
         (t, m) => stream.feed(t, m),
       );
-      if (reply.sessionId) this.sessionId = reply.sessionId;
+      if (reply.sessionId) {
+        this.sessionId = reply.sessionId;
+        this.saveSession(reply.sessionId);
+      }
       const { confirm } = await stream.finish();
       if (confirm) {
         this.pendingConfirm = true;
-        this.deps.speak(confirm, this.oobTurn);
+        this.deps.speak(confirm, this.oobTurn, true);
       }
     } catch {
       stream.abort();
+      if (!this.aborting && this.restoredSession) {
+        this.restoredSession = false;
+        this.sessionId = undefined;
+        await this.converse(text, model, allowWrites);
+        return;
+      }
       if (!this.aborting) await this.converseBatch(text, model, allowWrites);
     } finally {
       if (this.activeStream === stream) this.activeStream = null;
@@ -191,13 +228,20 @@ export class VoiceSession implements InteractionChannel {
         model,
         allowWrites,
       );
-      if (reply.sessionId) this.sessionId = reply.sessionId;
+      if (reply.sessionId) {
+        this.sessionId = reply.sessionId;
+        this.saveSession(reply.sessionId);
+      }
       // [CONFIRM] <desc> → the brain wants to do a write; speak the proposal
       // and wait for a spoken yes/no instead of saying it verbatim.
       const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
       if (proposal) {
         this.pendingConfirm = true;
-        this.deps.speak(proposal[1].trim() || "Should I go ahead?", this.oobTurn);
+        this.deps.speak(
+          proposal[1].trim() || "Should I go ahead?",
+          this.oobTurn,
+          true,
+        );
       } else {
         this.deps.speak(reply.text, this.oobTurn);
       }
