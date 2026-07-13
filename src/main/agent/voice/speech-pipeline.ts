@@ -12,6 +12,8 @@ export interface ChunkPayload {
   seq: number;
   final: boolean;
   outOfBand: boolean;
+  /** Open the mic when this turn's audio finishes (follow-up window). */
+  thenRecord?: boolean;
 }
 
 export interface SpeechTurnDeps {
@@ -32,6 +34,8 @@ export interface SpeechTurnOpts {
   voice: string;
   baseSpeed: number;
   outOfBand: boolean;
+  /** Conversational turn — reopen the mic after the reply (follow-up). */
+  micAfter?: boolean;
 }
 
 export interface SpeechTurn {
@@ -56,7 +60,7 @@ export function startSpeechTurn(
   let synth: ReturnType<SpeechTurnDeps["createSynth"]> | null = null;
   let synthDone: Promise<void> = Promise.resolve();
 
-  const send = (bytes: Buffer, final: boolean) => {
+  const send = (bytes: Buffer, final: boolean, thenRecord = false) => {
     if (aborted) return;
     sentAny = sentAny || bytes.length > 0;
     deps.send({
@@ -66,6 +70,7 @@ export function startSpeechTurn(
       seq: seq++,
       final,
       outOfBand: opts.outOfBand,
+      thenRecord,
     });
   };
 
@@ -118,8 +123,10 @@ export function startSpeechTurn(
         await synthDone; // all sentences synthesized + sent
       }
       // Only close out a turn that actually made sound (a pure CONFIRM turn
-      // is silent here — the proposal is spoken by the one-shot path).
-      if (!aborted && sentAny) send(Buffer.alloc(0), true);
+      // is silent here — the proposal is spoken by the one-shot path). The
+      // marker carries the follow-up intent: mic opens when playback ends.
+      if (!aborted && sentAny)
+        send(Buffer.alloc(0), true, opts.micAfter === true);
       return { confirm };
     },
     abort: () => {

@@ -113,5 +113,29 @@ function mkDeps(synth, ackDelayMs) {
     eq(sent.length, before, "no sends after abort (incl. ack)");
   }
 
+  // 5. micAfter: the final marker (and ONLY it) carries thenRecord.
+  {
+    const synth = fakeSynthFactory(0);
+    const { deps, sent } = mkDeps(synth, 500);
+    const turn = startSpeechTurn(deps, { turnId: 11, voice: "v", baseSpeed: 1.1, outOfBand: false, micAfter: true });
+    turn.feed("Shall I prep it?", 0);
+    await turn.finish();
+    const marker = sent[sent.length - 1];
+    ok(marker.final === true && marker.bytes.length === 0, "marker last");
+    ok(marker.thenRecord === true, "marker asks the mic to open");
+    ok(sent.slice(0, -1).every((p) => !p.thenRecord), "audio chunks don't");
+  }
+
+  // 6. Without micAfter the marker stays plain (regression).
+  {
+    const synth = fakeSynthFactory(0);
+    const { deps, sent } = mkDeps(synth, 500);
+    const turn = startSpeechTurn(deps, { turnId: 12, voice: "v", baseSpeed: 1.1, outOfBand: false });
+    turn.feed("Done.", 0);
+    await turn.finish();
+    ok(!sent[sent.length - 1].thenRecord, "no follow-up flag by default");
+  }
+
   report("speech-pipeline");
+
 })();
