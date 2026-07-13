@@ -14,12 +14,16 @@ const ACCEPT = [
   "hi foxy",
   "hey foxy are you there", // ≤4 extra words after the phrase
   "hey foxy what's up",
+  "foxy",
+  "Foxy?",
+  "foxy what's up",
+  "foxy stop",
+  "foxie",
 ];
 const REJECT = [
   "",
   "   ",
   "hey",
-  "foxy",
   "hey fox news is on tonight",
   "the fox jumped over",
   "i was telling foxy about it yesterday and then", // not a prefix

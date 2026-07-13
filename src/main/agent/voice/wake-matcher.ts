@@ -12,6 +12,11 @@ const WAKE_FORMS = [
   "hey fox e",
   "heyfoxy",
   "hi foxy",
+  // Bare name too (owner ask) — shorter word, slightly looser trigger accepted.
+  "foxy",
+  "foxi",
+  "foxie",
+  "foxey",
 ];
 
 const MAX_TRAILING_WORDS = 4;
