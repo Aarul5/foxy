@@ -30,6 +30,11 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
     args.push("--output-format", "json");
   }
   args.push("--permission-mode", "bypassPermissions");
+  // The owner's global Claude Code hooks must not run inside Foxy's turns:
+  // their verification-gate JSON leaked into spoken replies and a SessionStart
+  // workflow injection overrode the persona ("I don't have calendar access").
+  // User-scope MCP connectors still load — hooks are the only thing disabled.
+  args.push("--settings", JSON.stringify({ disableAllHooks: true }));
   if (o.model) args.push("--model", o.model);
   if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
   // No --tools allowlist: all MCP read tools (foxy, Slack, Notion, ADO) stay

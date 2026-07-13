@@ -38,4 +38,23 @@ const base = {
   eq(strip(s), strip(b), "non-format args identical");
 }
 
+// 4. Foxy sessions are hook-free: the owner's global Claude Code hooks polluted
+// headless turns (verification-gate JSON spoken as replies, drdr workflow
+// injection overriding the persona → "I don't have calendar access").
+{
+  const a = buildVoiceArgs(base);
+  const i = a.indexOf("--settings");
+  ok(i >= 0, "--settings present");
+  eq(
+    JSON.parse(a[i + 1]),
+    { disableAllHooks: true },
+    "hooks disabled for voice turns",
+  );
+}
+{
+  const a = buildVoiceArgs({ ...base, stream: true });
+  ok(a.indexOf("--settings") >= 0, "streaming turns hook-free too");
+}
+
 report("voice-args");
+
