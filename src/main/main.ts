@@ -523,7 +523,7 @@ app.whenReady().then(() => {
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
-    const { wakeRemainder } = require("./agent/voice/wake-matcher");
+    const { routeWakeTranscript } = require("./agent/voice/wake-route");
 
     // outOfBand=true for replies that didn't run the renderer mic flow (the
     // text-drive / Testing tab). The notch controller is idle then, so it must
@@ -588,7 +588,7 @@ app.whenReady().then(() => {
       );
     };
 
-    const speakStream = (outOfBand = false) => {
+    const speakStream = (outOfBand = false, followUp = false) => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
       return startSpeechTurn(
@@ -609,11 +609,21 @@ app.whenReady().then(() => {
             ackWavs.length ? ackWavs[ackIdx++ % ackWavs.length] : null,
           toneDelta: (t: string | undefined) => (t ? (TONE_DELTA[t] ?? 0) : 0),
         },
-        { turnId: nextTurnId(), voice, baseSpeed, outOfBand },
+        {
+          turnId: nextTurnId(),
+          voice,
+          baseSpeed,
+          outOfBand,
+          micAfter: followUp,
+        },
       );
     };
 
-    const speakText = (t: string, outOfBand = false): void => {
+    const speakText = (
+      t: string,
+      outOfBand = false,
+      thenRecord = false,
+    ): void => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
       const { text, tone } = parseTone(t);
@@ -629,6 +639,7 @@ app.whenReady().then(() => {
             seq: 0,
             final: true,
             outOfBand,
+            thenRecord,
           });
         },
         (err: unknown) => {
@@ -643,7 +654,8 @@ app.whenReady().then(() => {
 
     const voiceSession = new VoiceSession({
       speak: speakText,
-      speakStream: (oob = false) => speakStream(oob),
+      speakStream: (oob = false, followUp = false) =>
+        speakStream(oob, followUp),
       stopSpeaking: () => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
       permissions: {
         hasPending: () => permissionManager.hasPending(),
@@ -653,6 +665,16 @@ app.whenReady().then(() => {
       },
       resolve: (id: string, choiceId: string) =>
         interactionBroker.resolve(id, choiceId),
+      persistedSession: {
+        get: () => ({
+          id: settingsManager.get("voiceSessionId"),
+          date: settingsManager.get("voiceSessionDate"),
+        }),
+        set: (id: string, date: string) => {
+          settingsManager.set("voiceSessionId", id);
+          settingsManager.set("voiceSessionDate", date);
+        },
+      },
       brain: {
         ask: (
           text: string,
@@ -909,57 +931,81 @@ app.whenReady().then(() => {
       }
     });
 
-    // Wake word: a gated ~2s window from the always-on listener. Transcribe on
-    // the warm worker; if it's "hey foxy", ack ("Yes?") then start a normal
-    // turn — the 700ms delay lets the ack finish; echoCancellation keeps its
-    // tail out of the new recording.
+    // Wake word / barge-in: a gated ~2s window from the always-on listener,
+    // tagged with what the renderer was doing. Idle → wake semantics; during
+    // playback → whole-utterance commands only ("stop" / "hey foxy …") so
+    // Foxy's own voice through the speakers can't trigger anything.
     let wakeInFlight = false;
-    ipcMain.on(IPC.VOICE_WAKE_AUDIO, async (_e: unknown, data: unknown) => {
-      if (wakeInFlight) return;
-      wakeInFlight = true;
-      try {
-        const pcm = toF32(data);
-        const text = (await nativeWhisper.transcribe(pcm)).trim();
-        const remainder = wakeRemainder(text);
-        if (remainder !== null) {
-          console.log("[VOICE] wake matched:", JSON.stringify(text));
-          if (remainder) {
-            // "Hey Foxy, what's new?" — the ask rode along with the wake
-            // phrase. Route it straight to the brain instead of recording
-            // dead air while the user waits for a reply they already asked for.
+    ipcMain.on(
+      IPC.VOICE_WAKE_AUDIO,
+      async (_e: unknown, data: unknown, duringRaw?: unknown) => {
+        if (wakeInFlight) return;
+        wakeInFlight = true;
+        try {
+          const pcm = toF32(data);
+          const text = (await nativeWhisper.transcribe(pcm)).trim();
+          const during = duringRaw === "speaking" ? "speaking" : "idle";
+          const action = routeWakeTranscript(text, during) as {
+            kind: string;
+            text?: string;
+          };
+          if (action.kind !== "ignore") {
             console.log(
-              "[VOICE] wake ride-along ask:",
-              JSON.stringify(remainder),
+              `[VOICE] wake(${during}):`,
+              action.kind,
+              JSON.stringify(text),
             );
-            void voiceSession.handleUtterance(remainder, { outOfBand: true });
-            return;
+          } else if (text) {
+            console.log(
+              "[VOICE] wake miss:",
+              JSON.stringify(text.slice(0, 40)),
+            );
           }
-          if (wakeAckWav) {
-            // thenRecord: the renderer opens the mic when the clip ENDS. A
-            // fixed delay raced the clip length — the toggle landed mid-"Yes?"
-            // and cancelled it instead of recording (live-log verified).
-            notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
-              bytes: wakeAckWav,
-              mime: "audio/wav",
-              turnId: nextTurnId(),
-              seq: 0,
-              final: true,
-              outOfBand: true,
-              thenRecord: true,
-            });
-          } else {
-            // No ack cached (TTS still warming) — open the mic directly.
-            notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
+          switch (action.kind) {
+            case "ask":
+              void voiceSession.handleUtterance(action.text!, {
+                outOfBand: true,
+              });
+              break;
+            case "wake":
+              if (wakeAckWav) {
+                // thenRecord: the renderer opens the mic when the clip ENDS —
+                // a fixed delay raced the clip length (live-log verified).
+                notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
+                  bytes: wakeAckWav,
+                  mime: "audio/wav",
+                  turnId: nextTurnId(),
+                  seq: 0,
+                  final: true,
+                  outOfBand: true,
+                  thenRecord: true,
+                });
+              } else {
+                // No ack cached (TTS still warming) — open the mic directly.
+                notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
+              }
+              break;
+            case "stop":
+              await voiceSession.handleUtterance("stop");
+              break;
+            case "stop-then-mic":
+              await voiceSession.handleUtterance("stop");
+              notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
+              break;
+            case "stop-then-ask":
+              await voiceSession.handleUtterance("stop");
+              void voiceSession.handleUtterance(action.text!, {
+                outOfBand: true,
+              });
+              break;
           }
-        } else if (text) {
-          console.log("[VOICE] wake miss:", JSON.stringify(text.slice(0, 40)));
+        } catch (e) {
+          console.log("[VOICE] wake transcribe failed:", String(e));
+        } finally {
+          wakeInFlight = false;
         }
-      } catch (e) {
-        console.log("[VOICE] wake transcribe failed:", String(e));
-      } finally {
-        wakeInFlight = false;
-      }
-    });
+      },
+    );
 
     // Barge-in: abort an in-flight brain turn and return the renderer to idle.
     // No explicit pipeline abort here: killing the brain rejects the in-flight

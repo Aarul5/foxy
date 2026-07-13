@@ -289,6 +289,9 @@ export interface AppSettings {
   lastGreetingDate?: string;
   /** Epoch ms of the last greeting of any kind (throttle). */
   lastGreetingAt?: number;
+  /** Day-scoped voice conversation id (resumed same-day across restarts). */
+  voiceSessionId?: string;
+  voiceSessionDate?: string;
   httpPort: number;
   overlaySize: OverlaySize;
   activeMascot: string;
