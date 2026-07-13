@@ -506,6 +506,11 @@ app.whenReady().then(() => {
     // Owner-editable brain rules: seeded once, read fresh EVERY turn (edits
     // apply on the next question, no restart). Editable via Settings → Voice.
     const { ensureRulesFile, readRules } = require("./agent/voice/rules-file");
+    const { resolveClaudeExec } = require("./agent/voice/claude-exec");
+    const claudeExec = resolveClaudeExec();
+    console.log(
+      `[VOICE] claude exec: ${claudeExec.command} (shell=${claudeExec.shell})`,
+    );
     const rulesPath = path.join(voiceDir, "FOXY-RULES.md");
     ensureRulesFile(
       rulesPath,
@@ -527,13 +532,14 @@ app.whenReady().then(() => {
       ].join("\n"),
     );
     const voiceSystemWithRules = () => {
-      const rules = readRules(rulesPath).trim();
-      return rules
-        ? `${VOICE_SYSTEM}
-
-Owner rules:
-${rules}`
-        : VOICE_SYSTEM;
+      // Single-line the rules: a shell-fallback spawn (.cmd shim) truncates
+      // command lines at newlines; without a shell this is just cosmetic.
+      const rules = readRules(rulesPath)
+        .split(/\r?\n/)
+        .map((l: string) => l.trim())
+        .filter(Boolean)
+        .join(" ");
+      return rules ? `${VOICE_SYSTEM} Owner rules: ${rules}` : VOICE_SYSTEM;
     };
     ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
 
@@ -546,6 +552,8 @@ ${rules}`
     );
 
     const voiceBrain = new VoiceBrain({
+      command: claudeExec.command,
+      shell: claudeExec.shell,
       cwd: voiceDir,
       model: "sonnet",
       writeTools: WRITE_TOOLS,

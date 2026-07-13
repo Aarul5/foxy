@@ -58,6 +58,9 @@ export interface VoiceReply {
 }
 export interface VoiceBrainOpts {
   command?: string; // default "claude"
+  /** Spawn through a shell? ONLY for legacy .cmd shims — cmd.exe mangles argv
+   *  (splits spaced args, truncates at newlines). claude.exe → false. */
+  shell?: boolean;
   cwd: string; // STABLE per launch — --resume is dir-scoped
   timeoutMs?: number; // default 60_000
   model?: string;
@@ -141,7 +144,7 @@ export class VoiceBrain {
     return new Promise<VoiceReply>((resolve, reject) => {
       const child = spawn(command, args, {
         cwd: this.opts.cwd,
-        shell: process.platform === "win32",
+        shell: this.opts.shell ?? process.platform === "win32",
         windowsHide: true,
       });
       this.child = child;
@@ -217,7 +220,7 @@ export class VoiceBrain {
     return new Promise<VoiceReply>((resolve, reject) => {
       const child = spawn(command, args, {
         cwd: this.opts.cwd,
-        shell: process.platform === "win32",
+        shell: this.opts.shell ?? process.platform === "win32",
         windowsHide: true,
         env: { ...process.env, MAX_THINKING_TOKENS: "0" },
       });
