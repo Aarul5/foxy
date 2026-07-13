@@ -57,7 +57,9 @@ export interface VoiceBrainOpts {
    *  confirmed-write turn (allowWrites=true). */
   writeTools: string[];
   mcpConfigPath: string;
-  system: string;
+  /** Static prompt, or a per-turn resolver (e.g. base + editable rules file
+   *  read fresh each turn so owner edits apply on the next question). */
+  system: string | (() => string);
   maxTurns?: number;
 }
 
@@ -69,6 +71,12 @@ export class VoiceBrain {
   private abortedChild: ReturnType<typeof spawn> | null = null;
 
   constructor(private readonly opts: VoiceBrainOpts) {}
+
+  private resolveSystem(): string {
+    return typeof this.opts.system === "function"
+      ? this.opts.system()
+      : this.opts.system;
+  }
 
   /** A turn is currently in flight (used to suppress greetings mid-turn). */
   busy(): boolean {
@@ -114,7 +122,7 @@ export class VoiceBrain {
       // Writes blocked on normal turns; allowed only after spoken confirmation.
       disallowedTools: allowWrites ? undefined : this.opts.writeTools,
       mcpConfigPath: this.opts.mcpConfigPath,
-      system: this.opts.system,
+      system: this.resolveSystem(),
       model: model ?? this.opts.model, // per-turn tier (haiku/sonnet) overrides default
       maxTurns: this.opts.maxTurns,
       sessionId,
@@ -188,7 +196,7 @@ export class VoiceBrain {
     const args = buildVoiceArgs({
       disallowedTools: allowWrites ? undefined : this.opts.writeTools,
       mcpConfigPath: this.opts.mcpConfigPath,
-      system: this.opts.system,
+      system: this.resolveSystem(),
       model: model ?? this.opts.model,
       maxTurns: this.opts.maxTurns,
       sessionId,

@@ -670,6 +670,21 @@ function VoiceTab() {
       </div>
 
       <div className="card">
+        <div className="card-title">Brain rules</div>
+        <div className="card-hint">
+          Foxy loads FOXY-RULES.md into every question — data-source routing
+          (calendar → Outlook, prep → Slack/Notion/ADO) and style rules. Edit it
+          any time; changes apply from your next question, no restart.
+        </div>
+        <button
+          className="btn-secondary"
+          onClick={() => window.foxy.voiceRulesOpen()}
+        >
+          Edit voice rules
+        </button>
+      </div>
+
+      <div className="card">
         <div className="card-title">Speech (TTS)</div>
         <label className="setting-row">
           Voice

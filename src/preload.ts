@@ -204,4 +204,5 @@ contextBridge.exposeInMainWorld("foxy", {
   autostartSet: (enabled: boolean) =>
     ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled),
   testGreeting: () => ipcRenderer.invoke(IPC.AGENT_TEST_GREETING),
+  voiceRulesOpen: () => ipcRenderer.invoke(IPC.VOICE_RULES_OPEN),
 });

@@ -52,6 +52,7 @@ export const IPC = {
   AUTOSTART_GET: "autostart:get", // renderer → main (OS login-item truth)
   AUTOSTART_SET: "autostart:set", // renderer → main (toggle start-at-login)
   AGENT_TEST_GREETING: "agent:test-greeting", // renderer → main (debug: fire greeting)
+  VOICE_RULES_OPEN: "voice:rules-open", // renderer → main (open FOXY-RULES.md in editor)
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

@@ -1,4 +1,4 @@
-import { app, powerMonitor, ipcMain, session } from "electron";
+import { app, powerMonitor, ipcMain, session, shell } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -485,6 +485,8 @@ app.whenReady().then(() => {
       "Speak naturally: contractions, plain words, and punctuation that carries the rhythm — commas and ellipses for pauses, a question mark or exclamation only where the feeling is real, never as decoration. " +
       "Ground answers in real data with your tools — meetings, prep, Slack, Notion, and Azure DevOps (ADO); you may freely READ from these. " +
       "You must NOT send, create, update, or delete anything on your own. If asked to do such a write, do not perform it and do not use a tone tag — instead reply with the single token [CONFIRM] then one short sentence describing exactly what you would do (example: [CONFIRM] Send the message running late to your team channel on Slack?). Perform it only when a later message says the user confirmed. " +
+      "Before using tools, say at most ONE short line about what you're doing (like: Checking your calendar.) — never narrate detailed steps or reasoning aloud. " +
+      "If the user declines or says no, acknowledge in a few words and drop the topic — never re-ask or loop back to it. " +
       "For a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
 
     // Native on-device STT: a persistent Python faster-whisper worker (model
@@ -500,12 +502,46 @@ app.whenReady().then(() => {
       cwd: voiceDir,
     });
 
+    // Owner-editable brain rules: seeded once, read fresh EVERY turn (edits
+    // apply on the next question, no restart). Editable via Settings → Voice.
+    const { ensureRulesFile, readRules } = require("./agent/voice/rules-file");
+    const rulesPath = path.join(voiceDir, "FOXY-RULES.md");
+    ensureRulesFile(
+      rulesPath,
+      [
+        "# Foxy Voice Rules (yours to edit — applies from your next question)",
+        "",
+        "## Data sources",
+        "- Calendar, meetings, calls, schedule → use the foxy tools",
+        "  (meetings_today, meetings_upcoming, meeting_prep_latest) — this is",
+        "  the synced Outlook calendar.",
+        "- Notion, Slack, Azure DevOps (ADO), and meeting preparation → use the",
+        "  connected MCP tools for those systems. Prefer real data over guessing.",
+        "",
+        "## Style",
+        "- Spoken replies: one to three short sentences unless asked for detail.",
+        "- Before using tools, say at most one short line about what you're doing.",
+        "- If I decline or say no, acknowledge briefly and drop the topic.",
+        "",
+      ].join("\n"),
+    );
+    const voiceSystemWithRules = () => {
+      const rules = readRules(rulesPath).trim();
+      return rules
+        ? `${VOICE_SYSTEM}
+
+Owner rules:
+${rules}`
+        : VOICE_SYSTEM;
+    };
+    ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
+
     const voiceBrain = new VoiceBrain({
       cwd: voiceDir,
       model: "sonnet",
       writeTools: WRITE_TOOLS,
       mcpConfigPath,
-      system: VOICE_SYSTEM,
+      system: voiceSystemWithRules,
       maxTurns: 12,
     });
 
