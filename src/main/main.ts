@@ -769,20 +769,18 @@ app.whenReady().then(() => {
     settingsManager.onChange(() => {
       if (settingsManager.get("voiceEnabled")) refreshAckCache();
     });
-    // Tell the renderer whether the wake mic should be live (listener
-    // lifecycle + badge). Re-broadcast on settings change and on renderer
-    // reload (the notch window is recreated on every resize).
-    const broadcastWakeState = () => {
-      const listening =
-        (settingsManager.get("voiceEnabled") ?? false) &&
-        (settingsManager.get("voiceWakeEnabled") ?? false);
-      notchWindow.safeSend(IPC.VOICE_WAKE_STATE, listening);
-    };
-    broadcastWakeState();
-    settingsManager.onChange(broadcastWakeState);
-    notchWindow
-      .getWindow()
-      ?.webContents.on("did-finish-load", () => broadcastWakeState());
+    // Wake-mic lifecycle. The notch window is DESTROYED AND RECREATED on every
+    // resize, and a did-finish-load push races React's mount (and dies with the
+    // first window's webContents anyway) — so the renderer PULLS the state on
+    // mount (same re-hydration pattern as INTERACTION_GET_ACTIVE) and the push
+    // only covers live settings toggles.
+    const wakeShouldListen = () =>
+      (settingsManager.get("voiceEnabled") ?? false) &&
+      (settingsManager.get("voiceWakeEnabled") ?? false);
+    ipcMain.handle(IPC.VOICE_WAKE_GET, () => wakeShouldListen());
+    settingsManager.onChange(() =>
+      notchWindow.safeSend(IPC.VOICE_WAKE_STATE, wakeShouldListen()),
+    );
 
     // Presence: first interaction of the day speaks the local-data brief;
     // later unlocks a short welcome. Launch counts as a wake (after TTS warm).

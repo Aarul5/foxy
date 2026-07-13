@@ -48,6 +48,7 @@ export const IPC = {
   VOICE_TEXT_QUERY: "voice:text-query", // renderer → main (type a command → reply text, optionally spoken)
   VOICE_WAKE_AUDIO: "voice:wake-audio", // renderer → main (2s PCM window for wake matching)
   VOICE_WAKE_STATE: "voice:wake-state", // main → renderer (wake listening on/off → mic badge)
+  VOICE_WAKE_GET: "voice:wake-get", // renderer → main (pull on mount — the push races window recreates)
   AUTOSTART_GET: "autostart:get", // renderer → main (OS login-item truth)
   AUTOSTART_SET: "autostart:set", // renderer → main (toggle start-at-login)
   AGENT_TEST_GREETING: "agent:test-greeting", // renderer → main (debug: fire greeting)

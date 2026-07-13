@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.VOICE_WAKE_STATE, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_WAKE_STATE, handler);
   },
+  voiceWakeGet: () => ipcRenderer.invoke(IPC.VOICE_WAKE_GET),
   autostartGet: () => ipcRenderer.invoke(IPC.AUTOSTART_GET),
   autostartSet: (enabled: boolean) =>
     ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled),

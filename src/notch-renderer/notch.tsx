@@ -321,11 +321,13 @@ function MascotApp() {
       },
     );
 
-    // Wake word lifecycle: main broadcasts whether listening should be on
-    // (voiceEnabled && voiceWakeEnabled). The listener is created lazily.
+    // Wake word lifecycle. The window is recreated on every resize, so the
+    // mount PULLS the state (a main push at load time races this subscription
+    // — the bug that silently killed the wake word). The push then covers
+    // live settings toggles only.
     let wakeListener: import("./voice/wake-listener").WakeListener | null =
       null;
-    const unsubWake = window.foxy.onVoiceWakeState((listening: boolean) => {
+    const applyWakeState = (listening: boolean) => {
       void (async () => {
         if (listening && !wakeListener) {
           const { WakeListener } = await import("./voice/wake-listener");
@@ -347,7 +349,12 @@ function MascotApp() {
           setWakeListening(false);
         }
       })();
-    });
+    };
+    const unsubWake = window.foxy.onVoiceWakeState(applyWakeState);
+    void window.foxy
+      .voiceWakeGet?.()
+      .then((listening: boolean) => applyWakeState(!!listening))
+      .catch(() => {});
 
     return () => {
       unsubMascot();

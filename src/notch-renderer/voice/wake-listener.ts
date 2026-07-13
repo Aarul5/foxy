@@ -27,18 +27,27 @@ export class WakeListener {
     return this.running;
   }
 
+  private starting = false;
+
   async start(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    this.ring = [];
-    this.gate = new WakeGate();
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-    });
+    // running only flips true AFTER the mic is acquired — a hung/failed
+    // getUserMedia must not permanently no-op future start() attempts.
+    if (this.running || this.starting) return;
+    this.starting = true;
+    try {
+      this.ring = [];
+      this.gate = new WakeGate();
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+    } catch (e) {
+      this.starting = false;
+      throw e;
+    }
     this.ctx = new AudioContext({ sampleRate: 16000 });
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.node = this.ctx.createScriptProcessor(4096, 1, 1);
@@ -75,6 +84,8 @@ export class WakeListener {
     src.connect(this.node);
     this.node.connect(mute);
     mute.connect(this.ctx.destination);
+    this.running = true;
+    this.starting = false;
     log("listening (wake word armed)");
   }
 
