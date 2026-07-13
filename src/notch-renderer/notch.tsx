@@ -330,8 +330,9 @@ function MascotApp() {
         if (listening && !wakeListener) {
           const { WakeListener } = await import("./voice/wake-listener");
           wakeListener = new WakeListener({
-            send: (pcm: Float32Array) => window.foxy.voiceWakeAudio(pcm),
-            isPaused: () => voiceStateRef.current !== "idle",
+            send: (pcm: Float32Array, during: "idle" | "speaking") =>
+              window.foxy.voiceWakeAudio(pcm, during),
+            state: () => voiceStateRef.current,
           });
         }
         if (listening) {

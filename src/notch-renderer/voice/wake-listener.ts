@@ -16,9 +16,10 @@ export class WakeListener {
 
   constructor(
     private readonly deps: {
-      send: (pcm: Float32Array) => void;
-      /** true → drop sends (a turn is recording/thinking/speaking). */
-      isPaused: () => boolean;
+      send: (pcm: Float32Array, during: "idle" | "speaking") => void;
+      /** Current voice state — recording/thinking windows are dropped;
+       *  speaking windows ship tagged for command-only handling (barge-in). */
+      state: () => string;
     },
   ) {}
 
@@ -49,10 +50,9 @@ export class WakeListener {
       for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
       const rms = Math.sqrt(sum / data.length);
       const frameMs = (data.length / 16000) * 1000;
-      if (
-        this.gate.feed(rms, frameMs) === "snapshot" &&
-        !this.deps.isPaused()
-      ) {
+      if (this.gate.feed(rms, frameMs) === "snapshot") {
+        const st = this.deps.state();
+        if (st === "recording" || st === "thinking") return; // mic busy
         const total = this.ring.reduce((n, c) => n + c.length, 0);
         const out = new Float32Array(total);
         let off = 0;
@@ -60,8 +60,14 @@ export class WakeListener {
           out.set(c, off);
           off += c.length;
         }
-        log("snapshot →", (total / 16000).toFixed(1), "s to main");
-        this.deps.send(out);
+        const during = st === "speaking" ? "speaking" : "idle";
+        log(
+          "snapshot →",
+          (total / 16000).toFixed(1),
+          "s to main",
+          `(${during})`,
+        );
+        this.deps.send(out, during);
       }
     };
     const mute = this.ctx.createGain();
