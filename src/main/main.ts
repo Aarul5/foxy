@@ -484,6 +484,7 @@ app.whenReady().then(() => {
       "Default to one or two short sentences. Go longer only when the answer truly needs it, and stay tight even then. " +
       "Speak naturally: contractions, plain words, and punctuation that carries the rhythm — commas and ellipses for pauses, a question mark or exclamation only where the feeling is real, never as decoration. " +
       "Ground answers in real data with your tools — meetings, prep, Slack, Notion, and Azure DevOps (ADO); you may freely READ from these. " +
+      "For calendar, meeting, or schedule questions ALWAYS use the foxy tools (meetings_today, meetings_upcoming, meeting_prep_latest) — they hold the synced Outlook calendar; never use or wait for any other calendar plugin. " +
       "You must NOT send, create, update, or delete anything on your own. If asked to do such a write, do not perform it and do not use a tone tag — instead reply with the single token [CONFIRM] then one short sentence describing exactly what you would do (example: [CONFIRM] Send the message running late to your team channel on Slack?). Perform it only when a later message says the user confirmed. " +
       "Before using tools, say at most ONE short line about what you're doing (like: Checking your calendar.) — never narrate detailed steps or reasoning aloud. " +
       "If the user declines or says no, acknowledge in a few words and drop the topic — never re-ask or loop back to it. " +
@@ -536,6 +537,14 @@ ${rules}`
     };
     ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
 
+    // Hook isolation as a FILE (inline JSON argv gets mangled by cmd.exe).
+    const claudeSettingsPath = path.join(voiceDir, "claude-settings.json");
+    fs.writeFileSync(
+      claudeSettingsPath,
+      JSON.stringify({ disableAllHooks: true }),
+      "utf-8",
+    );
+
     const voiceBrain = new VoiceBrain({
       cwd: voiceDir,
       model: "sonnet",
@@ -543,6 +552,7 @@ ${rules}`
       mcpConfigPath,
       system: voiceSystemWithRules,
       maxTurns: 12,
+      settingsPath: claudeSettingsPath,
     });
 
     // TTS: synthesize in-process with Kokoro (offline, natural voice) and play

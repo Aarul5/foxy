@@ -38,22 +38,23 @@ const base = {
   eq(strip(s), strip(b), "non-format args identical");
 }
 
-// 4. Foxy sessions are hook-free: the owner's global Claude Code hooks polluted
-// headless turns (verification-gate JSON spoken as replies, drdr workflow
-// injection overriding the persona → "I don't have calendar access").
+// 4. Foxy sessions are hook-free via a settings FILE path — inline JSON gets
+// its quotes eaten by cmd.exe under shell:true ("Invalid JSON provided to
+// --settings", live-hit). A bare path survives shell joining.
 {
-  const a = buildVoiceArgs(base);
+  const a = buildVoiceArgs({ ...base, settingsPath: "C:/x/claude-settings.json" });
   const i = a.indexOf("--settings");
   ok(i >= 0, "--settings present");
-  eq(
-    JSON.parse(a[i + 1]),
-    { disableAllHooks: true },
-    "hooks disabled for voice turns",
-  );
+  eq(a[i + 1], "C:/x/claude-settings.json", "file path, never inline JSON");
+  ok(!a.some((x) => x.includes("{")), "no raw JSON anywhere in argv");
 }
 {
-  const a = buildVoiceArgs({ ...base, stream: true });
+  const a = buildVoiceArgs({ ...base, settingsPath: "C:/x/s.json", stream: true });
   ok(a.indexOf("--settings") >= 0, "streaming turns hook-free too");
+}
+{
+  const a = buildVoiceArgs(base);
+  ok(a.indexOf("--settings") < 0, "no settingsPath → flag omitted");
 }
 
 report("voice-args");

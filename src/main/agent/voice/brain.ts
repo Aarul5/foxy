@@ -14,6 +14,9 @@ export interface VoiceArgsOpts {
   maxTurns?: number;
   /** stream-json with partial messages (requires --verbose per CLI). */
   stream?: boolean;
+  /** Settings FILE to load (disableAllHooks). A path, never inline JSON —
+   *  cmd.exe under shell:true eats the quotes out of JSON argv. */
+  settingsPath?: string;
 }
 
 /** Build the argv for one conversational voice turn. Pure. */
@@ -34,7 +37,7 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
   // their verification-gate JSON leaked into spoken replies and a SessionStart
   // workflow injection overrode the persona ("I don't have calendar access").
   // User-scope MCP connectors still load — hooks are the only thing disabled.
-  args.push("--settings", JSON.stringify({ disableAllHooks: true }));
+  if (o.settingsPath) args.push("--settings", o.settingsPath);
   if (o.model) args.push("--model", o.model);
   if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
   // No --tools allowlist: all MCP read tools (foxy, Slack, Notion, ADO) stay
@@ -66,6 +69,8 @@ export interface VoiceBrainOpts {
    *  read fresh each turn so owner edits apply on the next question). */
   system: string | (() => string);
   maxTurns?: number;
+  /** Settings file passed to every turn (hook isolation). */
+  settingsPath?: string;
 }
 
 /** One conversational turn on the subscription CLI, with session continuity. */
@@ -131,6 +136,7 @@ export class VoiceBrain {
       model: model ?? this.opts.model, // per-turn tier (haiku/sonnet) overrides default
       maxTurns: this.opts.maxTurns,
       sessionId,
+      settingsPath: this.opts.settingsPath,
     });
     return new Promise<VoiceReply>((resolve, reject) => {
       const child = spawn(command, args, {
@@ -206,6 +212,7 @@ export class VoiceBrain {
       maxTurns: this.opts.maxTurns,
       sessionId,
       stream: true,
+      settingsPath: this.opts.settingsPath,
     });
     return new Promise<VoiceReply>((resolve, reject) => {
       const child = spawn(command, args, {
