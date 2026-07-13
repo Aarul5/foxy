@@ -13,13 +13,33 @@ export type WakeAction =
   | { kind: "stop-then-mic" } // barge-in: shut up and listen
   | { kind: "stop-then-ask"; text: string }; // barge-in correction
 
+/** Playback-only leniency: whisper mishears the wake phrase while Foxy's
+ *  audio is playing ("hey foxy stop" → "I'm gonna help stop"), so any SHORT
+ *  utterance containing a stop word counts. Long sentences stay ignored —
+ *  someone nearby saying "…stop by the store…" must not cut Foxy off. */
+const STOP_WORDS = ["stop", "cancel"];
+const MAX_LENIENT_STOP_WORDS = 8;
+
+function containsStopWord(text: string): boolean {
+  const words = (text ?? "")
+    .toLowerCase()
+    .replace(/[^a-z ]+/g, " ")
+    .split(" ")
+    .filter(Boolean);
+  return (
+    words.length > 0 &&
+    words.length <= MAX_LENIENT_STOP_WORDS &&
+    words.some((w) => STOP_WORDS.includes(w))
+  );
+}
+
 export function routeWakeTranscript(
   text: string,
   during: "idle" | "speaking",
 ): WakeAction {
   const remainder = wakeRemainder(text);
   if (during === "speaking") {
-    if (matchStop(text)) return { kind: "stop" };
+    if (matchStop(text) || containsStopWord(text)) return { kind: "stop" };
     if (remainder === null) return { kind: "ignore" };
     return remainder
       ? { kind: "stop-then-ask", text: remainder }

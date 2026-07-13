@@ -35,4 +35,40 @@ eq(
 );
 eq(routeWakeTranscript("", "speaking"), { kind: "ignore" }, "empty ignored");
 
+// speaking: whisper-mishear + lenient stop (playback only)
+eq(
+  routeWakeTranscript("I'm gonna help stop", "speaking"),
+  { kind: "stop" },
+  "misheard 'hey foxy stop' still stops (short + contains stop)",
+);
+eq(
+  routeWakeTranscript("foxy stop", "speaking"),
+  { kind: "stop" },
+  "'foxy stop' stops directly",
+);
+eq(
+  routeWakeTranscript("hey foxy stop", "speaking"),
+  { kind: "stop" },
+  "wake-prefixed stop is a stop, not a ride-along ask",
+);
+eq(
+  routeWakeTranscript("please cancel that now", "speaking"),
+  { kind: "stop" },
+  "short cancel sentence stops",
+);
+eq(
+  routeWakeTranscript(
+    "and then we need to stop by the store after the meeting today",
+    "speaking",
+  ),
+  { kind: "ignore" },
+  "long sentence containing stop is ignored (echo safety)",
+);
+eq(
+  routeWakeTranscript("I'm gonna help stop", "idle"),
+  { kind: "ignore" },
+  "lenient stop is playback-only",
+);
+
 report("wake-route");
+
