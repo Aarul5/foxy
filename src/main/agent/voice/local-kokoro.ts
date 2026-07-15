@@ -72,6 +72,11 @@ export function warmupLocalTts(): void {
   getTts().catch((e) => log("warmup failed:", String(e)));
 }
 
+/** Awaitable lifecycle hook used by the supervised provider registry. */
+export async function prepareLocalTts(): Promise<void> {
+  await getTts();
+}
+
 /** Synthesize text → 16-bit PCM WAV bytes (played from memory in the renderer,
  *  never written to disk). Markdown is stripped first so list markers and
  *  emphasis aren't read aloud. */

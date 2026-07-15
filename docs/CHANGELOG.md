@@ -1,5 +1,53 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 3B: supervised provider registry
+
+### Done
+
+- Added a main-process provider registry keyed by stable STT/TTS IDs with
+  defensive capability/health snapshots and lazy `installed`, `loading`,
+  `warm`, and `failed` lifecycle state. Registration and startup health checks
+  never load an expensive model while voice is disabled.
+- Added coalesced warm-up, type-safe leg lookup, supervised worker restart,
+  consecutive-failure accounting, configurable open/cooldown/half-open circuit
+  state, and mandatory health probes before a half-open provider can serve a
+  user turn. Caller cancellation does not count as provider failure.
+- Wired current local Whisper and Kokoro adapters into the registry. With the
+  orchestration flag off, transcription and synthesis still call the exact
+  legacy functions; with it on, batch STT, one-shot TTS, and streaming TTS are
+  selected by the configured registry IDs.
+- Added generation-bound abort controllers for registry STT and one-shot TTS,
+  so barge-in and stop invalidate pending provider work before late output can
+  be delivered. Existing sentence-stream abort remains attached to the speech
+  pipeline.
+- Added non-warming startup health, voice-enabled-only warm-up, typed streaming
+  Kokoro failures, metadata-only provider telemetry/state logs, failure
+  reporting for compatibility streaming, and registry disposal on app quit.
+
+### Verification
+
+- Provider-registry suite: 29 assertions pass for lazy startup, non-warming
+  health, warm-up coalescing, leg safety, success, worker crash/restart, circuit
+  open/cooldown/half-open/reopen/close, cancellation, snapshots, and disposal.
+- Local-adapter suite: 37 assertions pass, including batch TTS telemetry and
+  content-free metrics.
+- Runtime-wiring suite: 14 assertions pass for stable registration, legacy flag
+  paths, registry paths, enabled-only warm-up, startup health, and shutdown.
+- TypeScript: main and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 34 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- Registry selection is intentionally local/local in this phase. Cloud
+  providers, consent-bound selection, and per-leg fallback arrive only after
+  the local contracts and real-time audio edge are stable.
+- Batch Whisper remains the selected STT implementation; streaming STT is Phase
+  5. The registry already accepts streaming providers without changing the
+  conversation manager.
+- The feature flag remains default-off pending the later latency, duplex, soak,
+  and rollout gates, so existing users retain the baseline path.
+
 ## 2026-07-16 — Voice Agent Phase 3A: local provider adapters
 
 ### Done

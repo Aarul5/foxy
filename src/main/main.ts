@@ -410,7 +410,10 @@ app.whenReady().then(() => {
     const { buildVoiceMcpConfig } = require("./agent/voice/foxy-mcp/config");
     const {
       ConversationManager,
+      LocalKokoroAdapter,
+      LocalWhisperBatchAdapter,
       ManagedVoiceSession,
+      VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
     } = require("./agent/voice");
@@ -585,10 +588,55 @@ app.whenReady().then(() => {
     const {
       synthesizeLocal,
       warmupLocalTts,
+      prepareLocalTts,
       createSpeechStream,
       DEFAULT_VOICE,
     } = require("./agent/voice/local-kokoro");
     const { startSpeechTurn } = require("./agent/voice/speech-pipeline");
+
+    const providerRegistry = new VoiceProviderRegistry({
+      onStateChange: (snapshot: {
+        providerId: string;
+        runtimeState: string;
+        circuitState: string;
+        consecutiveFailures: number;
+      }) =>
+        console.log(
+          `[VOICE:provider] id=${snapshot.providerId} runtime=${snapshot.runtimeState} circuit=${snapshot.circuitState} failures=${snapshot.consecutiveFailures}`,
+        ),
+    });
+    const localWhisperProvider = new LocalWhisperBatchAdapter(nativeWhisper, {
+      onTelemetry: (event: {
+        providerId: string;
+        outcome: string;
+        elapsedMs: number;
+        firstOutputMs?: number;
+      }) =>
+        console.log(
+          `[VOICE:provider] id=${event.providerId} operation=stt outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
+        ),
+    });
+    const localKokoroProvider = new LocalKokoroAdapter(
+      {
+        synthesizeLocal,
+        createSpeechStream,
+        warmup: prepareLocalTts,
+      },
+      {
+        defaultVoice: DEFAULT_VOICE,
+        onTelemetry: (event: {
+          providerId: string;
+          outcome: string;
+          elapsedMs: number;
+          firstOutputMs?: number;
+        }) =>
+          console.log(
+            `[VOICE:provider] id=${event.providerId} operation=tts outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
+          ),
+      },
+    );
+    providerRegistry.register(localWhisperProvider);
+    providerRegistry.register(localKokoroProvider);
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
@@ -620,6 +668,8 @@ app.whenReady().then(() => {
     const turnTracker = new VoiceTurnTracker();
     let pendingInputTraceId: string | undefined;
     let activeVoiceContext: VoiceTurnContext | undefined;
+    let activeProviderSttAbort: AbortController | null = null;
+    let activeProviderTtsAbort: AbortController | null = null;
     const beginInputTrace = (traceId: string = randomUUID()) => {
       pendingInputTraceId = traceId;
     };
@@ -641,6 +691,10 @@ app.whenReady().then(() => {
         `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
       );
     const stopVoiceOutput = (reason: string) => {
+      activeProviderSttAbort?.abort(reason);
+      activeProviderSttAbort = null;
+      activeProviderTtsAbort?.abort(reason);
+      activeProviderTtsAbort = null;
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
       pendingInputTraceId = undefined;
       const generation = turnTracker.interrupt();
@@ -663,6 +717,136 @@ app.whenReady().then(() => {
           `[VOICE:state] violation event=${kind} count=${snapshot.invalidTransitionCount}`,
         ),
     });
+    const providerContext = (traceId: string): VoiceTurnContext => {
+      const snapshot = conversationManager.getSnapshot();
+      return {
+        traceId,
+        sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
+        turnId: snapshot.turnId || activeVoiceContext?.turnId || 0,
+        generation: turnTracker.currentGeneration(),
+        turnStartedAtMs: Date.now(),
+      };
+    };
+    const maintenanceContext = (): VoiceTurnContext => ({
+      traceId: randomUUID(),
+      sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
+      turnId: 0,
+      generation: turnTracker.currentGeneration(),
+      turnStartedAtMs: Date.now(),
+    });
+    const selectedProviders = () => settingsManager.get("voiceProviders");
+    const selectedKokoro = () =>
+      providerRegistry.getTts(selectedProviders().localTtsId) as {
+        createTextStream: typeof createSpeechStream;
+        synthesizeBatch(
+          input: {
+            context: VoiceTurnContext;
+            segmentId: string;
+            text: string;
+            voiceId: string;
+            speed: number;
+          },
+          signal: AbortSignal,
+        ): Promise<{ audio: Buffer; mime: string }>;
+      };
+    const synthesizeProviderBatch = async (
+      text: string,
+      voice: string,
+      speed: number,
+      context: VoiceTurnContext,
+      cancellable: boolean,
+    ): Promise<{ audio: Buffer; mime: string }> => {
+      if (!orchestrationEnabled()) return synthesizeLocal(text, voice, speed);
+      const controller = new AbortController();
+      if (cancellable) {
+        activeProviderTtsAbort?.abort("superseded");
+        activeProviderTtsAbort = controller;
+      }
+      const providerId = selectedProviders().localTtsId;
+      return selectedKokoro()
+        .synthesizeBatch(
+          {
+            context,
+            segmentId: `batch-${context.turnId}`,
+            text,
+            voiceId: voice,
+            speed,
+          },
+          controller.signal,
+        )
+        .then((result: { audio: Buffer; mime: string }) => {
+          providerRegistry.reportSuccess(providerId);
+          return result;
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            providerRegistry.reportFailure(providerId, error);
+          throw error;
+        })
+        .finally(() => {
+          if (activeProviderTtsAbort === controller)
+            activeProviderTtsAbort = null;
+        });
+    };
+    const transcribeProviderPcm = async (
+      pcm: Float32Array,
+      traceId: string,
+    ): Promise<string> => {
+      if (!orchestrationEnabled()) return nativeWhisper.transcribe(pcm);
+      activeProviderSttAbort?.abort("superseded");
+      const controller = new AbortController();
+      activeProviderSttAbort = controller;
+      const context = providerContext(traceId);
+      const bytes = new Uint8Array(
+        pcm.buffer,
+        pcm.byteOffset,
+        pcm.byteLength,
+      );
+      async function* frames() {
+        yield {
+          sequence: 0,
+          timestampMs: 0,
+          durationMs: (pcm.length / 16_000) * 1000,
+          sampleRate: 16_000,
+          channels: 1,
+          encoding: "pcm_f32le" as const,
+          data: bytes,
+        };
+      }
+      let transcript = "";
+      try {
+        for await (const event of providerRegistry.startStt(
+          selectedProviders().localSttId,
+          {
+            context,
+            language: selectedProviders().preferredLanguage,
+            frames: frames(),
+          },
+          controller.signal,
+        )) {
+          if (event.type === "final") transcript = event.transcript;
+        }
+        return transcript;
+      } finally {
+        if (activeProviderSttAbort === controller)
+          activeProviderSttAbort = null;
+      }
+    };
+    const startupHealthContext = maintenanceContext();
+    void Promise.all([
+      providerRegistry.checkHealth(
+        selectedProviders().localSttId,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
+      providerRegistry.checkHealth(
+        selectedProviders().localTtsId,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
+    ]).catch((error: unknown) =>
+      console.log("[VOICE:provider] startup health failed:", String(error)),
+    );
     ipcMain.handle(IPC.VOICE_STATE_GET, () =>
       orchestrationEnabled() ? conversationManager.getSnapshot() : null,
     );
@@ -705,7 +889,13 @@ app.whenReady().then(() => {
       ackVoice = voice;
       Promise.all(
         ACK_PHRASES.map((p) =>
-          synthesizeLocal(p, voice, 1.1).then(
+          synthesizeProviderBatch(
+            p,
+            voice,
+            1.1,
+            maintenanceContext(),
+            false,
+          ).then(
             (r: { audio: Buffer }) => r.audio,
           ),
         ),
@@ -718,7 +908,13 @@ app.whenReady().then(() => {
         },
         (e: unknown) => console.log("[VOICE] ack cache failed:", String(e)),
       );
-      synthesizeLocal("Yes?", voice, 1.1).then(
+      synthesizeProviderBatch(
+        "Yes?",
+        voice,
+        1.1,
+        maintenanceContext(),
+        false,
+      ).then(
         (r: { audio: Buffer }) => {
           wakeAckWav = r.audio;
         },
@@ -738,10 +934,42 @@ app.whenReady().then(() => {
             o: { voice: string; speed: number },
             onWav: (w: Buffer) => void,
             onDone: () => void,
-          ) =>
-            createSpeechStream(o.voice, o.speed, onWav, onDone, (e: unknown) =>
-              console.log("[VOICE] stream synth error:", String(e)),
-            ),
+          ) => {
+            let providerFailed = false;
+            const onError = (e: unknown) => {
+              providerFailed = true;
+              if (orchestrationEnabled()) {
+                providerRegistry.reportFailure(
+                  selectedProviders().localTtsId,
+                  e,
+                );
+              }
+              console.log("[VOICE] stream synth error:", String(e));
+            };
+            if (!orchestrationEnabled()) {
+              return createSpeechStream(
+                o.voice,
+                o.speed,
+                onWav,
+                onDone,
+                onError,
+              );
+            }
+            return selectedKokoro().createTextStream(
+              o.voice,
+              o.speed,
+              onWav,
+              () => {
+                if (!providerFailed) {
+                  providerRegistry.reportSuccess(
+                    selectedProviders().localTtsId,
+                  );
+                }
+                onDone();
+              },
+              onError,
+            );
+          },
           send: (p: unknown) => {
             if (!planned) {
               planned = true;
@@ -798,7 +1026,7 @@ app.whenReady().then(() => {
           `legacy-one-shot-${context.turnId}`,
         );
       }
-      synthesizeLocal(text, voice, speed).then(
+      synthesizeProviderBatch(text, voice, speed, context, true).then(
         (r: { audio: Buffer; mime: string }) => {
           if (!turnTracker.isCurrent(context)) {
             console.log(
@@ -943,21 +1171,40 @@ app.whenReady().then(() => {
     );
 
     let unregisterVoice: (() => void) | null = null;
+    let warmedVoiceMode = "";
     const applyVoiceEnabled = () => {
       const enabled = settingsManager.get("voiceEnabled") ?? false;
       if (enabled && !interactionBroker.hasChannel("voice")) {
         unregisterVoice = interactionBroker.registerChannel(voiceSession);
-        // Pre-warm the whole voice stack so the first turn is instant-ish:
-        // STT model, TTS model, then the ack phrases (needs TTS warm).
-        void nativeWhisper.warmup().catch(() => {});
-        warmupLocalTts();
-        refreshAckCache();
       } else if (!enabled && interactionBroker.hasChannel("voice")) {
         unregisterVoice?.();
         unregisterVoice = null;
+        warmedVoiceMode = "";
         if (orchestrationEnabled()) {
           void conversationManager.cancel("voice-disabled");
         }
+      }
+      if (enabled) {
+        const providers = selectedProviders();
+        const mode = orchestrationEnabled()
+          ? `registry:${providers.localSttId}:${providers.localTtsId}`
+          : "legacy";
+        if (mode === warmedVoiceMode) return;
+        warmedVoiceMode = mode;
+        // Pre-warm the whole voice stack so the first turn is instant-ish:
+        // STT model, TTS model, then the ack phrases (needs TTS warm).
+        if (orchestrationEnabled()) {
+          void Promise.all([
+            providerRegistry.warmup(providers.localSttId),
+            providerRegistry.warmup(providers.localTtsId),
+          ]).catch((error: unknown) =>
+            console.log("[VOICE:provider] warm-up failed:", String(error)),
+          );
+        } else {
+          void nativeWhisper.warmup().catch(() => {});
+          warmupLocalTts();
+        }
+        refreshAckCache();
       }
     };
     console.log(
@@ -1148,7 +1395,7 @@ app.whenReady().then(() => {
       );
       const sttStartedAtMs = Date.now();
       try {
-        const text = (await nativeWhisper.transcribe(pcm)).trim();
+        const text = (await transcribeProviderPcm(pcm, traceId)).trim();
         console.log(
           `[VOICE:latency] trace=${traceId} stage=stt-complete elapsedMs=${Date.now() - sttStartedAtMs}`,
         );
@@ -1176,7 +1423,9 @@ app.whenReady().then(() => {
         wakeInFlight = true;
         try {
           const pcm = toF32(data);
-          const text = (await nativeWhisper.transcribe(pcm)).trim();
+          const text = (
+            await transcribeProviderPcm(pcm, randomUUID())
+          ).trim();
           const during = duringRaw === "speaking" ? "speaking" : "idle";
           const action = routeWakeTranscript(text, during) as {
             kind: string;
@@ -1262,7 +1511,10 @@ app.whenReady().then(() => {
       voiceBrain.abort();
       stopVoiceOutput("barge-in");
     });
-    app.once("before-quit", () => conversationManager.dispose());
+    app.once("before-quit", () => {
+      providerRegistry.dispose();
+      conversationManager.dispose();
+    });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });
   }

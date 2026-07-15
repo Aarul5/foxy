@@ -207,7 +207,19 @@ export class LocalKokoroAdapter implements StreamingTts {
       speed,
       onWav,
       onDone,
-      onError,
+      (error) =>
+        onError(
+          error instanceof VoiceProviderError
+            ? error
+            : new VoiceProviderError({
+                providerId: LOCAL_KOKORO_PROVIDER_ID,
+                kind: "tts",
+                category: "local-model",
+                message: "Local Kokoro stream failed",
+                retryable: true,
+                cause: error,
+              }),
+        ),
     );
   }
 
@@ -215,43 +227,90 @@ export class LocalKokoroAdapter implements StreamingTts {
     input: SpeechPlan,
     signal: AbortSignal,
   ): Promise<{ audio: Buffer; mime: string }> {
-    throwIfAborted(signal);
-    const operation = this.backend.synthesizeLocal(
-      input.text,
-      input.voiceId,
-      input.speed ?? 1.1,
-    );
-    return new Promise((resolve, reject) => {
-      const onAbort = () => {
-        cleanup();
-        reject(cancelledProviderError(LOCAL_KOKORO_PROVIDER_ID, "tts"));
-      };
-      const cleanup = () => signal.removeEventListener("abort", onAbort);
-      signal.addEventListener("abort", onAbort, { once: true });
-      operation.then(
-        (result) => {
-          cleanup();
-          this.runtimeState = "warm";
-          resolve(result);
-        },
-        (error) => {
-          cleanup();
-          this.runtimeState = "failed";
-          reject(
-            error instanceof VoiceProviderError
-              ? error
-              : new VoiceProviderError({
-                  providerId: LOCAL_KOKORO_PROVIDER_ID,
-                  kind: "tts",
-                  category: "local-model",
-                  message: "Local Kokoro synthesis failed",
-                  retryable: true,
-                  cause: error,
-                }),
+    const now = this.options.now ?? Date.now;
+    const startedAtMs = now();
+    try {
+      throwIfAborted(signal);
+      const operation = this.backend.synthesizeLocal(
+        input.text,
+        input.voiceId,
+        input.speed ?? 1.1,
+      );
+      const result = await new Promise<{ audio: Buffer; mime: string }>(
+        (resolve, reject) => {
+          const onAbort = () => {
+            cleanup();
+            reject(cancelledProviderError(LOCAL_KOKORO_PROVIDER_ID, "tts"));
+          };
+          const cleanup = () => signal.removeEventListener("abort", onAbort);
+          signal.addEventListener("abort", onAbort, { once: true });
+          operation.then(
+            (value) => {
+              cleanup();
+              resolve(value);
+            },
+            (error) => {
+              cleanup();
+              reject(error);
+            },
           );
         },
       );
-    });
+      const metadata = wavMetadata(result.audio);
+      this.runtimeState = "warm";
+      const elapsedMs = Math.max(0, now() - startedAtMs);
+      this.options.onTelemetry?.({
+        providerId: LOCAL_KOKORO_PROVIDER_ID,
+        kind: "tts",
+        locality: "local",
+        operation: "tts",
+        outcome: "success",
+        traceId: input.context.traceId,
+        sessionId: input.context.sessionId,
+        turnId: input.context.turnId,
+        generation: input.context.generation,
+        elapsedMs,
+        firstOutputMs: elapsedMs,
+        outputCount: 1,
+        lateOutputCount: 0,
+        usage: {
+          audioOutputMs: metadata.durationMs,
+          characters: input.text.length,
+          bytesReceived: result.audio.length,
+        },
+      });
+      return result;
+    } catch (error) {
+      const normalized =
+        error instanceof VoiceProviderError
+          ? error
+          : new VoiceProviderError({
+              providerId: LOCAL_KOKORO_PROVIDER_ID,
+              kind: "tts",
+              category: "local-model",
+              message: "Local Kokoro synthesis failed",
+              retryable: true,
+              cause: error,
+            });
+      if (normalized.category !== "cancelled") this.runtimeState = "failed";
+      this.options.onTelemetry?.({
+        providerId: LOCAL_KOKORO_PROVIDER_ID,
+        kind: "tts",
+        locality: "local",
+        operation: "tts",
+        outcome:
+          normalized.category === "cancelled" ? "cancelled" : "error",
+        traceId: input.context.traceId,
+        sessionId: input.context.sessionId,
+        turnId: input.context.turnId,
+        generation: input.context.generation,
+        elapsedMs: Math.max(0, now() - startedAtMs),
+        outputCount: 0,
+        lateOutputCount: 0,
+        errorCategory: normalized.category,
+      });
+      throw normalized;
+    }
   }
 
   private async *streamWav(

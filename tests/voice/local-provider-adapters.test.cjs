@@ -185,6 +185,8 @@ function wav(samples, sampleRate = 24000) {
   const batch = await tts.synthesizeBatch(plan, new AbortController().signal);
   eq(batch.mime, "audio/wav", "Kokoro batch path preserves current MIME");
   eq(batchCalls, 1, "Kokoro batch wrapper delegates exactly once");
+  eq(ttsTelemetry.at(-1).outputCount, 1, "Kokoro batch path emits normalized telemetry");
+  ok(!JSON.stringify(ttsTelemetry.at(-1)).includes("hello locally"), "Kokoro batch telemetry excludes text content");
 
   let hangingDone;
   const abortingTts = new LocalKokoroAdapter({
