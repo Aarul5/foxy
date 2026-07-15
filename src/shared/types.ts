@@ -1,3 +1,6 @@
+import type { VoiceFeatureFlags } from "./voice-orchestration";
+import { DEFAULT_VOICE_FEATURE_FLAGS } from "./voice-orchestration";
+
 export enum CliProvider {
   ClaudeCode = "claude-code",
   Copilot = "copilot",
@@ -275,6 +278,8 @@ export interface AppSettings {
   globalHotkey: string;
   voiceEnabled: boolean;
   voiceHotkey: string;
+  /** Independent, default-off gates for the phased voice architecture rollout. */
+  voiceFeatureFlags: VoiceFeatureFlags;
   /** Local Kokoro voice id (e.g. "af_bella", "am_michael", "bf_emma"). */
   voiceTtsVoice?: string;
   /** Local Kokoro speaking speed (0.8–1.3, default 1.1). */
@@ -330,6 +335,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   globalHotkey: "`",
   voiceEnabled: false,
   voiceHotkey: "Shift+V",
+  voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
   voiceTtsVoice: "af_bella",
   voiceTtsSpeed: 1.1,
   voiceWakeEnabled: false,

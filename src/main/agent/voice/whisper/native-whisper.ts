@@ -2,6 +2,11 @@ import { spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import {
+  assertWhisperWorkerAvailable,
+  describeWhisperExitFailure,
+  describeWhisperSpawnFailure,
+} from "./worker-path";
 
 const log = (...a: unknown[]) => console.log("[VOICE:whisper]", ...a);
 
@@ -35,6 +40,12 @@ export class NativeWhisper {
     this.ready = new Promise<void>((resolve, reject) => {
       const py = this.opts.python ?? "python";
       const model = this.opts.model ?? "base.en";
+      try {
+        assertWhisperWorkerAvailable(this.opts.scriptPath);
+      } catch (error) {
+        reject(error);
+        return;
+      }
       log("spawning worker:", py, this.opts.scriptPath, model);
       const child = spawn(py, [this.opts.scriptPath, model], {
         cwd: this.opts.cwd,
@@ -47,6 +58,7 @@ export class NativeWhisper {
       });
       this.child = child;
       let started = false;
+      let startupStderr = "";
       child.stdout?.on("data", (d: Buffer) => {
         this.buf += d.toString("utf-8");
         let nl: number;
@@ -63,19 +75,21 @@ export class NativeWhisper {
           if (cb) cb(line);
         }
       });
-      child.stderr?.on("data", (d: Buffer) =>
-        log("worker stderr:", d.toString().trim().slice(0, 200)),
-      );
+      child.stderr?.on("data", (d: Buffer) => {
+        const text = d.toString();
+        if (!started) startupStderr += text;
+        log("worker stderr:", text.trim().slice(0, 200));
+      });
       child.on("error", (e) => {
         log("spawn error:", e);
-        if (!started) reject(e);
+        if (!started) reject(describeWhisperSpawnFailure(py, e));
       });
       child.on("close", (code) => {
         log("worker exited", code);
         this.child = null;
         this.ready = null;
         if (!started)
-          reject(new Error(`whisper worker exited (${code}) before READY`));
+          reject(describeWhisperExitFailure(code, startupStderr));
       });
     });
     return this.ready;

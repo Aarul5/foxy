@@ -52,4 +52,38 @@ const c = (turnId, seq, final, size = 4) => ({
   ok(!q.isDone(), "cleared queue not done");
 }
 
+// 5. A higher generation of the same turn resets; old-generation chunks stay
+//    stale and cannot revive playback after barge-in.
+{
+  const q = new ChunkQueue();
+  q.push({ ...c(6, 0, false), generation: 2 });
+  eq(
+    q.push({ ...c(6, 0, false), generation: 3 }),
+    "reset",
+    "new generation resets the same turn",
+  );
+  eq(
+    q.push({ ...c(6, 1, true), generation: 2 }),
+    "stale",
+    "older generation cannot finish newer playback",
+  );
+}
+
+// 6. clear() is also an invalidation barrier for late out-of-band chunks.
+{
+  const q = new ChunkQueue();
+  q.push({ ...c(7, 0, false), generation: 4 });
+  q.clear();
+  eq(
+    q.push({ ...c(7, 1, true), generation: 4 }),
+    "stale",
+    "cancelled generation remains stale after clear",
+  );
+  eq(
+    q.push({ ...c(8, 0, false), generation: 0 }),
+    "reset",
+    "a newer turn can proceed after cancellation",
+  );
+}
+
 report("chunk-queue");

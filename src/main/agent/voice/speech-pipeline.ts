@@ -1,4 +1,5 @@
 import { HeadGate } from "./head-gate";
+import type { VoiceTurnContext } from "../../../shared/voice-orchestration";
 
 // One streamed speech turn: brain text deltas in → per-sentence WAV chunks out
 // (via deps.send), with [tone:]/[CONFIRM] gating and a smart ack — a cached
@@ -12,6 +13,11 @@ export interface ChunkPayload {
   seq: number;
   final: boolean;
   outOfBand: boolean;
+  traceId?: string;
+  sessionId?: string;
+  generation?: number;
+  turnStartedAtMs?: number;
+  chunkCreatedAtMs?: number;
   /** Open the mic when this turn's audio finishes (follow-up window). */
   thenRecord?: boolean;
 }
@@ -27,6 +33,12 @@ export interface SpeechTurnDeps {
   ackWav: () => Buffer | null;
   toneDelta: (tone: string | undefined) => number;
   ackDelayMs?: number; // default 1200
+  now?: () => number;
+  onLatency?: (metric: {
+    stage: "first-speech-chunk";
+    context: VoiceTurnContext;
+    elapsedMs: number;
+  }) => void;
 }
 
 export interface SpeechTurnOpts {
@@ -34,6 +46,7 @@ export interface SpeechTurnOpts {
   voice: string;
   baseSpeed: number;
   outOfBand: boolean;
+  context?: VoiceTurnContext;
   /** Conversational turn — reopen the mic after the reply (follow-up). */
   micAfter?: boolean;
 }
@@ -57,12 +70,25 @@ export function startSpeechTurn(
   let sentAny = false;
   let tone: string | undefined;
   let confirm: string | null = null;
+  let firstSpeechChunk = false;
   let synth: ReturnType<SpeechTurnDeps["createSynth"]> | null = null;
   let synthDone: Promise<void> = Promise.resolve();
 
   const send = (bytes: Buffer, final: boolean, thenRecord = false) => {
     if (aborted) return;
+    const chunkCreatedAtMs = (deps.now ?? Date.now)();
     sentAny = sentAny || bytes.length > 0;
+    if (bytes.length > 0 && !firstSpeechChunk && opts.context) {
+      firstSpeechChunk = true;
+      deps.onLatency?.({
+        stage: "first-speech-chunk",
+        context: opts.context,
+        elapsedMs: Math.max(
+          0,
+          chunkCreatedAtMs - opts.context.turnStartedAtMs,
+        ),
+      });
+    }
     deps.send({
       bytes,
       mime: "audio/wav",
@@ -71,6 +97,11 @@ export function startSpeechTurn(
       final,
       outOfBand: opts.outOfBand,
       thenRecord,
+      traceId: opts.context?.traceId,
+      sessionId: opts.context?.sessionId,
+      generation: opts.context?.generation ?? 0,
+      turnStartedAtMs: opts.context?.turnStartedAtMs,
+      chunkCreatedAtMs,
     });
   };
 

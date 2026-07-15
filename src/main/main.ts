@@ -35,6 +35,9 @@ import { usageStore } from "./usage/usage-store";
 import { randomUUID } from "crypto";
 import { agentConnectorService } from "./agent/connector-service";
 import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
+import { VoiceTurnTracker } from "./agent/voice/turn-context";
+import { resolveWhisperWorkerPath } from "./agent/voice/whisper/worker-path";
+import type { VoiceTurnContext } from "../shared/voice-orchestration";
 
 const MODEL_DISPLAY: Record<string, string> = {
   opus: "Claude Opus 4.7",
@@ -493,9 +496,13 @@ app.whenReady().then(() => {
     // Native on-device STT: a persistent Python faster-whisper worker (model
     // loaded once). The renderer records audio; main transcribes here.
     const { NativeWhisper } = require("./agent/voice/whisper/native-whisper");
-    const whisperScript = path.resolve(
-      __dirname,
-      "../../../src/main/agent/voice/whisper/transcribe_server.py",
+    const whisperScript = resolveWhisperWorkerPath({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      mainDir: __dirname,
+    });
+    console.log(
+      `[VOICE] whisper worker (${app.isPackaged ? "packaged" : "development"}): ${whisperScript}`,
     );
     const nativeWhisper = new NativeWhisper({
       scriptPath: whisperScript,
@@ -602,8 +609,38 @@ app.whenReady().then(() => {
     // ─── Streamed speech turns ────────────────────────────────────────────
     // Monotonic turn id shared by streamed turns AND one-shot speech, so the
     // renderer queue can always tell "newer turn" from "stale chunk".
-    let voiceTurnSeq = 0;
-    const nextTurnId = () => ++voiceTurnSeq;
+    const turnTracker = new VoiceTurnTracker();
+    let pendingInputTraceId: string | undefined;
+    let activeVoiceContext: VoiceTurnContext | undefined;
+    const beginInputTrace = (traceId: string = randomUUID()) => {
+      pendingInputTraceId = traceId;
+    };
+    const nextTurnContext = (): VoiceTurnContext => {
+      const context = turnTracker.start(
+        settingsManager.get("voiceSessionId") ?? "voice-local",
+        pendingInputTraceId,
+      );
+      pendingInputTraceId = undefined;
+      activeVoiceContext = context;
+      return context;
+    };
+    const logVoiceLatency = (
+      context: VoiceTurnContext,
+      stage: string,
+      elapsedMs: number,
+    ) =>
+      console.log(
+        `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
+      );
+    const stopVoiceOutput = (reason: string) => {
+      const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
+      pendingInputTraceId = undefined;
+      const generation = turnTracker.interrupt();
+      console.log(
+        `[VOICE:latency] trace=${traceId} stage=abort reason=${reason} generation=${generation}`,
+      );
+      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+    };
     // Stamped on every outgoing speech chunk — greeting suppression checks it.
     let lastSpeechAt = 0;
 
@@ -645,6 +682,7 @@ app.whenReady().then(() => {
     const speakStream = (outOfBand = false, followUp = false) => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
+      const context = nextTurnContext();
       return startSpeechTurn(
         {
           createSynth: (
@@ -662,9 +700,16 @@ app.whenReady().then(() => {
           ackWav: () =>
             ackWavs.length ? ackWavs[ackIdx++ % ackWavs.length] : null,
           toneDelta: (t: string | undefined) => (t ? (TONE_DELTA[t] ?? 0) : 0),
+          onLatency: (metric: {
+            stage: string;
+            context: VoiceTurnContext;
+            elapsedMs: number;
+          }) =>
+            logVoiceLatency(metric.context, metric.stage, metric.elapsedMs),
         },
         {
-          turnId: nextTurnId(),
+          turnId: context.turnId,
+          context,
           voice,
           baseSpeed,
           outOfBand,
@@ -683,13 +728,30 @@ app.whenReady().then(() => {
       const { text, tone } = parseTone(t);
       const delta = tone ? (TONE_DELTA[tone] ?? 0) : 0;
       const speed = Math.min(1.3, Math.max(0.8, baseSpeed + delta));
+      const context = nextTurnContext();
       synthesizeLocal(text, voice, speed).then(
         (r: { audio: Buffer; mime: string }) => {
+          if (!turnTracker.isCurrent(context)) {
+            console.log(
+              `[VOICE] dropping cancelled local TTS trace=${context.traceId} turn=${context.turnId} generation=${context.generation}`,
+            );
+            return;
+          }
           lastSpeechAt = Date.now();
+          logVoiceLatency(
+            context,
+            "first-speech-chunk",
+            lastSpeechAt - context.turnStartedAtMs,
+          );
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
             mime: r.mime,
-            turnId: nextTurnId(),
+            turnId: context.turnId,
+            traceId: context.traceId,
+            sessionId: context.sessionId,
+            generation: context.generation,
+            turnStartedAtMs: context.turnStartedAtMs,
+            chunkCreatedAtMs: lastSpeechAt,
             seq: 0,
             final: true,
             outOfBand,
@@ -697,6 +759,7 @@ app.whenReady().then(() => {
           });
         },
         (err: unknown) => {
+          if (!turnTracker.isCurrent(context)) return;
           console.log(
             "[VOICE] local TTS failed → speechSynthesis fallback:",
             String(err),
@@ -710,7 +773,7 @@ app.whenReady().then(() => {
       speak: speakText,
       speakStream: (oob = false, followUp = false) =>
         speakStream(oob, followUp),
-      stopSpeaking: () => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
+      stopSpeaking: () => stopVoiceOutput("session-stop"),
       permissions: {
         hasPending: () => permissionManager.hasPending(),
         approveSelected: () => permissionManager.approveSelected(),
@@ -764,6 +827,7 @@ app.whenReady().then(() => {
           onDelta: (t: string, m: number) => void,
         ) => {
           ensureVoiceConfig();
+          const context = activeVoiceContext;
           console.log(
             `[VOICE] brain askStream (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${allowWrites}):`,
             JSON.stringify(text),
@@ -779,7 +843,9 @@ app.whenReady().then(() => {
               (t: string, m: number) => {
                 if (!first) {
                   first = Date.now();
-                  console.log(`[VOICE] first delta in ${first - t0}ms`);
+                  if (context)
+                    logVoiceLatency(context, "llm-first-delta", first - t0);
+                  else console.log(`[VOICE] first delta in ${first - t0}ms`);
                 }
                 onDelta(t, m);
               },
@@ -817,6 +883,10 @@ app.whenReady().then(() => {
         unregisterVoice = null;
       }
     };
+    console.log(
+      "[VOICE] orchestration feature flags:",
+      JSON.stringify(settingsManager.get("voiceFeatureFlags")),
+    );
     applyVoiceEnabled();
     settingsManager.onChange(applyVoiceEnabled);
     // Voice change → re-synthesize the ack phrases in the new voice.
@@ -884,6 +954,7 @@ app.whenReady().then(() => {
     });
 
     ipcMain.on(IPC.VOICE_UTTERANCE, (_e: unknown, text: string) => {
+      beginInputTrace();
       console.log(
         "[VOICE] utterance received from renderer:",
         JSON.stringify(text),
@@ -965,21 +1036,49 @@ app.whenReady().then(() => {
 
     // Renderer captured audio → transcribe natively → route through the brain.
     ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
-      const pcm = toF32(data);
+      const envelope =
+        data && typeof data === "object" && "pcm" in data
+          ? (data as {
+              pcm: unknown;
+              traceId?: unknown;
+              captureStartedAtMs?: unknown;
+              endpointAtMs?: unknown;
+            })
+          : null;
+      const pcm = toF32(envelope?.pcm ?? data);
+      const traceId =
+        typeof envelope?.traceId === "string" ? envelope.traceId : randomUUID();
+      const receivedAtMs = Date.now();
+      const captureStartedAtMs =
+        typeof envelope?.captureStartedAtMs === "number"
+          ? envelope.captureStartedAtMs
+          : receivedAtMs;
+      const endpointAtMs =
+        typeof envelope?.endpointAtMs === "number"
+          ? envelope.endpointAtMs
+          : receivedAtMs;
+      beginInputTrace(traceId);
+      console.log(
+        `[VOICE:latency] trace=${traceId} stage=audio-received captureMs=${Math.max(0, receivedAtMs - captureStartedAtMs)} transportMs=${Math.max(0, receivedAtMs - endpointAtMs)}`,
+      );
       console.log(
         `[VOICE] audio received: ${pcm.length} samples (${(pcm.length / 16000).toFixed(1)}s) — transcribing`,
       );
+      const sttStartedAtMs = Date.now();
       try {
         const text = (await nativeWhisper.transcribe(pcm)).trim();
-        console.log("[VOICE] transcript:", JSON.stringify(text));
+        console.log(
+          `[VOICE:latency] trace=${traceId} stage=stt-complete elapsedMs=${Date.now() - sttStartedAtMs}`,
+        );
+        console.log(`[VOICE] transcript received (${text.length} chars)`);
         if (!text) {
-          notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null); // nothing heard → idle
+          stopVoiceOutput("empty-transcript"); // nothing heard → idle
           return;
         }
         await voiceSession.handleUtterance(text);
       } catch (e) {
         console.log("[VOICE] transcribe/handle failed:", String(e));
-        notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+        stopVoiceOutput("transcribe-failed");
       }
     });
 
@@ -1015,6 +1114,7 @@ app.whenReady().then(() => {
           }
           switch (action.kind) {
             case "ask":
+              beginInputTrace();
               void voiceSession.handleUtterance(action.text!, {
                 outOfBand: true,
               });
@@ -1023,10 +1123,17 @@ app.whenReady().then(() => {
               if (wakeAckWav) {
                 // thenRecord: the renderer opens the mic when the clip ENDS —
                 // a fixed delay raced the clip length (live-log verified).
+                const context = nextTurnContext();
+                const chunkCreatedAtMs = Date.now();
                 notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
                   bytes: wakeAckWav,
                   mime: "audio/wav",
-                  turnId: nextTurnId(),
+                  turnId: context.turnId,
+                  traceId: context.traceId,
+                  sessionId: context.sessionId,
+                  generation: context.generation,
+                  turnStartedAtMs: context.turnStartedAtMs,
+                  chunkCreatedAtMs,
                   seq: 0,
                   final: true,
                   outOfBand: true,
@@ -1066,7 +1173,7 @@ app.whenReady().then(() => {
     ipcMain.on(IPC.VOICE_ABORT, () => {
       console.log("[VOICE] abort (barge-in)");
       voiceBrain.abort();
-      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+      stopVoiceOutput("barge-in");
     });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });

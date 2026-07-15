@@ -136,6 +136,37 @@ function mkDeps(synth, ackDelayMs) {
     ok(!sent[sent.length - 1].thenRecord, "no follow-up flag by default");
   }
 
+  // 7. Temporary trace/generation metadata and latency markers propagate to
+  //    every streamed chunk without including text or audio in the metric.
+  {
+    const synth = fakeSynthFactory(0);
+    const { deps, sent } = mkDeps(synth, 500);
+    const metrics = [];
+    deps.now = () => 1600;
+    deps.onLatency = (metric) => metrics.push(metric);
+    const context = {
+      traceId: "trace-phase-0",
+      sessionId: "session-phase-0",
+      turnId: 13,
+      generation: 2,
+      turnStartedAtMs: 1000,
+    };
+    const turn = startSpeechTurn(deps, {
+      turnId: 13,
+      context,
+      voice: "v",
+      baseSpeed: 1.1,
+      outOfBand: false,
+    });
+    turn.feed("Measured.", 0);
+    await turn.finish();
+    ok(sent.every((p) => p.traceId === context.traceId), "trace id on every chunk");
+    ok(sent.every((p) => p.generation === 2), "generation on every chunk");
+    ok(sent.every((p) => p.chunkCreatedAtMs === 1600), "chunk creation time recorded");
+    eq(metrics.length, 1, "first speech latency emitted once");
+    eq(metrics[0].elapsedMs, 600, "latency uses the turn origin");
+  }
+
   report("speech-pipeline");
 
 })();

@@ -1,5 +1,57 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 0: baseline, identity, and packaging safety
+
+### Done
+
+- Adopted `docs/voice-agent-orchestration.md` and
+  `docs/voice-agent-implementation-plan.md` as the implementation contract.
+- Added independent default-off gates for event orchestration, AudioWorklet
+  capture, neural VAD, streaming/cloud STT, unified/cloud TTS, and natural
+  barge-in. Existing settings are migrated without enabling new behavior.
+- Added temporary `traceId`, `sessionId`, `turnId`, and `generation` context.
+  Capture timing travels renderer → preload → main; speech context travels main
+  → renderer with streamed and one-shot audio.
+- Added privacy-safe latency markers for capture start, endpoint, IPC receipt,
+  STT completion, LLM first delta, first speech chunk, first audible playback,
+  and abort. The new metrics do not contain audio or transcript text.
+- Made cancellation generation-aware. Late chunks from an older turn or
+  generation are dropped, including after renderer queue cancellation; a
+  cancelled one-shot Kokoro result cannot fall through to playback.
+- Resolved the faster-whisper worker from `process.resourcesPath` in packaged
+  builds and from the source tree in development. Missing worker, Python, and
+  `faster-whisper` failures now include actionable guidance.
+- Added the Whisper worker, Kokoro model, and ONNX native unpack rule to the
+  active `package.json` builder configuration and mirrored the worker rule in
+  `electron-builder.yml`.
+- Added positive and negative coverage for flag normalization, turn identity,
+  cancellation/stale output, latency propagation, worker resolution, missing
+  dependencies, and active package resource configuration.
+
+### Verification
+
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 20 harnesses pass, including existing streaming
+  fallback, brain abort, endpoint, wake, routing, and permission flows.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+- Package smoke: unpacked Windows build contains
+  `resources/voice/transcribe_server.py` (1,851 bytes) and the Kokoro ONNX model
+  (325,532,232 bytes) under `resources/kokoro-model`.
+
+### Not done, and why
+
+- A controlled warm/cold waterfall with CPU and memory measurements over ten
+  spoken turns was not recorded: this execution environment has no reference
+  microphone/speaker setup or controlled network profile. The markers needed
+  to collect that baseline are now present.
+- A true clean-machine portable launch, local/local spoken turn, and manual ear
+  test were not run: only the current Windows development host is available.
+  The unpacked package/resource smoke passed, but it is not a substitute for a
+  clean host with Python and `faster-whisper` installed.
+- No provider abstraction, cloud traffic, new VAD, AudioWorklet capture, or
+  dialogue-state behavior was enabled. Those belong to later gated phases; all
+  Phase 0 flags remain off to preserve current behavior.
+
 ## Major Rewrite: Panel → Mascot-Only UI
 
 ### What Changed

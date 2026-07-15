@@ -53,6 +53,19 @@
       "dist/**/*",
       "assets/**/*"
     ],
+    "asarUnpack": [
+      "**/node_modules/onnxruntime-node/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/kokoro-model",
+        "to": "kokoro-model"
+      },
+      {
+        "from": "src/main/agent/voice/whisper/transcribe_server.py",
+        "to": "voice/transcribe_server.py"
+      }
+    ],
     "win": {
       "target": [
         "nsis"

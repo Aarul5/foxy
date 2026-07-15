@@ -271,7 +271,7 @@ function MascotApp() {
                 ) => voiceTts!.playChunk(chunk, onAllDone),
                 cancel: () => voiceTts!.cancel(),
               },
-              sendAudio: (pcm: Float32Array) => window.foxy.voiceAudio(pcm),
+              sendAudio: (payload) => window.foxy.voiceAudio(payload),
               abort: () => window.foxy.voiceAbort(),
               setState: (s: VoiceState) => {
                 voiceStateRef.current = s;

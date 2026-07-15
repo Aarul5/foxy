@@ -17,7 +17,7 @@ function mk() {
       stop: () => new Float32Array([0.1, 0.2]),
     },
     tts: { speak: () => {}, playChunk: () => {}, cancel: () => {} },
-    sendAudio: (pcm) => calls.sent.push(pcm.length),
+    sendAudio: (payload) => calls.sent.push(payload),
     abort: () => {},
     setState: () => {},
   });
@@ -37,6 +37,12 @@ function mk() {
     for (let i = 0; i < 4; i++) frame(QUIET); // ~1s silence ≥ 900ms
     eq(c.getState(), "thinking", "auto-endpoint sent the turn");
     eq(calls.sent.length, 1, "audio sent once");
+    eq(calls.sent[0].pcm.length, 2, "PCM is carried in the envelope");
+    ok(!!calls.sent[0].traceId, "capture trace id is carried to main");
+    ok(
+      calls.sent[0].endpointAtMs >= calls.sent[0].captureStartedAtMs,
+      "capture latency timestamps are ordered",
+    );
   }
 
   // 2. Frames arriving after the send are ignored (no double-send).

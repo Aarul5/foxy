@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
+import type { VoiceCapturePayload } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
   // ─── Window ──────────────────────────────────────────────
@@ -151,9 +152,13 @@ contextBridge.exposeInMainWorld("foxy", {
 
   // ─── Voice ─────────────────────────────────────────────────────────────────
   voiceUtterance: (text: string) => ipcRenderer.send(IPC.VOICE_UTTERANCE, text),
-  // Send the captured PCM as a transferable ArrayBuffer (main reconstructs it).
-  voiceAudio: (pcm: Float32Array) =>
-    ipcRenderer.send(IPC.VOICE_AUDIO, pcm.buffer),
+  // Send PCM plus privacy-safe timing/trace metadata. Main still accepts the
+  // legacy raw ArrayBuffer during the rollout.
+  voiceAudio: (payload: VoiceCapturePayload) =>
+    ipcRenderer.send(IPC.VOICE_AUDIO, {
+      ...payload,
+      pcm: payload.pcm.buffer,
+    }),
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voiceSetEnabled: (enabled: boolean) =>
     ipcRenderer.send(IPC.VOICE_SET_ENABLED, enabled),
@@ -182,6 +187,11 @@ contextBridge.exposeInMainWorld("foxy", {
       final?: boolean;
       outOfBand?: boolean;
       thenRecord?: boolean;
+      traceId?: string;
+      sessionId?: string;
+      generation?: number;
+      turnStartedAtMs?: number;
+      chunkCreatedAtMs?: number;
     }) => void,
   ) => {
     const handler = (_e: any, data: any) => fn(data);

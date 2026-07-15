@@ -47,6 +47,7 @@ export class Tts {
   private queue = new ChunkQueue();
   private chunkPlaying = false;
   private onQueueDone: (() => void) | null = null;
+  private audibleTurn = "";
 
   /** Queue/play a streamed speech chunk. Chunks of a newer turn replace the
    *  current queue; stale-turn chunks are dropped; a zero-length final marker
@@ -59,6 +60,7 @@ export class Tts {
       window.speechSynthesis.cancel();
       this.stopAudioElement();
       this.chunkPlaying = false;
+      this.audibleTurn = "";
     }
     if (onAllDone) this.onQueueDone = onAllDone;
     console.log(
@@ -96,10 +98,27 @@ export class Tts {
       console.log("[VOICE:tts] chunk playback error");
       next();
     };
-    void audio.play().catch((e) => {
-      console.log("[VOICE:tts] play() rejected:", e?.message);
-      next();
-    });
+    void audio.play().then(
+      () => {
+        const key = `${c.turnId}:${c.generation ?? 0}`;
+        if (this.audibleTurn === key) return;
+        this.audibleTurn = key;
+        const now = Date.now();
+        const queueMs = c.chunkCreatedAtMs
+          ? Math.max(0, now - c.chunkCreatedAtMs)
+          : undefined;
+        const totalMs = c.turnStartedAtMs
+          ? Math.max(0, now - c.turnStartedAtMs)
+          : undefined;
+        console.log(
+          `[VOICE:latency] trace=${c.traceId ?? "legacy"} turn=${c.turnId} generation=${c.generation ?? 0} stage=first-audible queueMs=${queueMs ?? "-"} totalMs=${totalMs ?? "-"}`,
+        );
+      },
+      (e) => {
+        console.log("[VOICE:tts] play() rejected:", e?.message);
+        next();
+      },
+    );
   }
 
   private stopAudioElement(): void {
@@ -116,6 +135,7 @@ export class Tts {
     this.queue.clear();
     this.chunkPlaying = false;
     this.onQueueDone = null;
+    this.audibleTurn = "";
     this.stopAudioElement();
   }
 }

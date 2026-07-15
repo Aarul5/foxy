@@ -7,6 +7,10 @@ import {
   DEFAULT_INTEGRATIONS,
   CliProvider,
 } from "../shared/types";
+import {
+  DEFAULT_VOICE_FEATURE_FLAGS,
+  normalizeVoiceFeatureFlags,
+} from "../shared/voice-orchestration";
 
 const SETTINGS_FILE = "foxy-settings.json";
 
@@ -35,7 +39,10 @@ class SettingsManager {
     } catch {
       // Fall through to defaults
     }
-    return { ...DEFAULT_SETTINGS };
+    return {
+      ...DEFAULT_SETTINGS,
+      voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
+    };
   }
 
   /**
@@ -65,6 +72,19 @@ class SettingsManager {
       settings.hookRuntime = "node";
       migrated = true;
     }
+
+    // Phase-gate migration: reject non-boolean values and backfill newly added
+    // flags without ever opting an existing installation into a new path.
+    const normalizedVoiceFlags = normalizeVoiceFeatureFlags(
+      raw.voiceFeatureFlags,
+    );
+    if (
+      JSON.stringify(raw.voiceFeatureFlags) !==
+      JSON.stringify(normalizedVoiceFlags)
+    ) {
+      migrated = true;
+    }
+    settings.voiceFeatureFlags = normalizedVoiceFlags;
 
     // Migrate old flat claudeIntegration / hookInstalled fields
     if ("claudeIntegration" in raw || "hookInstalled" in raw) {

@@ -1,4 +1,5 @@
 import { EndpointDetector } from "./endpoint";
+import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
 
 const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
@@ -11,6 +12,11 @@ export interface SpeechChunkPayload {
   seq: number;
   final: boolean;
   outOfBand?: boolean;
+  traceId?: string;
+  sessionId?: string;
+  generation?: number;
+  turnStartedAtMs?: number;
+  chunkCreatedAtMs?: number;
   /** When this turn's audio FINISHES, open the mic (wake ack → listen).
    *  Event-driven — a fixed delay raced the clip length and cancelled it. */
   thenRecord?: boolean;
@@ -27,7 +33,7 @@ export interface VoiceControllerDeps {
     cancel: () => void;
   };
   /** Send captured PCM to main for native transcription → routing. */
-  sendAudio: (pcm: Float32Array) => void;
+  sendAudio: (payload: VoiceCapturePayload) => void;
   /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
   abort: () => void;
   setState: (state: VoiceState) => void;
@@ -42,6 +48,9 @@ export class VoiceController {
   // A wake ack is playing and the mic should open when it ends. Cleared by
   // any cancel/stop so a killed ack never ghost-opens the mic.
   private recordAfterTurn = false;
+  private captureStartedAtMs = 0;
+  private endpointAtMs = 0;
+  private captureTraceId = "";
   constructor(private readonly deps: VoiceControllerDeps) {}
 
   getState(): VoiceState {
@@ -53,9 +62,20 @@ export class VoiceController {
     this.deps.setState(s);
   }
 
+  private newTraceId(): string {
+    return globalThis.crypto?.randomUUID?.() ??
+      `voice-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
   /** Tap: idle → record; recording → stop + send; otherwise → cancel. */
   toggle(): void {
     if (this.state === "idle") {
+      this.captureStartedAtMs = Date.now();
+      this.endpointAtMs = 0;
+      this.captureTraceId = this.newTraceId();
+      log(
+        `latency trace=${this.captureTraceId} stage=capture-start elapsedMs=0`,
+      );
       this.set("recording");
       const endpoint = new EndpointDetector();
       void this.deps.recorder
@@ -63,6 +83,10 @@ export class VoiceController {
           if (this.state !== "recording") return; // sent/cancelled — ignore stragglers
           const verdict = endpoint.feed(rms, frameMs);
           if (verdict === "send") {
+            this.endpointAtMs = Date.now();
+            log(
+              `latency trace=${this.captureTraceId} stage=endpoint elapsedMs=${this.endpointAtMs - this.captureStartedAtMs}`,
+            );
             log("auto-endpoint → send");
             this.toggle(); // same path as the second tap
           } else if (verdict === "cancel") {
@@ -70,27 +94,42 @@ export class VoiceController {
             // shipping silence to the transcriber.
             log("auto-endpoint → cancel (no speech)");
             this.deps.recorder.stop();
+            this.captureTraceId = "";
             this.set("idle");
           }
         })
         .catch((e) => {
           log("recorder start failed → idle:", e);
+          this.captureTraceId = "";
           this.set("idle");
         });
     } else if (this.state === "recording") {
       const pcm = this.deps.recorder.stop();
       if (pcm.length === 0) {
         log("no audio captured → idle");
+        this.captureTraceId = "";
         this.set("idle");
         return;
       }
+      if (!this.endpointAtMs) {
+        this.endpointAtMs = Date.now();
+        log(
+          `latency trace=${this.captureTraceId} stage=endpoint elapsedMs=${this.endpointAtMs - this.captureStartedAtMs} mode=manual`,
+        );
+      }
       this.set("thinking");
       log("→ sending", pcm.length, "samples to main");
-      this.deps.sendAudio(pcm);
+      this.deps.sendAudio({
+        pcm,
+        traceId: this.captureTraceId || this.newTraceId(),
+        captureStartedAtMs: this.captureStartedAtMs || this.endpointAtMs,
+        endpointAtMs: this.endpointAtMs,
+      });
     } else {
       // thinking/speaking → cancel
       log("toggle → cancel (was", this.state + ")");
       this.recordAfterTurn = false;
+      this.captureTraceId = "";
       this.deps.tts.cancel();
       if (this.state === "thinking") this.deps.abort();
       this.set("idle");
