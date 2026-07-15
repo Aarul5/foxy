@@ -1,5 +1,51 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 1A: provider contracts and deterministic fakes
+
+### Done
+
+- Added provider-neutral capability, health, usage, request, transcript-event,
+  speech-plan, audio-frame, and telemetry contracts for independent STT and TTS
+  legs. Every provider operation carries `VoiceTurnContext` and accepts an
+  `AbortSignal`.
+- Added typed categories for configuration, authentication, unsupported
+  capability, network/offline, rate limit/quota, timeout, provider/server,
+  local model/resource, cancellation, protocol, and invalid-response failures.
+- Added a provider stream guard that enforces strictly increasing sequences,
+  exactly one terminal output, required finalization, generation/turn matching,
+  deterministic cancellation, and source cleanup on abort or consumer return.
+- Added content-free provider telemetry for outcome, latency, output counts,
+  stale-output counts, normalized usage, and error category. Transcript text,
+  speech-plan text, audio bytes, provider response bodies, and secrets are not
+  included.
+- Added deterministic fake streaming STT/TTS providers with injectable health,
+  timing, scripts, typed failures, usage, stale contexts, sequence errors, and
+  missing-final behavior.
+- Added a reusable contract harness and STT/TTS suites covering positive flow,
+  health, ordered streaming, exactly-once finalization, explicit abort,
+  consumer cancellation, late output, terminal error events, thrown failures,
+  protocol violations, invalid responses, and deterministic latency.
+
+### Verification
+
+- Focused provider suites: 29 STT assertions and 22 TTS assertions pass.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 22 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- `voiceProviders` settings migration and strict main-process validation are the
+  next Phase 1 checkpoint; separating them keeps this contract commit small and
+  behavior-neutral.
+- Encrypted credential profiles and dedicated redacted provider IPC are not in
+  this checkpoint because they require a separately reviewed persistence and
+  privilege boundary.
+- Current Whisper and Kokoro implementations are not wrapped by these contracts
+  yet. That is Phase 3 work after configuration and orchestration foundations.
+- No cloud provider, selector, fallback circuit, network request, API key, or UI
+  was added. Foxy's existing local voice runtime remains unchanged.
+
 ## 2026-07-16 — Voice Agent Phase 0: baseline, identity, and packaging safety
 
 ### Done
