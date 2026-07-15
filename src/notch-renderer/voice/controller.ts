@@ -1,5 +1,6 @@
 import { EndpointDetector } from "./endpoint";
 import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
+import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration";
 
 const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
@@ -37,6 +38,7 @@ export interface VoiceControllerDeps {
   /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
   abort: () => void;
   setState: (state: VoiceState) => void;
+  reportPlayback?: (event: VoicePlaybackEventPayload) => void;
 }
 
 /** Renderer push-to-talk state machine: tap to record, tap to send. The audio
@@ -51,6 +53,11 @@ export class VoiceController {
   private captureStartedAtMs = 0;
   private endpointAtMs = 0;
   private captureTraceId = "";
+  private activePlayback: Pick<
+    VoicePlaybackEventPayload,
+    "turnId" | "generation" | "segmentId"
+  > | null = null;
+  private playbackStarted = false;
   constructor(private readonly deps: VoiceControllerDeps) {}
 
   getState(): VoiceState {
@@ -131,6 +138,7 @@ export class VoiceController {
       this.recordAfterTurn = false;
       this.captureTraceId = "";
       this.deps.tts.cancel();
+      this.reportPlayback("flushed");
       if (this.state === "thinking") this.deps.abort();
       this.set("idle");
     }
@@ -145,6 +153,9 @@ export class VoiceController {
       return;
     }
     this.set("speaking");
+    this.activePlayback = null;
+    this.playbackStarted = true;
+    this.reportPlayback("started");
     this.deps.tts.speak(text);
   }
   /** Main sent a streamed speech chunk → queue/play it. While idle we ignore
@@ -156,12 +167,28 @@ export class VoiceController {
       return;
     }
     if (chunk.thenRecord) this.recordAfterTurn = true;
+    if (this.activePlayback?.turnId !== chunk.turnId) {
+      this.activePlayback = {
+        turnId: chunk.turnId,
+        generation: chunk.generation,
+        segmentId: `turn-${chunk.turnId}`,
+      };
+      this.playbackStarted = false;
+    }
     this.set("speaking");
+    if (!this.playbackStarted) {
+      this.playbackStarted = true;
+      this.reportPlayback("started");
+    }
     this.deps.tts.playChunk(chunk, () => this.onSpeakDone());
   }
   /** TTS finished (wired to the utterance 'end' / audio 'ended' event). */
   onSpeakDone(): void {
     if (this.state !== "speaking") return;
+    const followUp = this.recordAfterTurn;
+    this.reportPlayback("completed", followUp);
+    this.activePlayback = null;
+    this.playbackStarted = false;
     if (this.recordAfterTurn) {
       // The wake ack finished — open the mic now, exactly at clip end.
       this.recordAfterTurn = false;
@@ -177,6 +204,21 @@ export class VoiceController {
     log("stop/idle from main");
     this.recordAfterTurn = false;
     this.deps.tts.cancel();
+    this.reportPlayback("flushed");
+    this.activePlayback = null;
+    this.playbackStarted = false;
     this.set("idle");
+  }
+
+  private reportPlayback(
+    type: VoicePlaybackEventPayload["type"],
+    followUp = false,
+  ): void {
+    this.deps.reportPlayback?.({
+      type,
+      ...this.activePlayback,
+      followUp: type === "completed" ? followUp : undefined,
+      occurredAtMs: Date.now(),
+    });
   }
 }

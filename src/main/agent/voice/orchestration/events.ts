@@ -105,6 +105,7 @@ export class VoiceEventFactory {
   private readonly monotonicNow: () => number;
   private readonly wallNow: () => Date;
   private readonly idFactory: () => string;
+  private traceId: string;
 
   constructor(private readonly options: VoiceEventFactoryOptions) {
     this.turnId = options.turnId ?? 0;
@@ -112,6 +113,7 @@ export class VoiceEventFactory {
     this.monotonicNow = options.monotonicNow ?? (() => performance.now());
     this.wallNow = options.wallNow ?? (() => new Date());
     this.idFactory = options.idFactory ?? randomUUID;
+    this.traceId = options.traceId;
   }
 
   setContext(turnId: number, generation: number): void {
@@ -123,13 +125,18 @@ export class VoiceEventFactory {
     this.generation = generation;
   }
 
+  setTraceId(traceId: string): void {
+    if (!traceId || traceId.length > 128) throw new Error("Invalid voice trace id");
+    this.traceId = traceId;
+  }
+
   create<TKind extends VoiceEventKind, TPayload extends VoiceEventPayload>(
     input: CreateVoiceEventInput<TKind, TPayload>,
   ): VoiceEvent<TKind, TPayload> {
     return {
       schemaVersion: VOICE_EVENT_SCHEMA_VERSION,
       eventId: this.idFactory(),
-      traceId: this.options.traceId,
+      traceId: this.traceId,
       sessionId: this.options.sessionId,
       turnId: input.turnId ?? this.turnId,
       generation: input.generation ?? this.generation,

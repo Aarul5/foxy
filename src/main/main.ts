@@ -37,7 +37,10 @@ import { agentConnectorService } from "./agent/connector-service";
 import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
 import { VoiceTurnTracker } from "./agent/voice/turn-context";
 import { resolveWhisperWorkerPath } from "./agent/voice/whisper/worker-path";
-import type { VoiceTurnContext } from "../shared/voice-orchestration";
+import type {
+  VoicePlaybackEventPayload,
+  VoiceTurnContext,
+} from "../shared/voice-orchestration";
 
 const MODEL_DISPLAY: Record<string, string> = {
   opus: "Claude Opus 4.7",
@@ -405,7 +408,12 @@ app.whenReady().then(() => {
   // so a voice-init failure can never destabilise startup.
   try {
     const { buildVoiceMcpConfig } = require("./agent/voice/foxy-mcp/config");
-    const { VoiceBrain, VoiceSession } = require("./agent/voice");
+    const {
+      ConversationManager,
+      ManagedVoiceSession,
+      VoiceBrain,
+      VoiceSession,
+    } = require("./agent/voice");
 
     const voiceDir = path.join(app.getPath("userData"), "voice");
     if (!fs.existsSync(voiceDir)) fs.mkdirSync(voiceDir, { recursive: true });
@@ -641,6 +649,46 @@ app.whenReady().then(() => {
       );
       notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
     };
+    const orchestrationEnabled = () =>
+      settingsManager.get("voiceFeatureFlags").eventOrchestration === true;
+    const conversationManager = new ConversationManager({
+      sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
+      onStateChanged: (snapshot: unknown) => {
+        if (orchestrationEnabled()) notchWindow.safeSend(IPC.VOICE_STATE, snapshot);
+      },
+      onFlushPlayback: () =>
+        notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
+      onStateViolation: (snapshot: { invalidTransitionCount: number }, kind: string) =>
+        console.warn(
+          `[VOICE:state] violation event=${kind} count=${snapshot.invalidTransitionCount}`,
+        ),
+    });
+    ipcMain.handle(IPC.VOICE_STATE_GET, () =>
+      orchestrationEnabled() ? conversationManager.getSnapshot() : null,
+    );
+    ipcMain.on(
+      IPC.VOICE_PLAYBACK_EVENT,
+      (_e: unknown, value: unknown) => {
+        if (!orchestrationEnabled() || !value || typeof value !== "object") return;
+        const event = value as Partial<VoicePlaybackEventPayload>;
+        if (
+          (event.type !== "started" &&
+            event.type !== "completed" &&
+            event.type !== "flushed") ||
+          typeof event.occurredAtMs !== "number" ||
+          !Number.isFinite(event.occurredAtMs)
+        ) {
+          return;
+        }
+        if (event.type === "started") {
+          void conversationManager.markPlaybackStarted(event.segmentId);
+        } else if (event.type === "completed") {
+          void conversationManager.markPlaybackCompleted(event.followUp === true);
+        } else {
+          void conversationManager.markPlaybackFlushed();
+        }
+      },
+    );
     // Stamped on every outgoing speech chunk — greeting suppression checks it.
     let lastSpeechAt = 0;
 
@@ -683,7 +731,8 @@ app.whenReady().then(() => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
       const context = nextTurnContext();
-      return startSpeechTurn(
+      let planned = false;
+      const speech = startSpeechTurn(
         {
           createSynth: (
             o: { voice: string; speed: number },
@@ -694,6 +743,14 @@ app.whenReady().then(() => {
               console.log("[VOICE] stream synth error:", String(e)),
             ),
           send: (p: unknown) => {
+            if (!planned) {
+              planned = true;
+              if (orchestrationEnabled()) {
+                void conversationManager.markSpeechPlanned(
+                  `legacy-stream-${context.turnId}`,
+                );
+              }
+            }
             lastSpeechAt = Date.now();
             notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, p);
           },
@@ -716,6 +773,13 @@ app.whenReady().then(() => {
           micAfter: followUp,
         },
       );
+      return {
+        feed: (text: string, msgIndex: number) => {
+          speech.feed(text, msgIndex);
+        },
+        finish: () => speech.finish(),
+        abort: () => speech.abort(),
+      };
     };
 
     const speakText = (
@@ -729,6 +793,11 @@ app.whenReady().then(() => {
       const delta = tone ? (TONE_DELTA[tone] ?? 0) : 0;
       const speed = Math.min(1.3, Math.max(0.8, baseSpeed + delta));
       const context = nextTurnContext();
+      if (orchestrationEnabled() && text.trim()) {
+        void conversationManager.markSpeechPlanned(
+          `legacy-one-shot-${context.turnId}`,
+        );
+      }
       synthesizeLocal(text, voice, speed).then(
         (r: { audio: Buffer; mime: string }) => {
           if (!turnTracker.isCurrent(context)) {
@@ -769,7 +838,7 @@ app.whenReady().then(() => {
       );
     };
 
-    const voiceSession = new VoiceSession({
+    const legacyVoiceSession = new VoiceSession({
       speak: speakText,
       speakStream: (oob = false, followUp = false) =>
         speakStream(oob, followUp),
@@ -867,6 +936,11 @@ app.whenReady().then(() => {
         abort: () => voiceBrain.abort(),
       },
     });
+    const voiceSession = new ManagedVoiceSession(
+      legacyVoiceSession,
+      conversationManager,
+      orchestrationEnabled,
+    );
 
     let unregisterVoice: (() => void) | null = null;
     const applyVoiceEnabled = () => {
@@ -881,6 +955,9 @@ app.whenReady().then(() => {
       } else if (!enabled && interactionBroker.hasChannel("voice")) {
         unregisterVoice?.();
         unregisterVoice = null;
+        if (orchestrationEnabled()) {
+          void conversationManager.cancel("voice-disabled");
+        }
       }
     };
     console.log(
@@ -889,6 +966,11 @@ app.whenReady().then(() => {
     );
     applyVoiceEnabled();
     settingsManager.onChange(applyVoiceEnabled);
+    settingsManager.onChange(() => {
+      if (!orchestrationEnabled()) {
+        void conversationManager.cancel("orchestration-flag-disabled");
+      }
+    });
     // Voice change → re-synthesize the ack phrases in the new voice.
     settingsManager.onChange(() => {
       if (settingsManager.get("voiceEnabled")) refreshAckCache();
@@ -1172,9 +1254,15 @@ app.whenReady().then(() => {
     // renderer playback immediately as the parallel safeguard.
     ipcMain.on(IPC.VOICE_ABORT, () => {
       console.log("[VOICE] abort (barge-in)");
+      if (orchestrationEnabled()) {
+        void conversationManager
+          .interrupt("barge-in")
+          .then(() => conversationManager.cancel("barge-in"));
+      }
       voiceBrain.abort();
       stopVoiceOutput("barge-in");
     });
+    app.once("before-quit", () => conversationManager.dispose());
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });
   }

@@ -11,7 +11,7 @@ const chunk = (turnId, seq, final, outOfBand = false, size = 4) => ({
 });
 
 function mk() {
-  const calls = { chunks: [], speak: [], cancel: 0 };
+  const calls = { chunks: [], speak: [], cancel: 0, playback: [] };
   let allDone = null;
   const c = new VoiceController({
     recorder: { start: async () => {}, stop: () => new Float32Array([0.1]) },
@@ -25,6 +25,7 @@ function mk() {
     },
     sendAudio: () => {},
     abort: () => {},
+    reportPlayback: (event) => calls.playback.push(event),
     setState: () => {},
   });
   return { c, calls, fireAllDone: () => allDone && allDone() };
@@ -41,6 +42,11 @@ function mk() {
   eq(calls.chunks.length, 2, "both chunks forwarded");
   fireAllDone();
   eq(c.getState(), "idle", "final drained → idle");
+  eq(
+    calls.playback.map((event) => event.type),
+    ["started", "completed"],
+    "renderer acknowledges playback start and completion",
+  );
 }
 
 // 2. Idle barge-in guard preserved: idle + no outOfBand → dropped.
@@ -74,12 +80,13 @@ function mk() {
 
 // 5. Cancel during the ack (tap) → no recording afterwards.
 {
-  const { c, fireAllDone } = mk();
+  const { c, calls, fireAllDone } = mk();
   c.onPlayChunk({ ...chunk(10, 0, true, true), thenRecord: true });
   c.toggle(); // barge-in while the ack is speaking
   eq(c.getState(), "idle", "cancel wins");
   fireAllDone(); // stale onAllDone from the cancelled clip
   eq(c.getState(), "idle", "no ghost recording after cancel");
+  ok(calls.playback.some((event) => event.type === "flushed"), "cancel reports deterministic playback flush");
 }
 
 // 6. Stop-speaking from main during the ack also clears the pending record.
@@ -92,4 +99,3 @@ function mk() {
 }
 
 report("controller-chunks");
-

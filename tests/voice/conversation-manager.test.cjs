@@ -1,0 +1,131 @@
+const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
+const { ConversationManager } = loadTs(
+  "src/main/agent/voice/orchestration/conversation-manager.ts",
+);
+const { ManagedVoiceSession } = loadTs(
+  "src/main/agent/voice/orchestration/managed-voice-session.ts",
+);
+
+function createManager() {
+  let now = 100;
+  let trace = 0;
+  let event = 0;
+  const states = [];
+  const lifecycle = [];
+  const violations = [];
+  const manager = new ConversationManager({
+    sessionId: "session-1",
+    now: () => ++now,
+    monotonicNow: () => ++now,
+    traceIdFactory: () => `trace-${++trace}`,
+    eventIdFactory: () => `event-${++event}`,
+    onStateChanged: (snapshot) => states.push(snapshot),
+    onFlushPlayback: () => lifecycle.push("flush"),
+    onStateViolation: (snapshot, kind) => violations.push([snapshot.state, kind]),
+  });
+  return { manager, states, lifecycle, violations };
+}
+
+(async () => {
+  const { manager, states, lifecycle, violations } = createManager();
+  eq(manager.getSnapshot().state, "idle", "manager starts idle");
+  eq(manager.getSnapshot().rendererState, "idle", "idle renderer mapping is available for rehydration");
+
+  await manager.runLegacyTurn("what is next", undefined, async () => {
+    eq(manager.getSnapshot().state, "thinking", "legacy turn runs only after final transcript reaches thinking");
+    await manager.markSpeechPlanned("segment-1");
+  });
+  eq(manager.getSnapshot().state, "speaking", "planned legacy speech is authoritative speaking state");
+  eq(states.map((state) => state.state).slice(0, 3), ["listening", "thinking", "speaking"], "manager emits required state sequence");
+  eq(manager.getSnapshot().rendererState, "speaking", "authoritative speaking maps to renderer vocabulary");
+
+  await manager.markPlaybackCompleted(true);
+  eq(manager.getSnapshot().state, "listening", "playback completion can open authoritative follow-up");
+  eq(manager.getSnapshot().rendererState, "recording", "follow-up listening maps to renderer recording");
+
+  await manager.runLegacyTurn("replacement question", undefined, async () => {
+    await manager.markToolStarted("tool-1");
+    eq(manager.getSnapshot().state, "executing_tool", "manager owns executing_tool state");
+    await manager.markToolCompleted("tool-1");
+    eq(manager.getSnapshot().state, "thinking", "tool completion returns to thinking");
+    await manager.markSpeechPlanned("segment-2");
+  });
+  eq(manager.getSnapshot().state, "speaking", "replacement reaches speaking");
+  ok(manager.getSnapshot().generation >= 1, "replacing active follow-up increments generation");
+
+  const playbackChild = manager.getCancellationTree().createChild("playback");
+  playbackChild.signal.addEventListener("abort", () => lifecycle.push("abort"));
+  let legacyStopCalled = false;
+  await manager.runLegacyTurn("stop", undefined, async () => {
+    legacyStopCalled = true;
+  });
+  ok(legacyStopCalled, "spoken stop still delegates to legacy behavior adapter");
+  eq(manager.getSnapshot().state, "idle", "spoken stop settles authoritative idle");
+  eq(lifecycle.slice(-2), ["flush", "abort"], "manager flushes playback before cancellation callbacks");
+  ok(playbackChild.signal.aborted, "spoken stop aborts playback scope");
+
+  await manager.markSpeechPlanned("out-of-band");
+  eq(manager.getSnapshot().state, "speaking", "out-of-band speech creates a synthetic authoritative turn");
+  await manager.markPlaybackCompleted(false);
+  eq(manager.getSnapshot().state, "idle", "out-of-band playback completion returns idle");
+
+  await manager.markSpeechPlanned("locally-flushed");
+  await manager.markPlaybackFlushed();
+  eq(manager.getSnapshot().state, "idle", "renderer playback flush cannot leave authoritative state speaking");
+
+  await manager.markToolCompleted("impossible-tool");
+  eq(manager.getSnapshot().state, "idle", "invalid tool outcome returns safe idle");
+  eq(manager.getSnapshot().invalidTransitionCount, 1, "manager surfaces reducer violation count");
+  eq(violations, [["idle", "tool.completed"]], "manager reports state violation without payload content");
+
+  const oldContext = {
+    sessionId: "session-1",
+    turnId: manager.getSnapshot().turnId,
+    generation: manager.getSnapshot().generation - 1,
+  };
+  ok(!manager.getCancellationTree().acceptOutcome(oldContext, false), "late non-cancellable outcome is rejected");
+  ok(manager.getCancellationTree().snapshot().quarantinedOutcomes >= 1, "late non-cancellable outcome is quarantined");
+
+  // Compatibility facade: flag-off directly preserves legacy behavior and does
+  // not mutate the manager; flag-on routes the same operation through it.
+  const facadeFixture = createManager();
+  const legacyCalls = [];
+  const legacy = {
+    render: (request) => legacyCalls.push(["render", request.id]),
+    dismiss: (id) => legacyCalls.push(["dismiss", id]),
+    handleUtterance: async (text, options) => {
+      legacyCalls.push(["utterance", text, !!options?.outOfBand]);
+      if (text === "enabled") await facadeFixture.manager.markSpeechPlanned("facade");
+    },
+  };
+  let enabled = false;
+  const facade = new ManagedVoiceSession(
+    legacy,
+    facadeFixture.manager,
+    () => enabled,
+  );
+  facade.render({ id: "request-1", speakable: "hello" });
+  facade.dismiss("request-1");
+  await facade.handleUtterance("disabled", { outOfBand: true });
+  eq(facadeFixture.manager.getSnapshot().state, "idle", "disabled facade leaves legacy orchestration untouched");
+  enabled = true;
+  await facade.handleUtterance("enabled");
+  eq(facadeFixture.manager.getSnapshot().state, "speaking", "enabled facade routes through manager");
+  eq(legacyCalls, [
+    ["render", "request-1"],
+    ["dismiss", "request-1"],
+    ["utterance", "disabled", true],
+    ["utterance", "enabled", false],
+  ], "facade preserves render, dismiss, utterance, and out-of-band semantics");
+
+  const beforeDispose = facadeFixture.manager.getCancellationTree().snapshot().generation;
+  facadeFixture.manager.dispose();
+  facadeFixture.manager.dispose();
+  eq(
+    facadeFixture.manager.getCancellationTree().snapshot().generation,
+    beforeDispose + 1,
+    "manager disposal is idempotent and cancels one generation",
+  );
+
+  report("conversation-manager");
+})();

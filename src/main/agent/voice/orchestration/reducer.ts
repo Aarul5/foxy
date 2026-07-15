@@ -82,6 +82,10 @@ export function reduceVoiceEvent(
 
   if (event.kind === "turn.cancelled") {
     if (state.value === "idle") return { state, effects: [], accepted: true };
+    if (state.value === "interrupted") {
+      // The interruption barrier already flushed and advanced generation.
+      return transition(state, event, "idle", []);
+    }
     return transition(state, event, "idle", [
       { type: "stop_capture" },
       { type: "flush_playback" },

@@ -53,3 +53,52 @@ export interface VoiceCapturePayload {
   captureStartedAtMs: number;
   endpointAtMs: number;
 }
+
+export type AuthoritativeVoiceState =
+  | "idle"
+  | "listening"
+  | "thinking"
+  | "executing_tool"
+  | "speaking"
+  | "interrupted";
+
+export type RendererVoiceState = "idle" | "recording" | "thinking" | "speaking";
+
+export interface VoiceStateSnapshot {
+  state: AuthoritativeVoiceState;
+  rendererState: RendererVoiceState;
+  traceId: string;
+  sessionId: string;
+  turnId: number;
+  generation: number;
+  enteredAtMs: number;
+  invalidTransitionCount: number;
+}
+
+export function rendererVoiceState(
+  state: AuthoritativeVoiceState,
+): RendererVoiceState {
+  switch (state) {
+    case "listening":
+      return "recording";
+    case "thinking":
+    case "executing_tool":
+      return "thinking";
+    case "speaking":
+      return "speaking";
+    case "interrupted":
+    case "idle":
+      return "idle";
+  }
+}
+
+export type VoicePlaybackEventType = "started" | "completed" | "flushed";
+
+export interface VoicePlaybackEventPayload {
+  type: VoicePlaybackEventType;
+  turnId?: number;
+  generation?: number;
+  segmentId?: string;
+  followUp?: boolean;
+  occurredAtMs: number;
+}

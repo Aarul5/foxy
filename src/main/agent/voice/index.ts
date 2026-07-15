@@ -5,3 +5,4 @@ export { VoiceBrain, buildVoiceArgs } from "./brain";
 export type { VoiceReply, VoiceBrainOpts, VoiceArgsOpts } from "./brain";
 export { routeUtterance } from "./router";
 export type { RouterCtx, RouterDecision } from "./router";
+export { ConversationManager, ManagedVoiceSession } from "./orchestration";

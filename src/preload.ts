@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
-import type { VoiceCapturePayload } from "./shared/voice-orchestration";
+import type {
+  VoiceCapturePayload,
+  VoicePlaybackEventPayload,
+  VoiceStateSnapshot,
+} from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
   // ─── Window ──────────────────────────────────────────────
@@ -160,6 +164,14 @@ contextBridge.exposeInMainWorld("foxy", {
       pcm: payload.pcm.buffer,
     }),
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
+  voicePlaybackEvent: (event: VoicePlaybackEventPayload) =>
+    ipcRenderer.send(IPC.VOICE_PLAYBACK_EVENT, event),
+  voiceStateGet: () => ipcRenderer.invoke(IPC.VOICE_STATE_GET),
+  onVoiceState: (fn: (snapshot: VoiceStateSnapshot) => void) => {
+    const handler = (_e: unknown, snapshot: VoiceStateSnapshot) => fn(snapshot);
+    ipcRenderer.on(IPC.VOICE_STATE, handler);
+    return () => ipcRenderer.removeListener(IPC.VOICE_STATE, handler);
+  },
   voiceSetEnabled: (enabled: boolean) =>
     ipcRenderer.send(IPC.VOICE_SET_ENABLED, enabled),
   onVoiceSpeak: (fn: (data: { text: string; outOfBand?: boolean }) => void) => {

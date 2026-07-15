@@ -1,5 +1,55 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 2B: ConversationManager compatibility facade
+
+### Done
+
+- Added the main-process `ConversationManager` as the single authoritative
+  owner of the six production voice states. Commands are serialized, reducer
+  effects are executed in order, and cancellation generation is advanced
+  before downstream work can publish late output.
+- Added a default-off compatibility facade around the existing `VoiceSession`.
+  With orchestration disabled it delegates directly to the legacy path; when
+  enabled it preserves current wake, session, intent, fallback, and streaming
+  behavior while routing lifecycle decisions through the manager.
+- Added renderer-safe state snapshots and a deterministic mapping from the six
+  authoritative states to the existing visual states. The renderer subscribes
+  to state changes and pulls a snapshot on startup so reloads cannot invent a
+  second state machine.
+- Added explicit renderer playback acknowledgements for started, completed,
+  and flushed audio. A local playback flush now closes the authoritative turn
+  instead of leaving the main process stuck in `speaking`.
+- Connected speech planning at the actual filtered speech-pipeline output edge,
+  not raw model deltas, so hidden reasoning and tool syntax cannot falsely
+  enter the speaking state.
+- Kept invalid-transition diagnostics metadata-only and content-free, while
+  exposing bounded counters and trace/session/turn identity for investigation.
+
+### Verification
+
+- Conversation-manager suite: 28 assertions pass for compatibility delegation,
+  positive turns, interruption, generation advance, scoped cancellation,
+  synthetic speech, renderer flush, invalid events, and disposal.
+- Renderer state-authority suite: 16 assertions pass for complete state mapping,
+  IPC pull/push wiring, flag gating, and local-state suppression.
+- Existing controller suite: 14 assertions pass, including playback started,
+  completed, and flushed acknowledgements.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 31 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- Whisper, Kokoro, and system-speech behavior still use their current concrete
+  implementations. Phase 3 wraps them in provider contracts only after the
+  orchestration boundary is independently stable.
+- The orchestration flag remains default-off for compatibility. Later rollout
+  phases will enable it progressively after local-provider, fallback, latency,
+  and soak gates pass.
+- Tool execution is represented by typed manager events but current text-model
+  tool syntax is not yet routed through the structured permission/tool path;
+  that belongs to the dedicated tool-router phase.
+
 ## 2026-07-16 — Voice Agent Phase 2A: event bus, reducer, and cancellation tree
 
 ### Done

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 // LAZILY on first voice use so the frequently-recreated notch window doesn't
 // pay that cost when voice is unused.
 import type { Tts, VoiceController, VoiceState } from "./voice";
+import type { VoiceStateSnapshot } from "../shared/voice-orchestration";
 
 declare global {
   interface Window {
@@ -147,6 +148,7 @@ function MascotApp() {
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [wakeListening, setWakeListening] = useState(false);
   const voiceStateRef = useRef<VoiceState>("idle");
+  const orchestrationEnabledRef = useRef(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -183,10 +185,14 @@ function MascotApp() {
     window.foxy.getSettings().then((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
       setAutoApproveDelay(s?.autoApproveDelay ?? 20);
+      orchestrationEnabledRef.current =
+        s?.voiceFeatureFlags?.eventOrchestration === true;
     });
     const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
       setAutoApproveDelay(s?.autoApproveDelay ?? 20);
+      orchestrationEnabledRef.current =
+        s?.voiceFeatureFlags?.eventOrchestration === true;
     });
 
     window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));
@@ -273,7 +279,9 @@ function MascotApp() {
               },
               sendAudio: (payload) => window.foxy.voiceAudio(payload),
               abort: () => window.foxy.voiceAbort(),
+              reportPlayback: (event) => window.foxy.voicePlaybackEvent(event),
               setState: (s: VoiceState) => {
+                if (orchestrationEnabledRef.current) return;
                 voiceStateRef.current = s;
                 setVoiceState(s);
               },
@@ -320,6 +328,20 @@ function MascotApp() {
         );
       },
     );
+    const applyAuthoritativeVoiceState = (snapshot: VoiceStateSnapshot | null) => {
+      if (!snapshot || !orchestrationEnabledRef.current) return;
+      voiceStateRef.current = snapshot.rendererState;
+      setVoiceState(snapshot.rendererState);
+    };
+    const unsubVState = window.foxy.onVoiceState(
+      (snapshot: VoiceStateSnapshot) => applyAuthoritativeVoiceState(snapshot),
+    );
+    void window.foxy
+      .voiceStateGet()
+      .then((snapshot: VoiceStateSnapshot | null) =>
+        applyAuthoritativeVoiceState(snapshot),
+      )
+      .catch(() => {});
 
     // Wake word lifecycle. The window is recreated on every resize, so the
     // mount PULLS the state (a main push at load time races this subscription
@@ -368,6 +390,7 @@ function MascotApp() {
       unsubVSpeak();
       unsubVStop();
       unsubVPlay();
+      unsubVState();
       unsubWake();
       wakeListener?.stop();
       voiceTts?.cancel();

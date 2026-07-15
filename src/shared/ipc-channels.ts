@@ -39,6 +39,8 @@ export const IPC = {
   VOICE_SET_ENABLED: "voice:set-enabled", // renderer → main (toggle the feature)
   VOICE_TOGGLE: "voice:toggle", // main → renderer (hotkey → start/stop a capture turn)
   VOICE_STATE: "voice:state", // main → renderer (idle/recording/thinking/speaking)
+  VOICE_STATE_GET: "voice:state-get", // renderer → main (authoritative rehydrate)
+  VOICE_PLAYBACK_EVENT: "voice:playback-event", // renderer → main (start/end/flush ack)
   VOICE_AUDIO: "voice:audio", // renderer → main (captured 16kHz mono float32 PCM)
   VOICE_UTTERANCE: "voice:utterance", // renderer → main (text drive, optional)
   VOICE_ABORT: "voice:abort", // renderer → main (barge-in: abort in-flight turn)
