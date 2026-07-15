@@ -80,6 +80,13 @@ export interface VoiceCaptureStreamCancelPayload {
   reason: "no-speech" | "capture-failed" | "capture-unavailable" | "user-cancel";
 }
 
+export interface VoiceSttEndpointHint {
+  traceId: string;
+  stability: number;
+  incompletePhrase: boolean;
+  revision: boolean;
+}
+
 export type AuthoritativeVoiceState =
   | "idle"
   | "listening"

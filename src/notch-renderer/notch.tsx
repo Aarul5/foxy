@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 // LAZILY on first voice use so the frequently-recreated notch window doesn't
 // pay that cost when voice is unused.
 import type { Tts, VoiceController, VoiceState } from "./voice";
-import type { VoiceStateSnapshot } from "../shared/voice-orchestration";
+import type {
+  VoiceStateSnapshot,
+  VoiceSttEndpointHint,
+} from "../shared/voice-orchestration";
 
 declare global {
   interface Window {
@@ -374,6 +377,16 @@ function MascotApp() {
     const unsubVState = window.foxy.onVoiceState(
       (snapshot: VoiceStateSnapshot) => applyAuthoritativeVoiceState(snapshot),
     );
+    const unsubVSttHint = window.foxy.onVoiceSttEndpointHint(
+      (hint: VoiceSttEndpointHint) =>
+        voiceController?.updateEndpointHints(
+          {
+            sttStability: hint.stability,
+            incompletePhrase: hint.incompletePhrase,
+          },
+          hint.traceId,
+        ),
+    );
     void window.foxy
       .voiceStateGet()
       .then((snapshot: VoiceStateSnapshot | null) =>
@@ -441,6 +454,7 @@ function MascotApp() {
       unsubVStop();
       unsubVPlay();
       unsubVState();
+      unsubVSttHint();
       unsubWake();
       wakeListener?.stop();
       voiceTts?.cancel();

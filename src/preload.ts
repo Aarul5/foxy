@@ -7,6 +7,7 @@ import type {
   VoiceCaptureStreamEndPayload,
   VoicePlaybackEventPayload,
   VoiceStateSnapshot,
+  VoiceSttEndpointHint,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -172,6 +173,12 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.send(IPC.VOICE_AUDIO_STREAM_END, payload),
   voiceAudioStreamCancel: (payload: VoiceCaptureStreamCancelPayload) =>
     ipcRenderer.send(IPC.VOICE_AUDIO_STREAM_CANCEL, payload),
+  onVoiceSttEndpointHint: (fn: (hint: VoiceSttEndpointHint) => void) => {
+    const handler = (_e: unknown, hint: VoiceSttEndpointHint) => fn(hint);
+    ipcRenderer.on(IPC.VOICE_STT_ENDPOINT_HINT, handler);
+    return () =>
+      ipcRenderer.removeListener(IPC.VOICE_STT_ENDPOINT_HINT, handler);
+  },
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voicePlaybackEvent: (event: VoicePlaybackEventPayload) =>
     ipcRenderer.send(IPC.VOICE_PLAYBACK_EVENT, event),

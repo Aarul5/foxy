@@ -1,5 +1,63 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 5: streaming local STT
+
+### Done
+
+- Added a persistent, versioned, newline-framed Whisper protocol with bounded
+  `initialize`, `health`, `start`, `audio`, `endpoint`, `cancel`, and `shutdown`
+  commands plus sequenced partial/final/error results. The supervisor validates
+  every message, handles fragmented output and stdin backpressure, isolates
+  stale process generations, supports post-endpoint cancellation, and can
+  restart without letting an old child poison the replacement.
+- Extended the packaged Python worker with in-memory 20 ms float32 audio input,
+  background growing-window inference, partial results while capture continues,
+  one final after endpoint, and cancellation that discards late inference. The
+  legacy path-line batch protocol remains available for compatibility.
+- Added transcript stability normalization with partial, stable, explicit
+  revision, and final events. Stable prefixes cannot shrink silently, malformed
+  or oversized results fail closed, provider sequences must advance, and only
+  one final can cross the adapter boundary.
+- Added a bounded async frame bridge from main-process IPC to local streaming
+  STT. Streaming requires both `audioWorkletCapture` and `streamingStt`; flags
+  remain default-off. Partial content stays in process and only stability,
+  revision, and incomplete-phrase metadata reaches renderer endpointing.
+- Added exact-once batch fallback. The current turn's bounded in-memory frames
+  can be assembled after a pre-final streaming failure; cancellation never
+  replays them, a streaming final never constructs the full PCM copy, and the
+  fallback result enters the conversation only once. No diagnostic audio is
+  persisted.
+- Wired non-warming health, voice-enabled warm-up, metadata-only latency/error
+  logs, generation abort, shutdown disposal, and the packaged worker resource
+  through the existing provider registry.
+
+### Verification
+
+- Phase 5 focused suites: 78 assertions pass for fragmented/malformed protocol,
+  initialize/health framing, restart isolation, cancellation after endpoint,
+  partial latency, stable-prefix revision, duplicate-final rejection, bounded
+  frame pressure, replay boundaries, exact-once fallback, and privacy-safe
+  telemetry/wiring.
+- Python 3.11 `py_compile` passes for the packaged worker.
+- TypeScript: main, preload, and full renderer configurations pass with
+  `--noEmit`.
+- Voice regression suite: all 47 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass;
+  the worker remains declared as an application extra resource.
+
+### Not done, and why
+
+- Physical-device first-partial/final SLO and WER comparison still require the
+  documented supported-hardware corpus. Deterministic tests prove partials are
+  emitted before endpoint and that timing is measured, but they cannot claim a
+  microphone/CPU benchmark that was not run in this environment.
+- The framed implementation keeps faster-whisper as the selected incremental
+  engine to minimize model and packaging change. A native/ONNX replacement is
+  deferred unless the hardware corpus shows this transport misses its targets.
+- Streaming STT is still an independent default-off rollout flag. Phase 11
+  owns cohort enablement and automatic rollback after duplex, provider, and
+  soak gates exist.
+
 ## 2026-07-16 — Voice Agent Phase 4: real-time renderer audio edge
 
 ### Done

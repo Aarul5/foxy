@@ -94,7 +94,11 @@ export interface SttInput {
   frames: AsyncIterable<VoiceAudioInputFrame>;
 }
 
-export type SttTranscriptEventType = "partial" | "stable" | "final";
+export type SttTranscriptEventType =
+  | "partial"
+  | "stable"
+  | "revision"
+  | "final";
 
 export interface SttTranscriptEvent {
   type: SttTranscriptEventType;
@@ -103,6 +107,7 @@ export interface SttTranscriptEvent {
   transcript: string;
   stability?: number;
   language?: string;
+  revisesStablePrefix?: boolean;
   usage?: VoiceProviderUsage;
 }
 

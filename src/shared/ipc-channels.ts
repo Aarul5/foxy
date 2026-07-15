@@ -45,6 +45,7 @@ export const IPC = {
   VOICE_AUDIO_FRAME: "voice:audio-frame",
   VOICE_AUDIO_STREAM_END: "voice:audio-stream-end",
   VOICE_AUDIO_STREAM_CANCEL: "voice:audio-stream-cancel",
+  VOICE_STT_ENDPOINT_HINT: "voice:stt-endpoint-hint",
   VOICE_UTTERANCE: "voice:utterance", // renderer → main (text drive, optional)
   VOICE_ABORT: "voice:abort", // renderer → main (barge-in: abort in-flight turn)
   VOICE_SPEAK: "voice:speak", // main → renderer (text for local TTS)

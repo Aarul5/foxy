@@ -10,3 +10,8 @@ export * from "./providers/stt/local-whisper-batch";
 export * from "./providers/tts/local-kokoro-adapter";
 export * from "./providers/provider-registry";
 export * from "./audio/frame-accumulator";
+export * from "./audio/live-frame-stream";
+export * from "./audio/streaming-stt-fallback";
+export * from "./providers/stt/local-whisper-streaming";
+export * from "./providers/stt/transcript-stability";
+export * from "./whisper/framed-worker";

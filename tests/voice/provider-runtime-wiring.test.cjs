@@ -26,9 +26,10 @@ const enabledBlock = main.slice(
   main.indexOf("console.log(\n      \"[VOICE] orchestration feature flags"),
 );
 eq(
-  enabledBlock.includes("providerRegistry.warmup(providers.localSttId)"),
+  enabledBlock.includes("providerRegistry.warmup(") &&
+    enabledBlock.includes(": providers.localSttId"),
   true,
-  "registry STT warm-up occurs only from voice enablement",
+  "selected batch or streaming STT warm-up occurs only from voice enablement",
 );
 eq(
   enabledBlock.includes("providerRegistry.warmup(providers.localTtsId)"),

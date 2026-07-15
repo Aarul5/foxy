@@ -414,9 +414,13 @@ app.whenReady().then(() => {
     const {
       ConversationManager,
       CaptureFrameAccumulator,
+      FramedWhisperWorker,
+      LiveVoiceFrameStream,
       LocalKokoroAdapter,
       LocalWhisperBatchAdapter,
+      LocalWhisperStreamingAdapter,
       ManagedVoiceSession,
+      resolveStreamingSttWithBatchFallback,
       VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
@@ -639,7 +643,27 @@ app.whenReady().then(() => {
           ),
       },
     );
+    const framedWhisperWorker = new FramedWhisperWorker({
+      scriptPath: whisperScript,
+      model: "base.en",
+      cwd: voiceDir,
+    });
+    const localStreamingWhisperProvider = new LocalWhisperStreamingAdapter(
+      framedWhisperWorker,
+      {
+        onTelemetry: (event: {
+          providerId: string;
+          outcome: string;
+          elapsedMs: number;
+          firstOutputMs?: number;
+        }) =>
+          console.log(
+            `[VOICE:provider] id=${event.providerId} operation=stt outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
+          ),
+      },
+    );
     providerRegistry.register(localWhisperProvider);
+    providerRegistry.register(localStreamingWhisperProvider);
     providerRegistry.register(localKokoroProvider);
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
@@ -712,6 +736,10 @@ app.whenReady().then(() => {
     };
     const orchestrationEnabled = () =>
       settingsManager.get("voiceFeatureFlags").eventOrchestration === true;
+    const streamingSttEnabled = () => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      return flags.audioWorkletCapture === true && flags.streamingStt === true;
+    };
     const conversationManager = new ConversationManager({
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
       onStateChanged: (snapshot: unknown) => {
@@ -839,6 +867,62 @@ app.whenReady().then(() => {
           activeProviderSttAbort = null;
       }
     };
+    const streamingWhisperProviderId =
+      localStreamingWhisperProvider.capabilities.id;
+    const runStreamingTranscription = async (
+      traceId: string,
+      frames: InstanceType<typeof LiveVoiceFrameStream>,
+      controller: AbortController,
+    ): Promise<string> => {
+      activeProviderSttAbort?.abort("superseded");
+      activeProviderSttAbort = controller;
+      const context = providerContext(traceId);
+      let finalTranscript: string | undefined;
+      let firstPartialAtMs = 0;
+      try {
+        for await (const event of providerRegistry.startStt(
+          streamingWhisperProviderId,
+          {
+            context,
+            language: selectedProviders().preferredLanguage,
+            frames,
+          },
+          controller.signal,
+        )) {
+          if (
+            event.type !== "partial" &&
+            event.type !== "stable" &&
+            event.type !== "revision" &&
+            event.type !== "final"
+          ) {
+            continue;
+          }
+          if (!firstPartialAtMs && event.type !== "final") {
+            firstPartialAtMs = Date.now();
+            logVoiceLatency(
+              context,
+              "stt-first-partial",
+              firstPartialAtMs - context.turnStartedAtMs,
+            );
+          }
+          const transcript = event.transcript.trim();
+          notchWindow.safeSend(IPC.VOICE_STT_ENDPOINT_HINT, {
+            traceId,
+            stability: event.stability ?? (event.type === "final" ? 1 : 0.5),
+            incompletePhrase:
+              transcript.length > 0 && !/[.!?]["')\]]?$/.test(transcript),
+            revision: event.type === "revision",
+          });
+          if (event.type === "final") finalTranscript = transcript;
+        }
+        if (finalTranscript === undefined)
+          throw new Error("streaming Whisper completed without final");
+        return finalTranscript;
+      } finally {
+        if (activeProviderSttAbort === controller)
+          activeProviderSttAbort = null;
+      }
+    };
     const startupHealthContext = maintenanceContext();
     void Promise.all([
       providerRegistry.checkHealth(
@@ -848,6 +932,11 @@ app.whenReady().then(() => {
       ),
       providerRegistry.checkHealth(
         selectedProviders().localTtsId,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
+      providerRegistry.checkHealth(
+        streamingWhisperProviderId,
         startupHealthContext,
         new AbortController().signal,
       ),
@@ -1193,18 +1282,28 @@ app.whenReady().then(() => {
       }
       if (enabled) {
         const providers = selectedProviders();
-        const mode = orchestrationEnabled()
-          ? `registry:${providers.localSttId}:${providers.localTtsId}`
-          : "legacy";
+        const useRegistry = orchestrationEnabled();
+        const useStreamingStt = streamingSttEnabled();
+        const mode = `${useRegistry ? "registry" : "legacy"}:${
+          useStreamingStt ? streamingWhisperProviderId : providers.localSttId
+        }:${providers.localTtsId}`;
         if (mode === warmedVoiceMode) return;
         warmedVoiceMode = mode;
         // Pre-warm the whole voice stack so the first turn is instant-ish:
         // STT model, TTS model, then the ack phrases (needs TTS warm).
-        if (orchestrationEnabled()) {
-          void Promise.all([
-            providerRegistry.warmup(providers.localSttId),
-            providerRegistry.warmup(providers.localTtsId),
-          ]).catch((error: unknown) =>
+        if (useRegistry || useStreamingStt) {
+          const warmups: Array<Promise<void>> = [];
+          warmups.push(
+            providerRegistry.warmup(
+              useStreamingStt
+                ? streamingWhisperProviderId
+                : providers.localSttId,
+            ),
+          );
+          if (useRegistry)
+            warmups.push(providerRegistry.warmup(providers.localTtsId));
+          else warmupLocalTts();
+          void Promise.all(warmups).catch((error: unknown) =>
             console.log("[VOICE:provider] warm-up failed:", String(error)),
           );
         } else {
@@ -1380,7 +1479,6 @@ app.whenReady().then(() => {
       endpointAtMs: number,
     ): Promise<void> => {
       const receivedAtMs = Date.now();
-      beginInputTrace(traceId);
       console.log(
         `[VOICE:latency] trace=${traceId} stage=audio-received captureMs=${Math.max(0, receivedAtMs - captureStartedAtMs)} transportMs=${Math.max(0, receivedAtMs - endpointAtMs)}`,
       );
@@ -1390,20 +1488,33 @@ app.whenReady().then(() => {
       const sttStartedAtMs = Date.now();
       try {
         const text = (await transcribeProviderPcm(pcm, traceId)).trim();
-        console.log(
-          `[VOICE:latency] trace=${traceId} stage=stt-complete elapsedMs=${Date.now() - sttStartedAtMs}`,
-        );
-        console.log(`[VOICE] transcript received (${text.length} chars)`);
-        if (!text) {
-          stopVoiceOutput("empty-transcript"); // nothing heard → idle
-          return;
-        }
-        await voiceSession.handleUtterance(text);
+        await handleFinalTranscript(text, traceId, sttStartedAtMs, "batch");
       } catch (e) {
         console.log("[VOICE] transcribe/handle failed:", String(e));
         stopVoiceOutput("transcribe-failed");
       }
     };
+
+    async function handleFinalTranscript(
+      rawText: string,
+      traceId: string,
+      sttStartedAtMs: number,
+      source: "streaming" | "batch" | "batch-fallback",
+    ): Promise<void> {
+      const text = rawText.trim();
+      beginInputTrace(traceId);
+      console.log(
+        `[VOICE:latency] trace=${traceId} stage=stt-complete source=${source} elapsedMs=${Date.now() - sttStartedAtMs}`,
+      );
+      console.log(
+        `[VOICE] transcript received source=${source} chars=${text.length}`,
+      );
+      if (!text) {
+        stopVoiceOutput("empty-transcript");
+        return;
+      }
+      await voiceSession.handleUtterance(text);
+    }
 
     // Legacy full-turn payload remains the default-off compatibility path.
     ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
@@ -1440,8 +1551,8 @@ app.whenReady().then(() => {
       );
     });
 
-    // Feature-on path: bounded 20 ms frames arrive incrementally. The current
-    // batch Whisper adapter receives one bounded compatibility copy only at end.
+    // Feature-on path: bounded 20 ms frames reach streaming Whisper while a
+    // current-turn-only accumulator remains available for batch fallback.
     ipcMain.on(IPC.VOICE_AUDIO_FRAME, (_e: unknown, value: unknown) => {
       if (!settingsManager.get("voiceFeatureFlags").audioWorkletCapture) return;
       if (!value || typeof value !== "object") return;
@@ -1453,17 +1564,77 @@ app.whenReady().then(() => {
             stopVoiceOutput("capture-stream-invalid");
             return;
           }
-          stream = new CaptureFrameAccumulator(frame.traceId);
+          const accumulator = new CaptureFrameAccumulator(frame.traceId);
+          const liveFrames = streamingSttEnabled()
+            ? new LiveVoiceFrameStream({ maxFrames: 100, maxBytes: 131_072 })
+            : null;
+          const controller = liveFrames ? new AbortController() : null;
+          const streamingResult =
+            liveFrames && controller
+              ? runStreamingTranscription(
+                  frame.traceId,
+                  liveFrames,
+                  controller,
+                )
+              : null;
+          // The endpoint handler awaits this promise. Attach a rejection
+          // observer now so an early worker failure cannot become unhandled.
+          void streamingResult?.catch(() => {});
+          stream = {
+            accumulator,
+            liveFrames,
+            controller,
+            streamingResult,
+            streamingUnavailable: false,
+            ended: false,
+            cancelled: false,
+            sttStartedAtMs: Date.now(),
+            cancel(reason = "capture-cancelled") {
+              this.cancelled = true;
+              this.accumulator.cancel();
+              this.liveFrames?.fail(new Error("voice capture cancelled"));
+              this.controller?.abort(reason);
+            },
+          };
           captureStreams.set(frame.traceId, stream);
         }
-        const accepted = stream.push(frame);
-        if (!accepted && stream.stats().droppedForCapacity === 1) {
+        const accepted = stream.accumulator.push(frame);
+        if (stream.liveFrames && !stream.streamingUnavailable) {
+          const bytes = new Uint8Array(
+            frame.data.buffer,
+            frame.data.byteOffset,
+            frame.data.byteLength,
+          );
+          const streamed = stream.liveFrames.push({
+            sequence: frame.sequence,
+            timestampMs: frame.timestampMs,
+            durationMs: frame.durationMs,
+            sampleRate: frame.sampleRate,
+            channels: frame.channels,
+            encoding: "pcm_f32le",
+            data: bytes,
+          });
+          if (!streamed) {
+            stream.streamingUnavailable = true;
+            stream.liveFrames.fail(
+              new Error("streaming STT input capacity reached"),
+            );
+            stream.controller?.abort("stream-capacity");
+            console.warn(
+              `[VOICE:stt] trace=${frame.traceId} streaming input capacity reached; batch fallback armed`,
+            );
+          }
+        }
+        if (
+          !accepted &&
+          stream.accumulator.stats().droppedForCapacity === 1
+        ) {
           console.warn(
             `[VOICE:capture] trace=${frame.traceId} bounded-capacity reached`,
           );
         }
       } catch (error) {
-        stream?.cancel();
+        stream?.cancel("invalid-frame");
         captureStreams.delete(frame.traceId);
         console.warn(
           `[VOICE:capture] invalid frame trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"} category=${(error as { category?: string }).category ?? "invalid"}`,
@@ -1492,21 +1663,67 @@ app.whenReady().then(() => {
           stopVoiceOutput("capture-stream-missing");
           return;
         }
-        captureStreams.delete(end.traceId);
-        const { pcm, stats } = stream.finish();
+        if (stream.ended) return;
+        stream.ended = true;
+        stream.liveFrames?.close();
+        const stats = stream.accumulator.stats();
         console.log(
           `[VOICE:capture] trace=${end.traceId} frames=${stats.acceptedFrames} missing=${stats.missingFrames} capacityDrops=${stats.droppedForCapacity}`,
         );
-        if (!pcm.length) {
+        if (!stats.acceptedFrames) {
+          captureStreams.delete(end.traceId);
+          stream.cancel("empty-capture-stream");
           stopVoiceOutput("empty-capture-stream");
           return;
         }
-        await handleCapturedAudio(
-          pcm,
-          end.traceId,
-          end.captureStartedAtMs,
-          end.endpointAtMs,
-        );
+        if (!stream.streamingResult) {
+          captureStreams.delete(end.traceId);
+          const { pcm } = stream.accumulator.finish();
+          await handleCapturedAudio(
+            pcm,
+            end.traceId,
+            end.captureStartedAtMs,
+            end.endpointAtMs,
+          );
+          return;
+        }
+        try {
+          const resolution = await resolveStreamingSttWithBatchFallback({
+            streaming: stream.streamingResult,
+            batchFallback: async (streamingError: unknown) => {
+              if (stream.cancelled) throw streamingError;
+              console.warn(
+                `[VOICE:stt] trace=${end.traceId} streaming failed category=${
+                  (streamingError as { category?: string })?.category ?? "provider"
+                }; using bounded batch fallback`,
+              );
+              const { pcm } = stream.accumulator.finish();
+              if (!pcm.length) return "";
+              return transcribeProviderPcm(pcm, end.traceId);
+            },
+          });
+          if (stream.cancelled) return;
+          // Streaming success never assembles the compatibility PCM copy.
+          stream.accumulator.cancel();
+          await handleFinalTranscript(
+            resolution.text,
+            end.traceId,
+            stream.sttStartedAtMs,
+            resolution.source,
+          );
+        } catch (error) {
+          if (!stream.cancelled) {
+            console.warn(
+              `[VOICE:stt] trace=${end.traceId} streaming and fallback failed category=${
+                (error as { category?: string })?.category ?? "provider"
+              }`,
+            );
+            stopVoiceOutput("transcribe-failed");
+          }
+        } finally {
+          if (captureStreams.get(end.traceId) === stream)
+            captureStreams.delete(end.traceId);
+        }
       },
     );
     ipcMain.on(
@@ -1522,7 +1739,7 @@ app.whenReady().then(() => {
           cancel.reason === "user-cancel"
             ? cancel.reason
             : "user-cancel";
-        captureStreams.get(cancel.traceId)?.cancel();
+        captureStreams.get(cancel.traceId)?.cancel(reason);
         captureStreams.delete(cancel.traceId);
         console.log(
           `[VOICE:capture] trace=${cancel.traceId} cancelled reason=${reason}`,

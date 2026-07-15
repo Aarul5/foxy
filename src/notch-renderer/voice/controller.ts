@@ -274,7 +274,11 @@ export class VoiceController {
   }
 
   /** Streaming STT and optional local VAD can refine the active endpoint. */
-  updateEndpointHints(hints: AdaptiveEndpointHints): void {
+  updateEndpointHints(
+    hints: AdaptiveEndpointHints,
+    traceId?: string,
+  ): void {
+    if (traceId && traceId !== this.captureTraceId) return;
     this.activeEndpoint?.updateHints?.(hints);
   }
 
