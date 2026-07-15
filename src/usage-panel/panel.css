@@ -496,6 +496,49 @@ body {
   color: #f97316;
 }
 
+.provider-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.provider-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #2d3148;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.provider-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #2d3148;
+}
+
+.provider-profile-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.provider-profile-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.provider-message {
+  margin-top: 8px;
+  color: #a5b4fc;
+}
+
 /* ─── Card hint (settings description) ─── */
 .card-hint {
   font-size: 10px;

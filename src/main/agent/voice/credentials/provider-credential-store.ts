@@ -79,6 +79,10 @@ export class ProviderCredentialStore {
     return this.profiles.map((profile) => this.redact(profile));
   }
 
+  isEncryptionAvailable(): boolean {
+    return this.encryptor.isAvailable();
+  }
+
   getProfile(profileId: string): VoiceCredentialProfileMetadata | null {
     const safeId = validateProviderIdentifier(profileId, "profileId");
     const profile = this.profiles.find((candidate) => candidate.profileId === safeId);

@@ -53,6 +53,15 @@ export const IPC = {
   AUTOSTART_SET: "autostart:set", // renderer → main (toggle start-at-login)
   AGENT_TEST_GREETING: "agent:test-greeting", // renderer → main (debug: fire greeting)
   VOICE_RULES_OPEN: "voice:rules-open", // renderer → main (open FOXY-RULES.md in editor)
+  VOICE_PROVIDER_STATUS: "voice-provider:status",
+  VOICE_PROVIDER_SETTINGS_UPDATE: "voice-provider:settings-update",
+  VOICE_PROVIDER_SETTINGS_RESET: "voice-provider:settings-reset",
+  VOICE_PROFILE_LIST: "voice-profile:list",
+  VOICE_PROFILE_CREATE: "voice-profile:create",
+  VOICE_PROFILE_UPDATE: "voice-profile:update",
+  VOICE_PROFILE_ROTATE: "voice-profile:rotate",
+  VOICE_PROFILE_DELETE: "voice-profile:delete",
+  VOICE_PROFILE_TEST: "voice-profile:test",
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

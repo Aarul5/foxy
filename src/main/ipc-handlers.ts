@@ -11,6 +11,21 @@ import { notchWindow } from "./notch-window";
 import { usageStore } from "./usage/usage-store";
 import { agentConnectorService } from "./agent/connector-service";
 import { interactionBroker } from "./interaction";
+import { getVoiceProviderService } from "./agent/voice/voice-provider-runtime";
+
+async function safeVoiceProviderIpc<T>(operation: () => T | Promise<T>) {
+  try {
+    return { ok: true, value: await operation() };
+  } catch (error) {
+    const known = error instanceof Error &&
+      (error.name === "VoiceCredentialStoreError" ||
+        error.name === "VoiceProviderSettingsValidationError");
+    return {
+      ok: false,
+      error: known ? error.message : "Voice provider operation failed",
+    };
+  }
+}
 
 export function registerIpcHandlers(): void {
   // --- Window size info ---
@@ -40,6 +55,47 @@ export function registerIpcHandlers(): void {
   ipcMain.on(IPC.SETTINGS_SET, (_e, key: string, value: unknown) => {
     settingsManager.setFromRenderer(key, value);
   });
+
+  // --- Privileged voice provider configuration and credential profiles ---
+  ipcMain.handle(IPC.VOICE_PROVIDER_STATUS, () =>
+    safeVoiceProviderIpc(() => getVoiceProviderService().getStatus()),
+  );
+  ipcMain.handle(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, (_e, value: unknown) =>
+    safeVoiceProviderIpc(() => getVoiceProviderService().updateSettings(value)),
+  );
+  ipcMain.handle(IPC.VOICE_PROVIDER_SETTINGS_RESET, () =>
+    safeVoiceProviderIpc(() => getVoiceProviderService().resetSettings()),
+  );
+  ipcMain.handle(IPC.VOICE_PROFILE_LIST, () =>
+    safeVoiceProviderIpc(() => getVoiceProviderService().listProfiles()),
+  );
+  ipcMain.handle(IPC.VOICE_PROFILE_CREATE, (_e, value: unknown) =>
+    safeVoiceProviderIpc(() => getVoiceProviderService().createProfile(value as never)),
+  );
+  ipcMain.handle(
+    IPC.VOICE_PROFILE_UPDATE,
+    (_e, profileId: unknown, value: unknown) =>
+      safeVoiceProviderIpc(() =>
+        getVoiceProviderService().updateProfile(profileId as string, value as never),
+      ),
+  );
+  ipcMain.handle(
+    IPC.VOICE_PROFILE_ROTATE,
+    (_e, profileId: unknown, credential: unknown) =>
+      safeVoiceProviderIpc(() =>
+        getVoiceProviderService().rotateCredential(profileId as string, credential),
+      ),
+  );
+  ipcMain.handle(IPC.VOICE_PROFILE_DELETE, (_e, profileId: unknown) =>
+    safeVoiceProviderIpc(() =>
+      getVoiceProviderService().deleteProfile(profileId as string),
+    ),
+  );
+  ipcMain.handle(IPC.VOICE_PROFILE_TEST, (_e, profileId: unknown) =>
+    safeVoiceProviderIpc(() =>
+      getVoiceProviderService().testProfile(profileId as string),
+    ),
+  );
 
   // --- Hooks ---
   ipcMain.handle(IPC.HOOK_INSTALL, (_e, providerId?: string) => {

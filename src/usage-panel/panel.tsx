@@ -574,6 +574,55 @@ const KOKORO_VOICES = [
   { id: "bm_george", label: "George — British male" },
 ];
 
+type ProviderPreference = "local" | "cloud" | "auto";
+
+interface VoiceProviderSettingsView {
+  sttPreference: ProviderPreference;
+  ttsPreference: ProviderPreference;
+  localSttId: string;
+  localTtsId: string;
+  cloudSttProfileId?: string;
+  cloudTtsProfileId?: string;
+  allowCloudMicrophoneAudio: boolean;
+  allowCloudAssistantText: boolean;
+  allowAutomaticLocalFallback: boolean;
+  allowAutomaticCloudFallback: boolean;
+  preferredLanguage: string;
+  preferredVoiceByProvider: Record<string, string>;
+}
+
+interface VoiceProfileView {
+  profileId: string;
+  providerId: string;
+  kinds: Array<"stt" | "tts">;
+  label: string;
+  endpoint?: string;
+  region?: string;
+  configured: true;
+  credentialRevision: number;
+  validationStatus: "untested" | "valid" | "invalid";
+  validationReason?: string;
+}
+
+interface VoiceProviderStatusView {
+  settings: VoiceProviderSettingsView;
+  profiles: VoiceProfileView[];
+  encryptionAvailable: boolean;
+  active: Array<{
+    kind: "stt" | "tts";
+    providerId: string;
+    locality: "local" | "cloud";
+    degraded: boolean;
+    reason?: string;
+  }>;
+}
+
+interface ProviderIpcResult<T> {
+  ok: boolean;
+  value?: T;
+  error?: string;
+}
+
 function VoiceTab() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [ttsVoice, setTtsVoice] = useState("af_bella");
@@ -581,6 +630,31 @@ function VoiceTab() {
   const [wakeEnabled, setWakeEnabled] = useState(false);
   const [greetEnabled, setGreetEnabled] = useState(true);
   const [autoStart, setAutoStart] = useState(false);
+  const [providerStatus, setProviderStatus] =
+    useState<VoiceProviderStatusView | null>(null);
+  const [providerBusy, setProviderBusy] = useState<string | null>(null);
+  const [providerMessage, setProviderMessage] = useState<string | null>(null);
+  const [profileProviderId, setProfileProviderId] = useState("");
+  const [profileLabel, setProfileLabel] = useState("");
+  const [profileCredential, setProfileCredential] = useState("");
+  const [profileEndpoint, setProfileEndpoint] = useState("");
+  const [profileRegion, setProfileRegion] = useState("");
+  const [profileKinds, setProfileKinds] = useState<Array<"stt" | "tts">>([
+    "stt",
+    "tts",
+  ]);
+  const [rotateProfileId, setRotateProfileId] = useState("");
+  const [rotatedCredential, setRotatedCredential] = useState("");
+
+  const loadProviderStatus = useCallback(async () => {
+    const result: ProviderIpcResult<VoiceProviderStatusView> =
+      await window.foxy.voiceProviderStatus();
+    if (result.ok && result.value) {
+      setProviderStatus(result.value);
+    } else {
+      setProviderMessage(result.error || "Unable to load voice provider status");
+    }
+  }, []);
 
   useEffect(() => {
     window.foxy?.getSettings().then((s: any) => {
@@ -593,11 +667,105 @@ function VoiceTab() {
     window.foxy
       ?.autostartGet?.()
       .then((r: { enabled: boolean }) => setAutoStart(!!r?.enabled));
-  }, []);
+    void loadProviderStatus();
+  }, [loadProviderStatus]);
 
   const toggleVoice = (next: boolean) => {
     setVoiceEnabled(next);
     window.foxy.voiceSetEnabled(next);
+  };
+
+  const saveProviderSettings = async (next: VoiceProviderSettingsView) => {
+    setProviderBusy("settings");
+    setProviderMessage(null);
+    const result: ProviderIpcResult<VoiceProviderSettingsView> =
+      await window.foxy.voiceProviderUpdateSettings(next);
+    setProviderBusy(null);
+    if (!result.ok) {
+      setProviderMessage(result.error || "Provider settings were rejected");
+      return;
+    }
+    await loadProviderStatus();
+    setProviderMessage("Voice provider policy saved.");
+  };
+
+  const setProviderField = <K extends keyof VoiceProviderSettingsView>(
+    field: K,
+    value: VoiceProviderSettingsView[K],
+  ) => {
+    if (!providerStatus) return;
+    void saveProviderSettings({ ...providerStatus.settings, [field]: value });
+  };
+
+  const createProfile = async () => {
+    setProviderBusy("create");
+    setProviderMessage(null);
+    const result: ProviderIpcResult<VoiceProfileView> =
+      await window.foxy.voiceProfileCreate({
+        providerId: profileProviderId,
+        label: profileLabel,
+        kinds: profileKinds,
+        credential: profileCredential,
+        endpoint: profileEndpoint || undefined,
+        region: profileRegion || undefined,
+      });
+    setProfileCredential("");
+    setProviderBusy(null);
+    if (!result.ok) {
+      setProviderMessage(result.error || "Credential profile was rejected");
+      return;
+    }
+    setProfileProviderId("");
+    setProfileLabel("");
+    setProfileEndpoint("");
+    setProfileRegion("");
+    await loadProviderStatus();
+    setProviderMessage("Encrypted credential profile created.");
+  };
+
+  const testProfile = async (profileId: string) => {
+    setProviderBusy(`test:${profileId}`);
+    const result: ProviderIpcResult<{ ok: boolean; error?: string }> =
+      await window.foxy.voiceProfileTest(profileId);
+    setProviderBusy(null);
+    await loadProviderStatus();
+    setProviderMessage(
+      result.ok && result.value?.ok
+        ? "Credential profile validated."
+        : result.value?.error || result.error || "Credential validation failed.",
+    );
+  };
+
+  const deleteProfile = async (profileId: string) => {
+    setProviderBusy(`delete:${profileId}`);
+    const result: ProviderIpcResult<boolean> =
+      await window.foxy.voiceProfileDelete(profileId);
+    setProviderBusy(null);
+    if (!result.ok) {
+      setProviderMessage(result.error || "Profile deletion failed");
+      return;
+    }
+    if (rotateProfileId === profileId) setRotateProfileId("");
+    await loadProviderStatus();
+    setProviderMessage("Profile deleted; affected cloud legs returned to local.");
+  };
+
+  const rotateCredential = async () => {
+    if (!rotateProfileId) return;
+    setProviderBusy("rotate");
+    const result: ProviderIpcResult<VoiceProfileView> =
+      await window.foxy.voiceProfileRotate(
+        rotateProfileId,
+        rotatedCredential,
+      );
+    setRotatedCredential("");
+    setProviderBusy(null);
+    if (!result.ok) {
+      setProviderMessage(result.error || "Credential rotation failed");
+      return;
+    }
+    await loadProviderStatus();
+    setProviderMessage("Credential rotated; validate it before cloud use.");
   };
 
   return (
@@ -725,6 +893,301 @@ function VoiceTab() {
           Natural local voice (Kokoro), generated on-device. Runs offline — no
           key or server needed.
         </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Hybrid voice providers</div>
+        {!providerStatus ? (
+          <div className="card-hint">Loading local and cloud provider policy…</div>
+        ) : (
+          <>
+            <div className="provider-status-grid">
+              {providerStatus.active.map((leg) => (
+                <div className="provider-status" key={leg.kind}>
+                  <strong>{leg.kind.toUpperCase()}</strong>
+                  <span>{leg.providerId}</span>
+                  <span className={`conn-pill ${leg.degraded ? "off" : "ok"}`}>
+                    {leg.locality}{leg.degraded ? " · degraded" : ""}
+                  </span>
+                  {leg.reason && <span className="card-hint">{leg.reason}</span>}
+                </div>
+              ))}
+            </div>
+            <label className="setting-row">
+              Speech recognition
+              <select
+                value={providerStatus.settings.sttPreference}
+                disabled={providerBusy === "settings"}
+                onChange={(e) =>
+                  setProviderField(
+                    "sttPreference",
+                    e.target.value as ProviderPreference,
+                  )
+                }
+              >
+                <option value="local">Local</option>
+                <option value="cloud">Cloud</option>
+                <option value="auto">Automatic</option>
+              </select>
+            </label>
+            <label className="setting-row">
+              Speech synthesis
+              <select
+                value={providerStatus.settings.ttsPreference}
+                disabled={providerBusy === "settings"}
+                onChange={(e) =>
+                  setProviderField(
+                    "ttsPreference",
+                    e.target.value as ProviderPreference,
+                  )
+                }
+              >
+                <option value="local">Local</option>
+                <option value="cloud">Cloud</option>
+                <option value="auto">Automatic</option>
+              </select>
+            </label>
+            <label className="setting-row">
+              Cloud STT profile
+              <select
+                value={providerStatus.settings.cloudSttProfileId || ""}
+                onChange={(e) =>
+                  setProviderField(
+                    "cloudSttProfileId",
+                    e.target.value || undefined,
+                  )
+                }
+              >
+                <option value="">None</option>
+                {providerStatus.profiles
+                  .filter((profile) => profile.kinds.includes("stt"))
+                  .map((profile) => (
+                    <option key={profile.profileId} value={profile.profileId}>
+                      {profile.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="setting-row">
+              Cloud TTS profile
+              <select
+                value={providerStatus.settings.cloudTtsProfileId || ""}
+                onChange={(e) =>
+                  setProviderField(
+                    "cloudTtsProfileId",
+                    e.target.value || undefined,
+                  )
+                }
+              >
+                <option value="">None</option>
+                {providerStatus.profiles
+                  .filter((profile) => profile.kinds.includes("tts"))
+                  .map((profile) => (
+                    <option key={profile.profileId} value={profile.profileId}>
+                      {profile.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={providerStatus.settings.allowCloudMicrophoneAudio}
+                onChange={(e) =>
+                  setProviderField("allowCloudMicrophoneAudio", e.target.checked)
+                }
+              />
+              Allow microphone speech to the selected cloud STT provider
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={providerStatus.settings.allowCloudAssistantText}
+                onChange={(e) =>
+                  setProviderField("allowCloudAssistantText", e.target.checked)
+                }
+              />
+              Allow speakable assistant text to the selected cloud TTS provider
+            </label>
+            <label className="setting-row">
+              Language
+              <input
+                className="text-input"
+                value={providerStatus.settings.preferredLanguage}
+                onChange={(e) =>
+                  setProviderStatus({
+                    ...providerStatus,
+                    settings: {
+                      ...providerStatus.settings,
+                      preferredLanguage: e.target.value,
+                    },
+                  })
+                }
+                onBlur={() => void saveProviderSettings(providerStatus.settings)}
+              />
+            </label>
+            <div className="card-hint">
+              Local/local remains the default. Automatic selection never bypasses
+              either cloud consent. Cloud fallback is disabled by default.
+            </div>
+            <button
+              className="btn-secondary"
+              disabled={providerBusy === "settings"}
+              onClick={async () => {
+                setProviderBusy("settings");
+                const result: ProviderIpcResult<VoiceProviderSettingsView> =
+                  await window.foxy.voiceProviderResetSettings();
+                setProviderBusy(null);
+                await loadProviderStatus();
+                setProviderMessage(
+                  result.ok
+                    ? "Voice providers reset to local/local; cloud consent is off."
+                    : result.error || "Reset failed",
+                );
+              }}
+            >
+              Reset provider policy
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-title">Encrypted cloud profiles</div>
+        <div className="card-hint">
+          Secrets use Windows OS encryption and are never readable from this UI.
+          {providerStatus && !providerStatus.encryptionAvailable
+            ? " OS encryption is currently unavailable, so profile writes are disabled."
+            : ""}
+        </div>
+        {providerStatus?.profiles.map((profile) => (
+          <div className="provider-profile" key={profile.profileId}>
+            <div>
+              <strong>{profile.label}</strong>
+              <div className="card-hint">
+                {profile.providerId} · {profile.kinds.join(" + ").toUpperCase()} · {profile.validationStatus}
+                {profile.region ? ` · ${profile.region}` : ""}
+              </div>
+            </div>
+            <div className="provider-profile-actions">
+              <button
+                className="btn-secondary"
+                disabled={providerBusy === `test:${profile.profileId}`}
+                onClick={() => void testProfile(profile.profileId)}
+              >
+                Test
+              </button>
+              <button
+                className="btn-secondary"
+                disabled={providerBusy === `delete:${profile.profileId}`}
+                onClick={() => void deleteProfile(profile.profileId)}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="provider-profile-form">
+          <input
+            className="text-input"
+            value={profileProviderId}
+            placeholder="Provider ID"
+            onChange={(e) => setProfileProviderId(e.target.value)}
+          />
+          <input
+            className="text-input"
+            value={profileLabel}
+            placeholder="Profile label"
+            onChange={(e) => setProfileLabel(e.target.value)}
+          />
+          <input
+            className="text-input"
+            type="password"
+            autoComplete="off"
+            value={profileCredential}
+            placeholder="API key or credential"
+            onChange={(e) => setProfileCredential(e.target.value)}
+          />
+          <input
+            className="text-input"
+            value={profileEndpoint}
+            placeholder="HTTPS endpoint (optional)"
+            onChange={(e) => setProfileEndpoint(e.target.value)}
+          />
+          <input
+            className="text-input"
+            value={profileRegion}
+            placeholder="Region (optional)"
+            onChange={(e) => setProfileRegion(e.target.value)}
+          />
+          <div className="setting-row">
+            {(["stt", "tts"] as const).map((kind) => (
+              <label key={kind}>
+                <input
+                  type="checkbox"
+                  checked={profileKinds.includes(kind)}
+                  onChange={(e) =>
+                    setProfileKinds((current) =>
+                      e.target.checked
+                        ? [...new Set([...current, kind])]
+                        : current.filter((item) => item !== kind),
+                    )
+                  }
+                />
+                {kind.toUpperCase()}
+              </label>
+            ))}
+          </div>
+          <button
+            className="btn-apply"
+            disabled={
+              providerBusy === "create" ||
+              !providerStatus?.encryptionAvailable ||
+              !profileProviderId ||
+              !profileLabel ||
+              !profileCredential ||
+              profileKinds.length === 0
+            }
+            onClick={() => void createProfile()}
+          >
+            Create encrypted profile
+          </button>
+        </div>
+        {providerStatus && providerStatus.profiles.length > 0 && (
+          <div className="provider-profile-form">
+            <select
+              value={rotateProfileId}
+              onChange={(e) => setRotateProfileId(e.target.value)}
+            >
+              <option value="">Select profile to rotate</option>
+              {providerStatus.profiles.map((profile) => (
+                <option key={profile.profileId} value={profile.profileId}>
+                  {profile.label}
+                </option>
+              ))}
+            </select>
+            <input
+              className="text-input"
+              type="password"
+              autoComplete="off"
+              value={rotatedCredential}
+              placeholder="Replacement credential"
+              onChange={(e) => setRotatedCredential(e.target.value)}
+            />
+            <button
+              className="btn-secondary"
+              disabled={
+                providerBusy === "rotate" ||
+                !rotateProfileId ||
+                !rotatedCredential
+              }
+              onClick={() => void rotateCredential()}
+            >
+              Rotate credential
+            </button>
+          </div>
+        )}
+        {providerMessage && <div className="card-hint provider-message">{providerMessage}</div>}
       </div>
 
       <div className="card">

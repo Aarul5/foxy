@@ -215,4 +215,23 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled),
   testGreeting: () => ipcRenderer.invoke(IPC.AGENT_TEST_GREETING),
   voiceRulesOpen: () => ipcRenderer.invoke(IPC.VOICE_RULES_OPEN),
+  // Provider setup is deliberately separate from generic settings. These
+  // privileged calls return redacted metadata only; no credential read API is
+  // exposed to the renderer.
+  voiceProviderStatus: () => ipcRenderer.invoke(IPC.VOICE_PROVIDER_STATUS),
+  voiceProviderUpdateSettings: (settings: unknown) =>
+    ipcRenderer.invoke(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, settings),
+  voiceProviderResetSettings: () =>
+    ipcRenderer.invoke(IPC.VOICE_PROVIDER_SETTINGS_RESET),
+  voiceProfileList: () => ipcRenderer.invoke(IPC.VOICE_PROFILE_LIST),
+  voiceProfileCreate: (profile: unknown) =>
+    ipcRenderer.invoke(IPC.VOICE_PROFILE_CREATE, profile),
+  voiceProfileUpdate: (profileId: string, update: unknown) =>
+    ipcRenderer.invoke(IPC.VOICE_PROFILE_UPDATE, profileId, update),
+  voiceProfileRotate: (profileId: string, credential: string) =>
+    ipcRenderer.invoke(IPC.VOICE_PROFILE_ROTATE, profileId, credential),
+  voiceProfileDelete: (profileId: string) =>
+    ipcRenderer.invoke(IPC.VOICE_PROFILE_DELETE, profileId),
+  voiceProfileTest: (profileId: string) =>
+    ipcRenderer.invoke(IPC.VOICE_PROFILE_TEST, profileId),
 });

@@ -1,5 +1,51 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 1D: privileged provider IPC and setup UI
+
+### Done
+
+- Added a main-process `VoiceProviderService` that is the privileged boundary
+  for redacted provider status, provider-policy updates, profile lifecycle,
+  credential rotation/testing, and future provider-worker credential
+  resolution.
+- Added dedicated IPC handlers and narrow preload methods for provider status,
+  settings reset/update, and profile list/create/update/rotate/delete/test.
+  There is deliberately no renderer credential read-back method; IPC errors are
+  normalized without response bodies, submitted values, or unknown exceptions.
+- Enforced profile/leg compatibility and required a selected profile plus the
+  matching data-flow consent before an explicit cloud preference can be saved.
+  `auto` remains consent-bound and local/local remains the reset/default.
+- Wired profile deletion to clear matching profile references, restore affected
+  legs to local, revoke the affected cloud consent, clear cached credentials,
+  and notify future active-selection consumers.
+- Added a Voice-tab setup surface showing active leg, locality, degraded reason,
+  encryption availability, independent STT/TTS preference, independent cloud
+  disclosures, profile selection, language, local reset, and redacted profile
+  status. Profile secrets can be created or rotated but are immediately cleared
+  from component state and never displayed.
+- Added current local provider capability/status descriptors without warming
+  models or changing the legacy runtime path.
+
+### Verification
+
+- Focused provider-service suite: 30 assertions pass for local defaults,
+  consent/profile enforcement, redaction, validator isolation, rotation,
+  deletion invalidation, fallback to local, and preload/IPC non-disclosure.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 26 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- Local provider adapters and live health checks begin in Phase 3. Until then,
+  the setup UI labels current local capabilities as legacy/degraded instead of
+  claiming an adapter contract check occurred.
+- No cloud vendor adapter is installed yet, so profile testing reports that no
+  installed validator is available. This avoids a fake network success or an
+  unapproved outbound request.
+- No profile activates a network leg in this checkpoint; provider selection and
+  runtime fallback remain later gated phases.
+
 ## 2026-07-16 — Voice Agent Phase 1C: encrypted credential profiles
 
 ### Done
