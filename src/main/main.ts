@@ -949,7 +949,7 @@ app.whenReady().then(() => {
         unregisterVoice = interactionBroker.registerChannel(voiceSession);
         // Pre-warm the whole voice stack so the first turn is instant-ish:
         // STT model, TTS model, then the ack phrases (needs TTS warm).
-        nativeWhisper.warmup();
+        void nativeWhisper.warmup().catch(() => {});
         warmupLocalTts();
         refreshAckCache();
       } else if (!enabled && interactionBroker.hasChannel("voice")) {

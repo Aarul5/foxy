@@ -29,7 +29,10 @@ export interface NativeWhisperOpts {
 export class NativeWhisper {
   private child: ChildProcess | null = null;
   private ready: Promise<void> | null = null;
-  private queue: Array<(line: string) => void> = [];
+  private queue: Array<{
+    resolve: (line: string) => void;
+    reject: (error: Error) => void;
+  }> = [];
   private buf = "";
 
   constructor(private readonly opts: NativeWhisperOpts) {}
@@ -71,8 +74,8 @@ export class NativeWhisper {
             resolve();
             continue;
           }
-          const cb = this.queue.shift();
-          if (cb) cb(line);
+          const request = this.queue.shift();
+          if (request) request.resolve(line);
         }
       });
       child.stderr?.on("data", (d: Buffer) => {
@@ -82,17 +85,23 @@ export class NativeWhisper {
       });
       child.on("error", (e) => {
         log("spawn error:", e);
+        this.rejectPending(new Error("whisper worker error", { cause: e }));
         if (!started) reject(describeWhisperSpawnFailure(py, e));
       });
       child.on("close", (code) => {
         log("worker exited", code);
+        this.rejectPending(new Error(`whisper worker exited (${code ?? "unknown"})`));
         this.child = null;
         this.ready = null;
         if (!started)
           reject(describeWhisperExitFailure(code, startupStderr));
       });
     });
-    return this.ready;
+    const ready = this.ready;
+    void ready.catch(() => {
+      if (this.ready === ready) this.ready = null;
+    });
+    return ready;
   }
 
   /** Transcribe 16kHz mono float32 PCM → text (may be empty). */
@@ -107,32 +116,48 @@ export class NativeWhisper {
       tmp,
       Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength),
     );
-    const line = await new Promise<string>((resolve) => {
-      this.queue.push(resolve);
-      this.child!.stdin!.write(tmp + "\n");
-    });
     try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* best effort */
+      const line = await new Promise<string>((resolve, reject) => {
+        this.queue.push({ resolve, reject });
+        try {
+          this.child!.stdin!.write(tmp + "\n");
+        } catch (error) {
+          this.queue.pop();
+          reject(new Error("failed to write to whisper worker", { cause: error }));
+        }
+      });
+      if (line.startsWith("OK\t")) return line.slice(3);
+      if (line === "OK") return "";
+      throw new Error(line.replace(/^ERR\t?/, ""));
+    } finally {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* best effort */
+      }
     }
-    if (line.startsWith("OK\t")) return line.slice(3);
-    if (line === "OK") return "";
-    throw new Error(line.replace(/^ERR\t?/, ""));
   }
 
   /** Pre-spawn the worker and force the model load with 0.3s of silence, so
    *  the first real utterance doesn't pay the ~6-8s cold start. Idempotent. */
-  warmup(): void {
-    this.transcribe(new Float32Array(4800)).then(
-      (t) => log("warm (silence →", JSON.stringify(t), ")"),
-      (e) => log("warmup failed:", String(e)),
-    );
+  async warmup(): Promise<void> {
+    try {
+      const transcript = await this.transcribe(new Float32Array(4800));
+      log("warm (silence →", JSON.stringify(transcript), ")");
+    } catch (error) {
+      log("warmup failed:", String(error));
+      throw error;
+    }
   }
 
   dispose(): void {
+    this.rejectPending(new Error("whisper worker disposed"));
     this.child?.kill();
     this.child = null;
     this.ready = null;
+  }
+
+  private rejectPending(error: Error): void {
+    for (const request of this.queue.splice(0)) request.reject(error);
   }
 }

@@ -1,5 +1,49 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 3A: local provider adapters
+
+### Done
+
+- Added the batch `LocalWhisperBatchAdapter` with stable capabilities, 16 kHz
+  mono PCM normalization, ordered frame validation, a single normalized final,
+  numeric input usage, privacy-safe telemetry, and typed local-model failures.
+- Made Whisper cancellation effective while input is arriving and while the
+  current non-preemptible Python transcription is running. The adapter returns
+  cancellation immediately and generation owners can discard the late result.
+- Moved Whisper warm-up, restart, health, and disposal behind the adapter
+  lifecycle. Hardened the existing worker so process errors, exits, write
+  failures, and disposal reject all pending requests instead of hanging them,
+  and temporary PCM files are removed in a `finally` block.
+- Added the `LocalKokoroAdapter` over both current batch and sentence-streaming
+  APIs. It preserves voice/speed and WAV bytes while emitting ordered normalized
+  frames, one final marker, aggregate output usage, typed failures, and prompt
+  abort propagation to the underlying stream.
+- Split browser/Windows speech synthesis into a dedicated degraded adapter.
+  Its capabilities explicitly report no frame observability, no cancellation
+  acknowledgement, and no full-duplex eligibility; the existing renderer TTS
+  class now delegates fallback commands to it while retaining WAV playback.
+
+### Verification
+
+- Local-provider adapter suite: 35 assertions pass for stable capabilities,
+  PCM aggregation, final transcript normalization, warm-up idempotency, input
+  and inference cancellation, WAV order/identity/finalization, aggregate usage,
+  batch compatibility, stream abort, system fallback, and privacy-safe metrics.
+- TypeScript: main and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 32 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- The adapters are exported but not selected by `main.ts` yet. Phase 3B adds a
+  supervised registry, circuit state, startup health, and feature-flagged lookup
+  as one independently testable selection checkpoint.
+- Whisper remains batch-only and its Python request itself is not preemptible;
+  Phase 5 introduces a truly streaming worker protocol. This phase guarantees
+  immediate caller cancellation and safe late-result dropping.
+- Physical microphone, speaker, and packaged-model smoke tests remain manual
+  hardware gates; deterministic tests cover the adapter boundaries here.
+
 ## 2026-07-16 — Voice Agent Phase 2B: ConversationManager compatibility facade
 
 ### Done

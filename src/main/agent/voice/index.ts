@@ -6,3 +6,5 @@ export type { VoiceReply, VoiceBrainOpts, VoiceArgsOpts } from "./brain";
 export { routeUtterance } from "./router";
 export type { RouterCtx, RouterDecision } from "./router";
 export { ConversationManager, ManagedVoiceSession } from "./orchestration";
+export * from "./providers/stt/local-whisper-batch";
+export * from "./providers/tts/local-kokoro-adapter";
