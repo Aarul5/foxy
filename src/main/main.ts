@@ -38,6 +38,9 @@ import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
 import { VoiceTurnTracker } from "./agent/voice/turn-context";
 import { resolveWhisperWorkerPath } from "./agent/voice/whisper/worker-path";
 import type {
+  VoiceCaptureFramePayload,
+  VoiceCaptureStreamCancelPayload,
+  VoiceCaptureStreamEndPayload,
   VoicePlaybackEventPayload,
   VoiceTurnContext,
 } from "../shared/voice-orchestration";
@@ -410,6 +413,7 @@ app.whenReady().then(() => {
     const { buildVoiceMcpConfig } = require("./agent/voice/foxy-mcp/config");
     const {
       ConversationManager,
+      CaptureFrameAccumulator,
       LocalKokoroAdapter,
       LocalWhisperBatchAdapter,
       ManagedVoiceSession,
@@ -666,6 +670,7 @@ app.whenReady().then(() => {
     // Monotonic turn id shared by streamed turns AND one-shot speech, so the
     // renderer queue can always tell "newer turn" from "stale chunk".
     const turnTracker = new VoiceTurnTracker();
+    const captureStreams = new Map<string, any>();
     let pendingInputTraceId: string | undefined;
     let activeVoiceContext: VoiceTurnContext | undefined;
     let activeProviderSttAbort: AbortController | null = null;
@@ -691,6 +696,8 @@ app.whenReady().then(() => {
         `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
       );
     const stopVoiceOutput = (reason: string) => {
+      for (const stream of captureStreams.values()) stream.cancel();
+      captureStreams.clear();
       activeProviderSttAbort?.abort(reason);
       activeProviderSttAbort = null;
       activeProviderTtsAbort?.abort(reason);
@@ -1362,30 +1369,17 @@ app.whenReady().then(() => {
               Math.floor((data as ArrayBufferView).byteLength / 4),
             )
           : new Float32Array(data as ArrayBuffer);
+    const isCaptureTraceId = (value: unknown): value is string =>
+      typeof value === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9-]{7,127}$/.test(value);
 
-    // Renderer captured audio → transcribe natively → route through the brain.
-    ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
-      const envelope =
-        data && typeof data === "object" && "pcm" in data
-          ? (data as {
-              pcm: unknown;
-              traceId?: unknown;
-              captureStartedAtMs?: unknown;
-              endpointAtMs?: unknown;
-            })
-          : null;
-      const pcm = toF32(envelope?.pcm ?? data);
-      const traceId =
-        typeof envelope?.traceId === "string" ? envelope.traceId : randomUUID();
+    const handleCapturedAudio = async (
+      pcm: Float32Array,
+      traceId: string,
+      captureStartedAtMs: number,
+      endpointAtMs: number,
+    ): Promise<void> => {
       const receivedAtMs = Date.now();
-      const captureStartedAtMs =
-        typeof envelope?.captureStartedAtMs === "number"
-          ? envelope.captureStartedAtMs
-          : receivedAtMs;
-      const endpointAtMs =
-        typeof envelope?.endpointAtMs === "number"
-          ? envelope.endpointAtMs
-          : receivedAtMs;
       beginInputTrace(traceId);
       console.log(
         `[VOICE:latency] trace=${traceId} stage=audio-received captureMs=${Math.max(0, receivedAtMs - captureStartedAtMs)} transportMs=${Math.max(0, receivedAtMs - endpointAtMs)}`,
@@ -1409,7 +1403,132 @@ app.whenReady().then(() => {
         console.log("[VOICE] transcribe/handle failed:", String(e));
         stopVoiceOutput("transcribe-failed");
       }
+    };
+
+    // Legacy full-turn payload remains the default-off compatibility path.
+    ipcMain.on(IPC.VOICE_AUDIO, async (_e: unknown, data: unknown) => {
+      const envelope =
+        data && typeof data === "object" && "pcm" in data
+          ? (data as {
+              pcm: unknown;
+              traceId?: unknown;
+              captureStartedAtMs?: unknown;
+              endpointAtMs?: unknown;
+            })
+          : null;
+      const pcm = toF32(envelope?.pcm ?? data);
+      if (pcm.length > 240_000) {
+        stopVoiceOutput("capture-too-large");
+        return;
+      }
+      const traceId =
+        isCaptureTraceId(envelope?.traceId) ? envelope.traceId : randomUUID();
+      const receivedAtMs = Date.now();
+      const captureStartedAtMs =
+        typeof envelope?.captureStartedAtMs === "number"
+          ? envelope.captureStartedAtMs
+          : receivedAtMs;
+      const endpointAtMs =
+        typeof envelope?.endpointAtMs === "number"
+          ? envelope.endpointAtMs
+          : receivedAtMs;
+      await handleCapturedAudio(
+        pcm,
+        traceId,
+        captureStartedAtMs,
+        endpointAtMs,
+      );
     });
+
+    // Feature-on path: bounded 20 ms frames arrive incrementally. The current
+    // batch Whisper adapter receives one bounded compatibility copy only at end.
+    ipcMain.on(IPC.VOICE_AUDIO_FRAME, (_e: unknown, value: unknown) => {
+      if (!settingsManager.get("voiceFeatureFlags").audioWorkletCapture) return;
+      if (!value || typeof value !== "object") return;
+      const frame = value as VoiceCaptureFramePayload;
+      let stream = captureStreams.get(frame.traceId);
+      try {
+        if (!stream) {
+          if (frame.sequence !== 0 || captureStreams.size >= 2) {
+            stopVoiceOutput("capture-stream-invalid");
+            return;
+          }
+          stream = new CaptureFrameAccumulator(frame.traceId);
+          captureStreams.set(frame.traceId, stream);
+        }
+        const accepted = stream.push(frame);
+        if (!accepted && stream.stats().droppedForCapacity === 1) {
+          console.warn(
+            `[VOICE:capture] trace=${frame.traceId} bounded-capacity reached`,
+          );
+        }
+      } catch (error) {
+        stream?.cancel();
+        captureStreams.delete(frame.traceId);
+        console.warn(
+          `[VOICE:capture] invalid frame trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"} category=${(error as { category?: string }).category ?? "invalid"}`,
+        );
+        stopVoiceOutput("capture-stream-invalid");
+      }
+    });
+    ipcMain.on(
+      IPC.VOICE_AUDIO_STREAM_END,
+      async (_e: unknown, value: unknown) => {
+        if (!settingsManager.get("voiceFeatureFlags").audioWorkletCapture) return;
+        if (!value || typeof value !== "object") return;
+        const end = value as VoiceCaptureStreamEndPayload;
+        const stream =
+          typeof end.traceId === "string"
+            ? captureStreams.get(end.traceId)
+            : undefined;
+        if (
+          !stream ||
+          typeof end.captureStartedAtMs !== "number" ||
+          !Number.isFinite(end.captureStartedAtMs) ||
+          typeof end.endpointAtMs !== "number" ||
+          !Number.isFinite(end.endpointAtMs) ||
+          end.endpointAtMs < end.captureStartedAtMs
+        ) {
+          stopVoiceOutput("capture-stream-missing");
+          return;
+        }
+        captureStreams.delete(end.traceId);
+        const { pcm, stats } = stream.finish();
+        console.log(
+          `[VOICE:capture] trace=${end.traceId} frames=${stats.acceptedFrames} missing=${stats.missingFrames} capacityDrops=${stats.droppedForCapacity}`,
+        );
+        if (!pcm.length) {
+          stopVoiceOutput("empty-capture-stream");
+          return;
+        }
+        await handleCapturedAudio(
+          pcm,
+          end.traceId,
+          end.captureStartedAtMs,
+          end.endpointAtMs,
+        );
+      },
+    );
+    ipcMain.on(
+      IPC.VOICE_AUDIO_STREAM_CANCEL,
+      (_e: unknown, value: unknown) => {
+        if (!value || typeof value !== "object") return;
+        const cancel = value as VoiceCaptureStreamCancelPayload;
+        if (!isCaptureTraceId(cancel.traceId)) return;
+        const reason =
+          cancel.reason === "no-speech" ||
+          cancel.reason === "capture-failed" ||
+          cancel.reason === "capture-unavailable" ||
+          cancel.reason === "user-cancel"
+            ? cancel.reason
+            : "user-cancel";
+        captureStreams.get(cancel.traceId)?.cancel();
+        captureStreams.delete(cancel.traceId);
+        console.log(
+          `[VOICE:capture] trace=${cancel.traceId} cancelled reason=${reason}`,
+        );
+      },
+    );
 
     // Wake word / barge-in: a gated ~2s window from the always-on listener,
     // tagged with what the renderer was doing. Idle → wake semantics; during

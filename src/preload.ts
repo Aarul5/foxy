@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer } from "electron";
 import { IPC } from "./shared/ipc-channels";
 import type {
   VoiceCapturePayload,
+  VoiceCaptureFramePayload,
+  VoiceCaptureStreamCancelPayload,
+  VoiceCaptureStreamEndPayload,
   VoicePlaybackEventPayload,
   VoiceStateSnapshot,
 } from "./shared/voice-orchestration";
@@ -163,6 +166,12 @@ contextBridge.exposeInMainWorld("foxy", {
       ...payload,
       pcm: payload.pcm.buffer,
     }),
+  voiceAudioFrame: (payload: VoiceCaptureFramePayload) =>
+    ipcRenderer.send(IPC.VOICE_AUDIO_FRAME, payload),
+  voiceAudioStreamEnd: (payload: VoiceCaptureStreamEndPayload) =>
+    ipcRenderer.send(IPC.VOICE_AUDIO_STREAM_END, payload),
+  voiceAudioStreamCancel: (payload: VoiceCaptureStreamCancelPayload) =>
+    ipcRenderer.send(IPC.VOICE_AUDIO_STREAM_CANCEL, payload),
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voicePlaybackEvent: (event: VoicePlaybackEventPayload) =>
     ipcRenderer.send(IPC.VOICE_PLAYBACK_EVENT, event),

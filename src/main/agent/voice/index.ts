@@ -9,3 +9,4 @@ export { ConversationManager, ManagedVoiceSession } from "./orchestration";
 export * from "./providers/stt/local-whisper-batch";
 export * from "./providers/tts/local-kokoro-adapter";
 export * from "./providers/provider-registry";
+export * from "./audio/frame-accumulator";

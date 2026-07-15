@@ -149,6 +149,7 @@ function MascotApp() {
   const [wakeListening, setWakeListening] = useState(false);
   const voiceStateRef = useRef<VoiceState>("idle");
   const orchestrationEnabledRef = useRef(false);
+  const audioWorkletCaptureRef = useRef(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -187,12 +188,16 @@ function MascotApp() {
       setAutoApproveDelay(s?.autoApproveDelay ?? 20);
       orchestrationEnabledRef.current =
         s?.voiceFeatureFlags?.eventOrchestration === true;
+      audioWorkletCaptureRef.current =
+        s?.voiceFeatureFlags?.audioWorkletCapture === true;
     });
     const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
       setAutoApproveDelay(s?.autoApproveDelay ?? 20);
       orchestrationEnabledRef.current =
         s?.voiceFeatureFlags?.eventOrchestration === true;
+      audioWorkletCaptureRef.current =
+        s?.voiceFeatureFlags?.audioWorkletCapture === true;
     });
 
     window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));
@@ -261,11 +266,35 @@ function MascotApp() {
     const ensureVoice = (): Promise<VoiceController> => {
       if (!voiceLoading) {
         voiceLoading = import("./voice").then(
-          ({ Recorder, Tts, VoiceController }) => {
+          ({
+            AdaptiveEndpointDetector,
+            AudioWorkletCapture,
+            EndpointDetector,
+            Recorder,
+            Tts,
+            VoiceController,
+          }) => {
             voiceTts = new Tts();
-            const recorder = new Recorder();
+            const recorder = audioWorkletCaptureRef.current
+              ? new AudioWorkletCapture({
+                  onEvent: (event) => {
+                    console.log(`[VOICE:capture] event=${event.type}`);
+                    if (
+                      event.type === "permission-revoked" ||
+                      event.type === "device-removed" ||
+                      event.type === "processor-error"
+                    ) {
+                      voiceController?.onCaptureUnavailable();
+                    }
+                  },
+                })
+              : new Recorder();
             voiceController = new VoiceController({
               recorder,
+              createEndpoint: () =>
+                audioWorkletCaptureRef.current
+                  ? new AdaptiveEndpointDetector()
+                  : new EndpointDetector(),
               tts: {
                 speak: (t: string) =>
                   voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
@@ -278,6 +307,15 @@ function MascotApp() {
                 cancel: () => voiceTts!.cancel(),
               },
               sendAudio: (payload) => window.foxy.voiceAudio(payload),
+              sendAudioFrame: audioWorkletCaptureRef.current
+                ? (payload) => window.foxy.voiceAudioFrame(payload)
+                : undefined,
+              endAudioStream: audioWorkletCaptureRef.current
+                ? (payload) => window.foxy.voiceAudioStreamEnd(payload)
+                : undefined,
+              cancelAudioStream: audioWorkletCaptureRef.current
+                ? (payload) => window.foxy.voiceAudioStreamCancel(payload)
+                : undefined,
               abort: () => window.foxy.voiceAbort(),
               reportPlayback: (event) => window.foxy.voicePlaybackEvent(event),
               setState: (s: VoiceState) => {
@@ -357,6 +395,18 @@ function MascotApp() {
             send: (pcm: Float32Array, during: "idle" | "speaking") =>
               window.foxy.voiceWakeAudio(pcm, during),
             state: () => voiceStateRef.current,
+            useAudioWorklet: () => audioWorkletCaptureRef.current,
+            onEvent: (event) => {
+              console.log(`[VOICE:wake] edge-event=${event.type}`);
+              if (
+                event.type === "permission-revoked" ||
+                event.type === "device-removed" ||
+                event.type === "processor-error"
+              ) {
+                wakeListener?.stop();
+                setWakeListening(false);
+              }
+            },
           });
         }
         if (listening) {

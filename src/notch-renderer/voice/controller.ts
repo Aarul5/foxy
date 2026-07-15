@@ -1,6 +1,16 @@
-import { EndpointDetector } from "./endpoint";
+import {
+  EndpointDetector,
+  type AdaptiveEndpointHints,
+  type EndpointPolicy,
+} from "./endpoint";
 import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
 import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration";
+import type {
+  VoiceCaptureAudioFrame,
+  VoiceCaptureFramePayload,
+  VoiceCaptureStreamCancelPayload,
+  VoiceCaptureStreamEndPayload,
+} from "../../shared/voice-orchestration";
 
 const log = (...a: unknown[]) => console.log("[VOICE:ctl]", ...a);
 
@@ -25,8 +35,15 @@ export interface SpeechChunkPayload {
 
 export interface VoiceControllerDeps {
   recorder: {
-    start: (onFrame?: (rms: number, frameMs: number) => void) => Promise<void>;
-    stop: () => Float32Array;
+    start: (
+      onFrame?: (
+        rms: number,
+        frameMs: number,
+        hints?: AdaptiveEndpointHints,
+        frame?: VoiceCaptureAudioFrame,
+      ) => void,
+    ) => Promise<void>;
+    stop: (options?: { returnPcm?: boolean }) => Float32Array;
   };
   tts: {
     speak: (text: string) => void;
@@ -35,10 +52,14 @@ export interface VoiceControllerDeps {
   };
   /** Send captured PCM to main for native transcription → routing. */
   sendAudio: (payload: VoiceCapturePayload) => void;
+  sendAudioFrame?: (payload: VoiceCaptureFramePayload) => void;
+  endAudioStream?: (payload: VoiceCaptureStreamEndPayload) => void;
+  cancelAudioStream?: (payload: VoiceCaptureStreamCancelPayload) => void;
   /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
   abort: () => void;
   setState: (state: VoiceState) => void;
   reportPlayback?: (event: VoicePlaybackEventPayload) => void;
+  createEndpoint?: () => EndpointPolicy;
 }
 
 /** Renderer push-to-talk state machine: tap to record, tap to send. The audio
@@ -58,6 +79,8 @@ export class VoiceController {
     "turnId" | "generation" | "segmentId"
   > | null = null;
   private playbackStarted = false;
+  private activeEndpoint: EndpointPolicy | null = null;
+  private streamedCaptureFrames = 0;
   constructor(private readonly deps: VoiceControllerDeps) {}
 
   getState(): VoiceState {
@@ -80,14 +103,25 @@ export class VoiceController {
       this.captureStartedAtMs = Date.now();
       this.endpointAtMs = 0;
       this.captureTraceId = this.newTraceId();
+      this.streamedCaptureFrames = 0;
       log(
         `latency trace=${this.captureTraceId} stage=capture-start elapsedMs=0`,
       );
       this.set("recording");
-      const endpoint = new EndpointDetector();
+      const endpoint: EndpointPolicy =
+        this.deps.createEndpoint?.() ?? new EndpointDetector();
+      this.activeEndpoint = endpoint;
       void this.deps.recorder
-        .start((rms, frameMs) => {
+        .start((rms, frameMs, hints, frame) => {
           if (this.state !== "recording") return; // sent/cancelled — ignore stragglers
+          if (frame && this.deps.sendAudioFrame) {
+            this.streamedCaptureFrames++;
+            this.deps.sendAudioFrame({
+              ...frame,
+              traceId: this.captureTraceId,
+            });
+          }
+          if (hints) endpoint.updateHints?.(hints);
           const verdict = endpoint.feed(rms, frameMs);
           if (verdict === "send") {
             this.endpointAtMs = Date.now();
@@ -100,20 +134,29 @@ export class VoiceController {
             // Dead air — nothing was said. Discard quietly instead of
             // shipping silence to the transcriber.
             log("auto-endpoint → cancel (no speech)");
-            this.deps.recorder.stop();
+            this.deps.recorder.stop({
+              returnPcm: !this.deps.sendAudioFrame,
+            });
+            this.cancelCaptureStream("no-speech");
+            this.activeEndpoint = null;
             this.captureTraceId = "";
             this.set("idle");
           }
         })
         .catch((e) => {
           log("recorder start failed → idle:", e);
+          this.cancelCaptureStream("capture-failed");
           this.captureTraceId = "";
+          this.activeEndpoint = null;
           this.set("idle");
         });
     } else if (this.state === "recording") {
-      const pcm = this.deps.recorder.stop();
-      if (pcm.length === 0) {
+      const streaming = !!this.deps.sendAudioFrame;
+      const pcm = this.deps.recorder.stop({ returnPcm: !streaming });
+      this.activeEndpoint = null;
+      if ((!streaming && pcm.length === 0) || (streaming && this.streamedCaptureFrames === 0)) {
         log("no audio captured → idle");
+        this.cancelCaptureStream("user-cancel");
         this.captureTraceId = "";
         this.set("idle");
         return;
@@ -125,6 +168,14 @@ export class VoiceController {
         );
       }
       this.set("thinking");
+      if (streaming) {
+        this.deps.endAudioStream?.({
+          traceId: this.captureTraceId || this.newTraceId(),
+          captureStartedAtMs: this.captureStartedAtMs || this.endpointAtMs,
+          endpointAtMs: this.endpointAtMs,
+        });
+        return;
+      }
       log("→ sending", pcm.length, "samples to main");
       this.deps.sendAudio({
         pcm,
@@ -137,6 +188,7 @@ export class VoiceController {
       log("toggle → cancel (was", this.state + ")");
       this.recordAfterTurn = false;
       this.captureTraceId = "";
+      this.activeEndpoint = null;
       this.deps.tts.cancel();
       this.reportPlayback("flushed");
       if (this.state === "thinking") this.deps.abort();
@@ -208,6 +260,30 @@ export class VoiceController {
     this.activePlayback = null;
     this.playbackStarted = false;
     this.set("idle");
+  }
+
+  /** Permission revocation or active-device removal must never strand the UI. */
+  onCaptureUnavailable(): void {
+    if (this.state !== "recording") return;
+    this.deps.recorder.stop({ returnPcm: !this.deps.sendAudioFrame });
+    this.cancelCaptureStream("capture-unavailable");
+    this.captureTraceId = "";
+    this.endpointAtMs = 0;
+    this.activeEndpoint = null;
+    this.set("idle");
+  }
+
+  /** Streaming STT and optional local VAD can refine the active endpoint. */
+  updateEndpointHints(hints: AdaptiveEndpointHints): void {
+    this.activeEndpoint?.updateHints?.(hints);
+  }
+
+  private cancelCaptureStream(
+    reason: VoiceCaptureStreamCancelPayload["reason"],
+  ): void {
+    if (!this.deps.sendAudioFrame || !this.captureTraceId) return;
+    this.deps.cancelAudioStream?.({ traceId: this.captureTraceId, reason });
+    this.streamedCaptureFrames = 0;
   }
 
   private reportPlayback(

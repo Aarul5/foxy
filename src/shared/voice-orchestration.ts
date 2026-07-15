@@ -54,6 +54,32 @@ export interface VoiceCapturePayload {
   endpointAtMs: number;
 }
 
+export interface VoiceCaptureAudioFrame {
+  sequence: number;
+  timestampMs: number;
+  durationMs: number;
+  sampleRate: 16000;
+  channels: 1;
+  rms: number;
+  clippedSamples: number;
+  data: Float32Array;
+}
+
+export interface VoiceCaptureFramePayload extends VoiceCaptureAudioFrame {
+  traceId: string;
+}
+
+export interface VoiceCaptureStreamEndPayload {
+  traceId: string;
+  captureStartedAtMs: number;
+  endpointAtMs: number;
+}
+
+export interface VoiceCaptureStreamCancelPayload {
+  traceId: string;
+  reason: "no-speech" | "capture-failed" | "capture-unavailable" | "user-cancel";
+}
+
 export type AuthoritativeVoiceState =
   | "idle"
   | "listening"

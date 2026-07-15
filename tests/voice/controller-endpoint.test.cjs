@@ -6,7 +6,7 @@ const SPEECH = 0.05;
 const QUIET = 0.003;
 
 function mk() {
-  const calls = { sent: [], started: 0 };
+  const calls = { sent: [], started: 0, stopped: 0 };
   let onFrame = null;
   const c = new VoiceController({
     recorder: {
@@ -14,7 +14,10 @@ function mk() {
         calls.started++;
         onFrame = cb;
       },
-      stop: () => new Float32Array([0.1, 0.2]),
+      stop: () => {
+        calls.stopped++;
+        return new Float32Array([0.1, 0.2]);
+      },
     },
     tts: { speak: () => {}, playChunk: () => {}, cancel: () => {} },
     sendAudio: (payload) => calls.sent.push(payload),
@@ -75,6 +78,17 @@ function mk() {
     for (let i = 0; i < 10; i++) frame(QUIET); // 2.5s of nothing
     eq(c.getState(), "recording", "still recording through silence");
     eq(calls.sent.length, 0, "nothing sent yet");
+  }
+
+  // 5. Permission/device loss cannot strand the controller in recording.
+  {
+    const { c, calls } = mk();
+    c.toggle();
+    await tick();
+    c.onCaptureUnavailable();
+    eq(c.getState(), "idle", "capture loss returns the controller to idle");
+    eq(calls.stopped, 1, "capture loss releases the recorder");
+    eq(calls.sent.length, 0, "capture loss never sends a partial batch turn");
   }
 
   report("controller-endpoint");

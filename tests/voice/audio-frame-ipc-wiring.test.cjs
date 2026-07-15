@@ -1,0 +1,25 @@
+const fs = require("fs");
+const path = require("path");
+const { ok, report, ROOT } = require("./esbuild-load.cjs");
+
+const files = {
+  ipc: fs.readFileSync(path.join(ROOT, "src/shared/ipc-channels.ts"), "utf8"),
+  preload: fs.readFileSync(path.join(ROOT, "src/preload.ts"), "utf8"),
+  notch: fs.readFileSync(path.join(ROOT, "src/notch-renderer/notch.tsx"), "utf8"),
+  main: fs.readFileSync(path.join(ROOT, "src/main/main.ts"), "utf8"),
+  controller: fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/controller.ts"), "utf8"),
+};
+
+ok(files.ipc.includes('VOICE_AUDIO_FRAME: "voice:audio-frame"'), "frame transport has a dedicated IPC channel");
+ok(files.ipc.includes("VOICE_AUDIO_STREAM_END"), "frame transport has an explicit end channel");
+ok(files.ipc.includes("VOICE_AUDIO_STREAM_CANCEL"), "frame transport has an explicit cancel channel");
+ok(files.preload.includes("voiceAudioFrame: (payload: VoiceCaptureFramePayload)"), "preload exposes a narrow typed frame sender");
+ok(files.notch.includes("window.foxy.voiceAudioFrame(payload)"), "feature-on renderer forwards logical frames");
+ok(files.notch.includes("window.foxy.voiceAudioStreamEnd(payload)"), "feature-on renderer closes frame streams explicitly");
+ok(files.controller.includes("returnPcm: !streaming"), "streaming controller avoids the full-turn PCM copy");
+ok(files.main.includes("new CaptureFrameAccumulator(frame.traceId)"), "main accumulates bounded frames for batch fallback");
+ok(files.main.includes("stream.stats().droppedForCapacity"), "main observes compatibility-buffer pressure");
+ok(files.main.includes("settingsManager.get(\"voiceFeatureFlags\").audioWorkletCapture"), "main gates frame ingestion by the independent feature flag");
+ok(files.main.includes("ipcMain.on(IPC.VOICE_AUDIO"), "legacy full-turn IPC remains available behind flag-off capture");
+
+report("audio-frame-ipc-wiring");

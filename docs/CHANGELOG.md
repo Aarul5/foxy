@@ -1,5 +1,70 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 4: real-time renderer audio edge
+
+### Done
+
+- Added a production AudioWorklet that normalizes microphone input to monotonic
+  20 ms, mono 16 kHz frames and transfers each 320-sample buffer to the renderer.
+  It has a 32-frame in-flight ceiling, explicit acknowledgements, drop counts,
+  clipping counts, and a silent output path so capture never echoes locally.
+- Added one shared microphone edge for foreground and opt-in wake capture with
+  echo cancellation/noise suppression constraints, permission denied/revoked,
+  device change/removal, processor failure, and isolated subscriber events.
+  Wake retains local gating, playback-state tags, and a bounded two-second
+  pre-roll while avoiding a competing microphone stream when the flag is on.
+- Added a recorder-compatible AudioWorklet facade with a 750-frame/1 MiB batch
+  ceiling, overflow accounting, stop-during-start cleanup, streaming frame
+  delivery, optional local VAD probability injection, and compatibility PCM
+  assembly only when explicitly requested.
+- Added dedicated frame/end/cancel IPC. Feature-on capture streams timestamped
+  frames immediately and performs no renderer full-turn copy. Main validates
+  ordering/schema/trace identity and holds a bounded compatibility accumulator
+  for current batch Whisper; sequence gaps and capacity drops are observable.
+- Added adaptive endpointing over the current RMS signal with a learned noise
+  floor, optional neural VAD probability, streaming-STT stability/incomplete
+  phrase hooks, wake margin, dead-air cancellation, and the unchanged 15-second
+  cap. The fixed endpoint remains the independent flag-off kill switch.
+- Added deterministic recovery for permission revocation, device removal, and
+  processor failure so the controller cannot remain stranded in `recording`.
+  The legacy ScriptProcessor recorder and legacy full-turn IPC remain unchanged
+  while `audioWorkletCapture` is off.
+
+### Verification
+
+- Audio-edge suite: 35 assertions pass for 48/44.1 kHz normalization, exact
+  frame/timestamp order, clipping, bounded overflow, first-phoneme retention,
+  streaming drain, start/stop races, shared acquisition, acknowledgements,
+  permission/device/processor events, and transferable worklet packaging.
+- Adaptive-endpoint suite: 12 assertions pass for noise-floor learning, current
+  silence margin, neural speech, incomplete/unstable phrase margins, wake mode,
+  dead-air cancellation, and the hard cap.
+- Main frame-accumulator suite: 23 assertions pass for bounded assembly,
+  sequence gaps, schema rejection, ordering, path-safe traces, capacity, and
+  cancellation/late-frame rejection.
+- Controller streaming suite: 10 assertions pass for incremental frames,
+  metadata-only end, no legacy PCM copy, no-speech cancellation, and device
+  loss. Existing endpoint suite now has 14 passing assertions.
+- Shared-wake suite: 7 assertions pass; runtime and IPC wiring suites add 21
+  assertions for default-off selection, fixed/legacy kill switches, bounded
+  pre-roll, dedicated channels, and main feature gating.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 41 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass;
+  `voice-capture-worklet.js` is present in the packaged notch output.
+
+### Not done, and why
+
+- The batch Whisper provider consumes the bounded frame set only after endpoint.
+  Phase 5 changes the local worker protocol to emit partial/stable/final results
+  while these frames are arriving.
+- A neural VAD can now be injected and tested through the endpoint hint contract,
+  but no heavyweight neural model is bundled or enabled yet; adaptive RMS is
+  the production feature-on baseline.
+- Real microphone permission prompts, USB/Bluetooth removal, acoustic echo, and
+  packaged worklet loading require the manual hardware matrix. Deterministic
+  mocks and production bundling are the automated gate for this checkpoint.
+
 ## 2026-07-16 — Voice Agent Phase 3B: supervised provider registry
 
 ### Done
