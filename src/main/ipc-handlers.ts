@@ -38,10 +38,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.SETTINGS_GET, () => settingsManager.getAll());
 
   ipcMain.on(IPC.SETTINGS_SET, (_e, key: string, value: unknown) => {
-    settingsManager.set(
-      key as keyof typeof settingsManager extends never ? string : any,
-      value as any,
-    );
+    settingsManager.setFromRenderer(key, value);
   });
 
   // --- Hooks ---

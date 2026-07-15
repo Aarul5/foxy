@@ -11,6 +11,15 @@ import {
   DEFAULT_VOICE_FEATURE_FLAGS,
   normalizeVoiceFeatureFlags,
 } from "../shared/voice-orchestration";
+import {
+  cloneVoiceProviderSettings,
+  defaultVoiceProviderSettings,
+  migrateVoiceProviderSettings,
+  resetVoiceProviderSettings,
+  validateVoiceProviderSettings,
+  withLocalKokoroVoice,
+} from "../shared/voice-provider-settings";
+import { validateRendererSettingWrite } from "./settings-write-policy";
 
 const SETTINGS_FILE = "foxy-settings.json";
 
@@ -42,6 +51,9 @@ class SettingsManager {
     return {
       ...DEFAULT_SETTINGS,
       voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
+      voiceProviders: defaultVoiceProviderSettings(
+        DEFAULT_SETTINGS.voiceTtsVoice,
+      ),
     };
   }
 
@@ -85,6 +97,20 @@ class SettingsManager {
       migrated = true;
     }
     settings.voiceFeatureFlags = normalizedVoiceFlags;
+
+    const migratedVoiceProviders = migrateVoiceProviderSettings(
+      raw.voiceProviders,
+      typeof raw.voiceTtsVoice === "string"
+        ? raw.voiceTtsVoice
+        : DEFAULT_SETTINGS.voiceTtsVoice,
+    );
+    if (
+      JSON.stringify(raw.voiceProviders) !==
+      JSON.stringify(migratedVoiceProviders)
+    ) {
+      migrated = true;
+    }
+    settings.voiceProviders = migratedVoiceProviders;
 
     // Migrate old flat claudeIntegration / hookInstalled fields
     if ("claudeIntegration" in raw || "hookInstalled" in raw) {
@@ -134,16 +160,57 @@ class SettingsManager {
 
   set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
     this.settings[key] = value;
+    if (key === "voiceTtsVoice" && typeof value === "string") {
+      this.settings.voiceProviders = withLocalKokoroVoice(
+        this.settings.voiceProviders,
+        value,
+      );
+    }
     this.save();
     this.listeners.forEach((fn) => fn(this.settings));
   }
 
   getAll(): AppSettings {
-    return { ...this.settings };
+    return {
+      ...this.settings,
+      voiceFeatureFlags: { ...this.settings.voiceFeatureFlags },
+      voiceProviders: cloneVoiceProviderSettings(this.settings.voiceProviders),
+    };
   }
 
   setAll(partial: Partial<AppSettings>): void {
-    Object.assign(this.settings, partial);
+    const next = { ...partial };
+    if (next.voiceProviders !== undefined) {
+      next.voiceProviders = validateVoiceProviderSettings(next.voiceProviders);
+    }
+    Object.assign(this.settings, next);
+    if (typeof next.voiceTtsVoice === "string") {
+      this.settings.voiceProviders = withLocalKokoroVoice(
+        this.settings.voiceProviders,
+        next.voiceTtsVoice,
+      );
+    }
+    this.save();
+    this.listeners.forEach((fn) => fn(this.settings));
+  }
+
+  setFromRenderer(key: unknown, value: unknown): boolean {
+    try {
+      const write = validateRendererSettingWrite(key, value);
+      this.set(write.key, write.value as never);
+      return true;
+    } catch (error) {
+      console.warn(
+        `[SettingsManager] ${error instanceof Error ? error.message : "Rejected renderer setting"}`,
+      );
+      return false;
+    }
+  }
+
+  resetVoiceProviders(): void {
+    this.settings.voiceProviders = resetVoiceProviderSettings(
+      this.settings.voiceTtsVoice,
+    );
     this.save();
     this.listeners.forEach((fn) => fn(this.settings));
   }

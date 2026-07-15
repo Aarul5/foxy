@@ -1,5 +1,59 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 1B: provider settings migration and write validation
+
+### Done
+
+- Added the additive `voiceProviders` schema with independent STT/TTS
+  preferences, local provider IDs, optional cloud profile references,
+  per-leg cloud consent, explicit local/cloud fallback policy, preferred
+  language, and provider-specific voice mappings.
+- Defaulted new installs, old installs, and reset behavior to local Whisper and
+  local Kokoro. Cloud microphone/audio consent, cloud assistant-text consent,
+  and automatic cloud fallback remain off; installed local fallback remains
+  on.
+- Added a lenient disk migration that preserves valid provider choices while
+  failing closed on malformed cloud consent. Existing `voiceTtsVoice` is mapped
+  into the local Kokoro voice entry and remains available for compatibility.
+- Kept legacy Kokoro voice writes synchronized with the new provider-specific
+  voice map without deleting other providers' voice choices.
+- Replaced the renderer's arbitrary generic settings write with a narrow
+  main-process allowlist. Unknown keys, credential-like fields, invalid
+  identifiers, path traversal, malformed locale tags, non-boolean consent,
+  out-of-range speed values, and oversized voice maps are rejected without
+  echoing submitted values in errors.
+- Added reusable bounded region and HTTPS endpoint validation. Endpoints reject
+  embedded credentials, query strings, and fragments so profile configuration
+  cannot smuggle API keys into ordinary settings.
+- Deep-cloned nested provider settings at the read boundary and added an
+  explicit reset operation that revokes cloud consent and returns both legs to
+  local providers.
+
+### Verification
+
+- Focused Phase 1B suites: 48 migration/default/reset assertions and 23
+  renderer-write-policy assertions pass.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 24 harnesses pass, including existing positive,
+  negative, cancellation, fallback, permission, stale-output, and latency-marker
+  coverage.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- Encrypted credential profiles are the next Phase 1 checkpoint. No API key,
+  authorization header, or decrypted secret is stored in or exposed through
+  ordinary application settings.
+- Dedicated redacted provider/credential IPC and provider settings UI remain
+  deferred until the credential boundary exists, avoiding a partial cloud
+  configuration surface.
+- Provider selection, health-aware fallback circuits, and adapters for the
+  current Whisper/Kokoro runtime belong to later phases. The new fallback values
+  are policy configuration only and do not change runtime routing yet.
+- No cloud provider, network request, or new audio path was added. Existing
+  cancellation and latency behavior is regression-tested but unchanged by this
+  settings-only stage.
+
 ## 2026-07-16 — Voice Agent Phase 1A: provider contracts and deterministic fakes
 
 ### Done
