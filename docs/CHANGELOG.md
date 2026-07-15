@@ -1,5 +1,59 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 2A: event bus, reducer, and cancellation tree
+
+### Done
+
+- Added the versioned `VoiceEvent` envelope and full production event catalog
+  with session/trace/turn/generation identity, ingress sequence, monotonic/wall
+  timestamps, producer, privacy class, and bounded object payload.
+- Added runtime schema validation for event identifiers, enums, time, sequence,
+  nesting, field/array/string limits, and forbidden bulk PCM/audio bytes. Audio
+  events carry bounded frame references and metadata rather than raw samples.
+- Added a per-session ordered event bus with unique subscribers, optional kind
+  filters, bounded mailboxes, critical-event backpressure, lossy diagnostic
+  accounting, observer-failure isolation, drain support, and per-subscriber
+  delivery/drop/error statistics.
+- Added the pure reducer for exactly `idle`, `listening`, `thinking`,
+  `executing_tool`, `speaking`, `interrupted`. I/O is represented as explicit
+  effects; invalid transitions emit a violation, abort/flush, and return safe
+  idle. Stale generations are dropped and non-cancellable old tool results are
+  quarantined.
+- Added bounded metadata-only transition history and deterministic effects for
+  capture, model, tool, playback, follow-up, interruption, cancellation, and
+  state-change publication.
+- Added a generation cancellation tree with root-first child scopes for STT,
+  model, individual tools, TTS, and playback. Generation advances before
+  synchronous abort callbacks, duplicate child scopes replace safely, late
+  outcomes are rejected, non-cancellable outcomes are counted, and disposal is
+  terminal and idempotent.
+
+### Verification
+
+- Event-bus suite: 12 assertions pass for concurrent ordering, bounded lossy
+  queues, critical backpressure, duplicate sequence, payload limits, PCM
+  rejection, and observer error isolation.
+- Reducer suite: 1,020 assertions pass across required transitions,
+  interruption ordering, stale generations, invalid-state recovery,
+  quarantine, and 500 seeded randomized event/race steps.
+- Cancellation suite: 27 assertions pass for scoped abort, generation ordering,
+  replacement, current-context checks, quarantine, traversal rejection, and
+  terminal disposal.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 29 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- The event bus and reducer are not connected to the shipped `VoiceSession` in
+  this checkpoint. Phase 2B adds `ConversationManager` and the compatibility
+  flag only after these pure invariants are independently stable.
+- Renderer state derivation/rehydration and live effect execution remain Phase
+  2B. Existing voice orchestration is unchanged while the feature flag is off.
+- PCM transport remains on the current dedicated voice IPC until the bounded
+  audio edge phase; this commit only prevents PCM from leaking onto the generic
+  metadata bus.
+
 ## 2026-07-16 — Voice Agent Phase 1D: privileged provider IPC and setup UI
 
 ### Done
