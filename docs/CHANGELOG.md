@@ -1,5 +1,49 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 1C: encrypted credential profiles
+
+### Done
+
+- Added a voice-provider credential store that reuses Foxy's injectable
+  `Encryptor` contract without opening or depending on the calendar SQLite
+  database.
+- Persisted redacted profile metadata separately from OS-encrypted credential
+  ciphertext. Renderer-safe metadata contains provider, supported legs, label,
+  optional HTTPS endpoint/region, validation state, timestamps, and credential
+  revision, but never the secret or ciphertext reference.
+- Added create, metadata update, credential rotation, privileged credential
+  resolution, validation, deletion, and explicit decrypted-cache invalidation.
+  Rotation invalidates prior validation; deletion removes ciphertext, clears
+  cache, and invokes a selection-invalidation callback.
+- Refused all credential persistence when OS encryption is unavailable. Profile
+  IDs and secret references are generated internally; identifiers, labels,
+  provider legs, endpoints, regions, secret length, and metadata documents are
+  validated with bounded schemas and path traversal protection.
+- Used atomic temporary-file replacement for metadata and ciphertext writes.
+  Validation failures expose only typed categories and never provider response
+  bodies or submitted secret values.
+
+### Verification
+
+- Focused credential suite: 52 assertions pass for encrypted separation,
+  unavailable encryption, redaction, persistence, rotation, validation,
+  deletion, cache invalidation, traversal, malformed input, and secret-free
+  errors.
+- TypeScript: main, preload, and renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 25 harnesses pass, including existing
+  cancellation, fallback, permission, stale-output, and latency coverage.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- Dedicated privileged IPC, settings UI, profile-selection invalidation wiring,
+  and provider-specific live credential tests are the next Phase 1 checkpoint;
+  this commit keeps the storage/security primitive independently reviewable.
+- No credential is read by a speech provider yet, and no cloud network request
+  or provider activation was added. Local/local behavior remains unchanged.
+- OS `safeStorage` availability is covered through the injectable contract; a
+  packaged Windows DPAPI smoke still requires the packaged application host.
+
 ## 2026-07-16 — Voice Agent Phase 1B: provider settings migration and write validation
 
 ### Done
