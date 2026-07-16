@@ -615,6 +615,46 @@ interface VoiceProviderStatusView {
     degraded: boolean;
     reason?: string;
   }>;
+  diagnostics: {
+    diagnosticMode: { active: boolean; expiresAtMs?: number };
+    providers: Array<{
+      providerId: string;
+      kind: "stt" | "tts";
+      locality: "local" | "cloud";
+      runtimeState: string;
+      circuitState: string;
+      warm: boolean;
+      healthState?: string;
+      lastLatencyMs?: number;
+      errorRate: number;
+    }>;
+    activeSelections: Array<{
+      kind: "stt" | "tts";
+      providerId: string;
+      locality: "local" | "cloud";
+      reason: string;
+      fallbackReason?: string;
+    }>;
+    lastTurn?: {
+      traceId: string;
+      state?: string;
+      spans: Array<{ stage: string; elapsedMs: number }>;
+      cancellationReason?: string;
+    };
+    audio: {
+      duplexMode: string;
+      duplexReason?: string;
+      deviceLabel?: string;
+      echoCancellation?: boolean;
+      headset?: boolean;
+      speakerUnderruns: number;
+    };
+    rollout?: {
+      cohort: number;
+      disabledFlags: string[];
+      lastRollbackReason?: string;
+    };
+  };
 }
 
 interface ProviderIpcResult<T> {
@@ -668,6 +708,11 @@ function VoiceTab() {
       ?.autostartGet?.()
       .then((r: { enabled: boolean }) => setAutoStart(!!r?.enabled));
     void loadProviderStatus();
+  }, [loadProviderStatus]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void loadProviderStatus(), 2_000);
+    return () => window.clearInterval(timer);
   }, [loadProviderStatus]);
 
   const toggleVoice = (next: boolean) => {
@@ -912,6 +957,66 @@ function VoiceTab() {
                   {leg.reason && <span className="card-hint">{leg.reason}</span>}
                 </div>
               ))}
+            </div>
+            <div className="provider-diagnostics">
+              <div className="card-hint">
+                Runtime diagnostics · duplex {providerStatus.diagnostics.audio.duplexMode}
+                {providerStatus.diagnostics.audio.deviceLabel
+                  ? ` · ${providerStatus.diagnostics.audio.deviceLabel}`
+                  : ""}
+                {providerStatus.diagnostics.audio.echoCancellation !== undefined
+                  ? ` · AEC ${providerStatus.diagnostics.audio.echoCancellation ? "on" : "off"}`
+                  : ""}
+                {providerStatus.diagnostics.audio.headset ? " · headset" : ""}
+              </div>
+              {providerStatus.diagnostics.providers.map((provider) => (
+                <div className="provider-diagnostic-row" key={`${provider.kind}:${provider.providerId}`}>
+                  <span>{provider.kind.toUpperCase()} · {provider.providerId}</span>
+                  <span>
+                    {provider.locality} · {provider.warm ? "warm" : "cold"} · {provider.healthState || provider.runtimeState} · circuit {provider.circuitState}
+                    {provider.lastLatencyMs !== undefined ? ` · ${Math.round(provider.lastLatencyMs)} ms` : ""}
+                    {provider.errorRate ? ` · ${Math.round(provider.errorRate * 100)}% errors` : ""}
+                  </span>
+                </div>
+              ))}
+              {providerStatus.diagnostics.activeSelections.map((selection) => (
+                <div className="card-hint" key={`selection:${selection.kind}`}>
+                  Selected {selection.kind.toUpperCase()}: {selection.providerId} ({selection.locality})
+                  {selection.fallbackReason ? ` · fallback: ${selection.fallbackReason}` : ""}
+                </div>
+              ))}
+              {providerStatus.diagnostics.lastTurn && (
+                <div className="card-hint provider-waterfall">
+                  Last turn {providerStatus.diagnostics.lastTurn.state || "unknown"}: {providerStatus.diagnostics.lastTurn.spans
+                    .slice(-8)
+                    .map((span) => `${span.stage} ${Math.round(span.elapsedMs)}ms`)
+                    .join(" → ") || "no timing spans yet"}
+                </div>
+              )}
+              {providerStatus.diagnostics.rollout && (
+                <div className="card-hint">
+                  Rollout cohort {providerStatus.diagnostics.rollout.cohort} · disabled gates: {providerStatus.diagnostics.rollout.disabledFlags.join(", ") || "none"}
+                  {providerStatus.diagnostics.rollout.lastRollbackReason
+                    ? ` · last rollback: ${providerStatus.diagnostics.rollout.lastRollbackReason}`
+                    : ""}
+                </div>
+              )}
+              <button
+                className="btn-secondary"
+                onClick={async () => {
+                  await window.foxy.voiceDiagnosticsMode(
+                    !providerStatus.diagnostics.diagnosticMode.active,
+                  );
+                  await loadProviderStatus();
+                }}
+              >
+                {providerStatus.diagnostics.diagnosticMode.active
+                  ? "Stop diagnostic mode"
+                  : "Enable diagnostics for 10 minutes"}
+              </button>
+              <div className="card-hint">
+                Diagnostics retain timing, state, usage, and device metadata only—never audio, transcripts, prompts, tool results, or API keys.
+              </div>
             </div>
             <label className="setting-row">
               Speech recognition

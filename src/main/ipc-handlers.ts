@@ -12,6 +12,7 @@ import { usageStore } from "./usage/usage-store";
 import { agentConnectorService } from "./agent/connector-service";
 import { interactionBroker } from "./interaction";
 import { getVoiceProviderService } from "./agent/voice/voice-provider-runtime";
+import { getVoiceDiagnostics } from "./agent/voice/observability";
 
 async function safeVoiceProviderIpc<T>(operation: () => T | Promise<T>) {
   try {
@@ -58,7 +59,10 @@ export function registerIpcHandlers(): void {
 
   // --- Privileged voice provider configuration and credential profiles ---
   ipcMain.handle(IPC.VOICE_PROVIDER_STATUS, () =>
-    safeVoiceProviderIpc(() => getVoiceProviderService().getStatus()),
+    safeVoiceProviderIpc(() => ({
+      ...getVoiceProviderService().getStatus(),
+      diagnostics: getVoiceDiagnostics().snapshot(),
+    })),
   );
   ipcMain.handle(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, (_e, value: unknown) =>
     safeVoiceProviderIpc(() => getVoiceProviderService().updateSettings(value)),
@@ -96,6 +100,35 @@ export function registerIpcHandlers(): void {
       getVoiceProviderService().testProfile(profileId as string),
     ),
   );
+  ipcMain.handle(IPC.VOICE_DIAGNOSTICS_MODE, (_e, enabled: unknown) =>
+    safeVoiceProviderIpc(() => {
+      if (typeof enabled !== "boolean") throw new Error("Invalid diagnostics request");
+      const diagnostics = getVoiceDiagnostics();
+      if (enabled) diagnostics.enableDiagnosticMode(true);
+      else diagnostics.disableDiagnosticMode();
+      return diagnostics.snapshot();
+    }),
+  );
+  ipcMain.on(IPC.VOICE_DIAGNOSTICS_AUDIO, (_e, value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    const input = value as Record<string, unknown>;
+    const mode = input.duplexMode;
+    getVoiceDiagnostics().recordAudio({
+      duplexMode:
+        mode === "full" || mode === "command" || mode === "half"
+          ? mode
+          : undefined,
+      duplexReason:
+        typeof input.duplexReason === "string" ? input.duplexReason.slice(0, 180) : undefined,
+      deviceLabel:
+        typeof input.deviceLabel === "string" ? input.deviceLabel.slice(0, 80) : undefined,
+      echoCancellation:
+        typeof input.echoCancellation === "boolean" ? input.echoCancellation : undefined,
+      headset: typeof input.headset === "boolean" ? input.headset : undefined,
+      vadState: typeof input.vadState === "string" ? input.vadState.slice(0, 40) : undefined,
+      speakerUnderrun: input.speakerUnderrun === true,
+    });
+  });
 
   // --- Hooks ---
   ipcMain.handle(IPC.HOOK_INSTALL, (_e, providerId?: string) => {

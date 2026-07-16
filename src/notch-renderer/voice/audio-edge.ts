@@ -15,6 +15,7 @@ export type AudioEdgeEvent =
       type: "device-profile";
       echoCancellation: boolean;
       headset: boolean;
+      deviceLabel?: string;
     }
   | { type: "device-removed" }
   | { type: "processor-error" }
@@ -214,6 +215,7 @@ export class SharedMicrophoneAudioEdge {
         headset: /headset|headphone|airpods|bluetooth|hands-free/i.test(
           audioTrack?.label ?? "",
         ),
+        deviceLabel: audioTrack?.label || undefined,
       });
       const permissions = this.deps.permissions ?? navigator.permissions;
       if (permissions?.query) {

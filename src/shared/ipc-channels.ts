@@ -69,6 +69,8 @@ export const IPC = {
   VOICE_PROFILE_ROTATE: "voice-profile:rotate",
   VOICE_PROFILE_DELETE: "voice-profile:delete",
   VOICE_PROFILE_TEST: "voice-profile:test",
+  VOICE_DIAGNOSTICS_MODE: "voice-diagnostics:mode",
+  VOICE_DIAGNOSTICS_AUDIO: "voice-diagnostics:audio",
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

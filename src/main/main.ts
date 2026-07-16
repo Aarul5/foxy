@@ -1,6 +1,7 @@
-import { app, powerMonitor, ipcMain, session, shell } from "electron";
+import { app, powerMonitor, ipcMain, session, shell, net } from "electron";
 import * as path from "path";
 import * as fs from "fs";
+import * as os from "os";
 
 // Disable GPU acceleration — required for transparent windows + video on Windows.
 // Without this, WebM videos with alpha render as invisible against the transparent window.
@@ -44,6 +45,7 @@ import type {
   VoiceCaptureStreamCancelPayload,
   VoiceCaptureStreamEndPayload,
   VoicePlaybackEventPayload,
+  VoiceFeatureFlags,
   VoiceTurnContext,
 } from "../shared/voice-orchestration";
 
@@ -435,6 +437,11 @@ app.whenReady().then(() => {
       validateOpenAiRealtimeCredential,
       VoiceCatalogCache,
       VoiceProviderRegistry,
+      VoiceProviderSelector,
+      ProfileProviderCircuitBreaker,
+      ProviderFallbackBudget,
+      getVoiceDiagnostics,
+      VoiceRolloutController,
       VoiceBrain,
       VoiceSession,
       AuthorizedToolRouter,
@@ -597,30 +604,144 @@ app.whenReady().then(() => {
     } = require("./agent/voice/local-kokoro");
     const { startSpeechTurn } = require("./agent/voice/speech-pipeline");
 
+    const voiceDiagnostics = getVoiceDiagnostics();
+    voiceDiagnostics.reset();
+    const voiceRollout = new VoiceRolloutController({
+      installationId: createHash("sha256")
+        .update(app.getPath("userData"))
+        .digest("hex"),
+      getFlags: () => settingsManager.get("voiceFeatureFlags"),
+      setFlags: (flags: import("../shared/voice-orchestration").VoiceFeatureFlags) =>
+        settingsManager.set("voiceFeatureFlags", flags),
+      diagnostics: voiceDiagnostics,
+    });
+    const voiceProviderSelector = new VoiceProviderSelector();
+    const profileCircuits = new ProfileProviderCircuitBreaker();
+    const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
+      if (
+        value &&
+        typeof value === "object" &&
+        (value as { duplexReason?: unknown }).duplexReason === "echo-self-trigger"
+      ) {
+        voiceRollout.record("echo-self-trigger", "duplex echo self-trigger");
+      }
+    };
+    ipcMain.on(IPC.VOICE_DIAGNOSTICS_AUDIO, voiceRolloutAudioHandler);
+    const { getVoiceProviderService } = require("./agent/voice/voice-provider-runtime");
+    const voiceProviderService = getVoiceProviderService();
+    const openProviderCircuits = new Set<string>();
     const providerRegistry = new VoiceProviderRegistry({
       onStateChange: (snapshot: {
         providerId: string;
+        kind: "stt" | "tts";
+        capabilities: { locality: "local" | "cloud" };
         runtimeState: string;
         circuitState: string;
         consecutiveFailures: number;
-      }) =>
+        lastHealth?: { state?: string; retryAtMs?: number };
+      }) => {
+        voiceDiagnostics.recordProviderState({
+          providerId: snapshot.providerId,
+          kind: snapshot.kind,
+          locality: snapshot.capabilities.locality,
+          runtimeState: snapshot.runtimeState,
+          circuitState: snapshot.circuitState,
+          consecutiveFailures: snapshot.consecutiveFailures,
+          lastHealth: snapshot.lastHealth,
+        });
+        const circuitKey = `${snapshot.kind}:${snapshot.providerId}`;
+        if (snapshot.circuitState === "open" && !openProviderCircuits.has(circuitKey)) {
+          openProviderCircuits.add(circuitKey);
+          const affected = snapshot.kind === "stt"
+            ? ([
+                "streamingStt",
+                ...(snapshot.capabilities.locality === "cloud" ? ["cloudStt"] : []),
+                "autoProviderSelection",
+              ] as Array<keyof VoiceFeatureFlags>)
+            : ([
+                "unifiedSpeaker",
+                ...(snapshot.capabilities.locality === "cloud" ? ["cloudTts"] : []),
+                "autoProviderSelection",
+              ] as Array<keyof VoiceFeatureFlags>);
+          voiceRollout.record(
+            "provider-crash",
+            `provider circuit opened: ${circuitKey}`,
+            affected,
+          );
+        } else if (snapshot.circuitState === "closed") {
+          openProviderCircuits.delete(circuitKey);
+        }
         console.log(
           `[VOICE:provider] id=${snapshot.providerId} runtime=${snapshot.runtimeState} circuit=${snapshot.circuitState} failures=${snapshot.consecutiveFailures}`,
-        ),
+        );
+      },
     });
+    const providerCircuitKey = (event: {
+      providerId: string;
+      kind: "stt" | "tts";
+      locality: "local" | "cloud";
+    }) => {
+      if (event.locality === "local") {
+        return { providerId: event.providerId, profileId: "local", kind: event.kind };
+      }
+      const settings = settingsManager.get("voiceProviders");
+      const profileId = event.kind === "stt"
+        ? settings.cloudSttProfileId
+        : settings.cloudTtsProfileId;
+      const profile = voiceProviderService
+        .listProfiles()
+        .find((candidate: { profileId: string }) => candidate.profileId === profileId);
+      return {
+        providerId: event.providerId,
+        profileId: `${profileId ?? "unconfigured"}@${profile?.credentialRevision ?? 0}`,
+        kind: event.kind,
+      };
+    };
+    const recordProviderTelemetry = (event: any) => {
+      voiceDiagnostics.recordProviderTelemetry(event);
+      const key = providerCircuitKey(event);
+      if (event.outcome === "success") profileCircuits.recordSuccess(key);
+      else if (event.outcome === "error") {
+        profileCircuits.recordFailure(key, {
+          category: event.errorCategory ?? "provider",
+        });
+      }
+      if (event.locality === "cloud") {
+        const providers = settingsManager.get("voiceProviders");
+        const consent = event.kind === "stt"
+          ? providers.allowCloudMicrophoneAudio
+          : providers.allowCloudAssistantText;
+        const transmitted = event.kind === "stt"
+          ? (event.usage?.bytesSent ?? 0) > 0
+          : (event.usage?.characters ?? 0) > 0;
+        if (transmitted && !consent) {
+          voiceDiagnostics.recordAnomaly("privacy");
+          voiceRollout.record(
+            "credential-privacy",
+            `${event.kind} cloud usage observed without active leg consent`,
+          );
+        }
+      }
+      if ((event.lateOutputCount ?? 0) > 0) {
+        voiceRollout.record(
+          "post-cancel-output",
+          `${event.kind} provider emitted output after cancellation`,
+        );
+      }
+    };
     const localWhisperProvider = new LocalWhisperBatchAdapter(nativeWhisper, {
       onTelemetry: (event: {
         providerId: string;
         outcome: string;
         elapsedMs: number;
         firstOutputMs?: number;
-      }) =>
+      }) => {
+        recordProviderTelemetry(event);
         console.log(
           `[VOICE:provider] id=${event.providerId} operation=stt outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
-        ),
+        );
+      },
     });
-    const { getVoiceProviderService } = require("./agent/voice/voice-provider-runtime");
-    const voiceProviderService = getVoiceProviderService();
     const resolveOpenAiProfile = () => {
       const profileId = settingsManager.get("voiceProviders").cloudSttProfileId;
       if (!profileId) return null;
@@ -651,10 +772,12 @@ app.whenReady().then(() => {
         elapsedMs: number;
         firstOutputMs?: number;
         usage?: { audioInputMs?: number; bytesSent?: number; bytesReceived?: number };
-      }) =>
+      }) => {
+        recordProviderTelemetry(event);
         console.log(
           `[VOICE:provider] id=${event.providerId} operation=stt locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioInputMs ?? 0} bytesSent=${event.usage?.bytesSent ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
-        ),
+        );
+      },
     });
     const unregisterOpenAiValidator = voiceProviderService.registerValidator(
       "openai",
@@ -691,10 +814,12 @@ app.whenReady().then(() => {
         elapsedMs: number;
         firstOutputMs?: number;
         usage?: { audioOutputMs?: number; characters?: number; bytesReceived?: number };
-      }) =>
-        console.log(
-          `[VOICE:provider] id=${event.providerId} operation=tts locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioOutputMs ?? 0} characters=${event.usage?.characters ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
-        ),
+        }) => {
+          recordProviderTelemetry(event);
+          console.log(
+            `[VOICE:provider] id=${event.providerId} operation=tts locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioOutputMs ?? 0} characters=${event.usage?.characters ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
+          );
+        },
     });
     const cloudVoiceCatalog = new VoiceCatalogCache();
     const notifiedInvalidCloudVoices = new Set<string>();
@@ -711,10 +836,12 @@ app.whenReady().then(() => {
           outcome: string;
           elapsedMs: number;
           firstOutputMs?: number;
-        }) =>
+        }) => {
+          recordProviderTelemetry(event);
           console.log(
             `[VOICE:provider] id=${event.providerId} operation=tts outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
-          ),
+          );
+        },
       },
     );
     const framedWhisperWorker = new FramedWhisperWorker({
@@ -730,10 +857,12 @@ app.whenReady().then(() => {
           outcome: string;
           elapsedMs: number;
           firstOutputMs?: number;
-        }) =>
+        }) => {
+          recordProviderTelemetry(event);
           console.log(
             `[VOICE:provider] id=${event.providerId} operation=stt outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
-          ),
+          );
+        },
       },
     );
     providerRegistry.register(localWhisperProvider);
@@ -772,10 +901,16 @@ app.whenReady().then(() => {
     const turnTracker = new VoiceTurnTracker();
     const generationQuarantine = new GenerationQuarantine({
       currentGeneration: () => turnTracker.currentGeneration(),
-      onQuarantine: ({ capturedGeneration, currentGeneration, source }) =>
+      onQuarantine: ({ capturedGeneration, currentGeneration, source }) => {
+        voiceDiagnostics.recordAnomaly("post-cancel");
+        voiceRollout.record(
+          "post-cancel-output",
+          `quarantined late output from ${source}`,
+        );
         console.warn(
           `[VOICE:quarantine] source=${source} capturedGeneration=${capturedGeneration} currentGeneration=${currentGeneration}`,
-        ),
+        );
+      },
     });
     const captureStreams = new Map<string, any>();
     let pendingInputTraceId: string | undefined;
@@ -801,12 +936,31 @@ app.whenReady().then(() => {
       context: VoiceTurnContext,
       stage: string,
       elapsedMs: number,
-    ) =>
+    ) => {
+      voiceDiagnostics.recordSpan(context, stage, elapsedMs);
+      const sloLimit =
+        stage === "stt-first-partial"
+          ? 1_500
+          : stage === "llm-first-delta"
+            ? 3_000
+            : stage.includes("speech") || stage === "first-audible"
+              ? 2_500
+              : Number.POSITIVE_INFINITY;
+      if (elapsedMs > sloLimit) {
+        voiceRollout.record(
+          "slo-regression",
+          `${stage} exceeded ${sloLimit}ms`,
+        );
+      }
       console.log(
         `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
       );
+    };
     const stopVoiceOutput = (reason: string) => {
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
+      if (activeVoiceContext) {
+        voiceDiagnostics.recordCancellation(activeVoiceContext, reason);
+      }
       // Mute/flush crosses IPC before provider cleanup. Generation is then
       // invalidated synchronously so late async output cannot become audible.
       notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
@@ -844,12 +998,6 @@ app.whenReady().then(() => {
         resolveOpenAiProfile()?.validationStatus === "valid"
       );
     };
-    const selectedRealtimeSttProviderId = (): string | null =>
-      cloudSttEligible()
-        ? OPENAI_REALTIME_STT_PROVIDER_ID
-        : streamingSttEnabled()
-          ? streamingWhisperProviderId
-          : null;
     const unifiedSpeakerEnabled = () =>
       settingsManager.get("voiceFeatureFlags").unifiedSpeaker === true;
     const cloudTtsEligible = () => {
@@ -864,21 +1012,163 @@ app.whenReady().then(() => {
         resolveOpenAiTtsProfile()?.validationStatus === "valid"
       );
     };
-    const selectedTtsProviderId = () =>
-      cloudTtsEligible()
-        ? OPENAI_STREAMING_TTS_PROVIDER_ID
-        : settingsManager.get("voiceProviders").localTtsId;
+    const currentDeviceLoad = () => {
+      const cpuCount = Math.max(1, os.cpus().length);
+      const cpu = Math.max(0, Math.min(1, os.loadavg()[0] / cpuCount));
+      const memory = os.totalmem() > 0 ? 1 - os.freemem() / os.totalmem() : 0;
+      return Math.max(cpu, Math.max(0, Math.min(1, memory)) * 0.5);
+    };
+    const selectVoiceProvider = (
+      kind: "stt" | "tts",
+      context: VoiceTurnContext,
+      requireStreaming: boolean,
+    ) => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const providers = settingsManager.get("voiceProviders");
+      const configuredPreference = kind === "stt"
+        ? providers.sttPreference
+        : providers.ttsPreference;
+      const preference =
+        configuredPreference === "auto" && !flags.autoProviderSelection
+          ? "local"
+          : configuredPreference;
+      const profiles = voiceProviderService.listProfiles();
+      const candidates = providerRegistry
+        .list()
+        .filter((snapshot: { kind: string }) => snapshot.kind === kind)
+        .map((snapshot: any) => {
+          const locality = snapshot.capabilities.locality as "local" | "cloud";
+          const profileId = kind === "stt"
+            ? providers.cloudSttProfileId
+            : providers.cloudTtsProfileId;
+          const profile = locality === "cloud"
+            ? profiles.find(
+                (candidate: { profileId: string; kinds: string[] }) =>
+                  candidate.profileId === profileId && candidate.kinds.includes(kind),
+              )
+            : undefined;
+          const circuitProfileId = locality === "cloud"
+            ? `${profileId ?? "unconfigured"}@${profile?.credentialRevision ?? 0}`
+            : "local";
+          const profileCircuit = profileCircuits.snapshot({
+            providerId: snapshot.providerId,
+            profileId: circuitProfileId,
+            kind,
+          });
+          const stats = voiceDiagnostics.providerStats(snapshot.providerId);
+          const cloudFlag = kind === "stt" ? flags.cloudStt : flags.cloudTts;
+          const consent = kind === "stt"
+            ? providers.allowCloudMicrophoneAudio
+            : providers.allowCloudAssistantText;
+          return {
+            providerId: snapshot.providerId,
+            profileId: circuitProfileId,
+            capabilities: snapshot.capabilities,
+            runtimeState: snapshot.runtimeState,
+            circuitState:
+              snapshot.circuitState === "closed"
+                ? profileCircuit.state
+                : snapshot.circuitState,
+            healthState:
+              locality === "local"
+                ? snapshot.lastHealth?.state
+                : !profile || profile.validationStatus === "invalid"
+                  ? "authentication-required"
+                  : profile.validationStatus === "valid"
+                    ? "healthy"
+                    : "degraded",
+            credentialValid: locality === "local" || profile?.validationStatus === "valid",
+            policyAllowed: locality === "local" || cloudFlag === true,
+            dataClassConsented: locality === "local" || consent === true,
+            offlineAvailable:
+              locality === "local" && snapshot.runtimeState !== "not-installed",
+            recentLatencyMs: stats.recentLatencyMs,
+            recentErrorRate: stats.recentErrorRate,
+            estimatedCostMicros: stats.estimatedCostMicros,
+          };
+        });
+      const selection = voiceProviderSelector.select({
+        sessionId:
+          kind === "stt" ? `${context.sessionId}:${context.traceId}` : context.sessionId,
+        turnId: context.turnId,
+        generation: context.generation,
+        kind,
+        preference,
+        language: providers.preferredLanguage,
+        requireStreaming,
+        requireCancellation: true,
+        networkOnline: net.isOnline(),
+        deviceLoad: currentDeviceLoad(),
+        allowAutomaticLocalFallback: providers.allowAutomaticLocalFallback,
+        allowAutomaticCloudFallback: providers.allowAutomaticCloudFallback,
+        candidates,
+      });
+      voiceDiagnostics.recordSelection({
+        kind,
+        providerId: selection.providerId,
+        locality: selection.locality,
+        traceId: context.traceId,
+        turnId: context.turnId,
+        reason: selection.reason,
+      });
+      return selection;
+    };
+    const selectedRealtimeSttProviderId = (traceId: string): string | null => {
+      if (!streamingSttEnabled()) return null;
+      const context: VoiceTurnContext = {
+        traceId,
+        sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
+        turnId: activeVoiceContext?.turnId ?? 0,
+        generation: turnTracker.currentGeneration(),
+        turnStartedAtMs: Date.now(),
+      };
+      try {
+        return selectVoiceProvider("stt", context, true).providerId;
+      } catch (error) {
+        console.warn(
+          `[VOICE:selector] trace=${traceId} leg=stt no eligible streaming provider category=${(error as { code?: string }).code ?? "selection"}`,
+        );
+        return null;
+      }
+    };
+    const selectedTtsProviderId = (context: VoiceTurnContext): string => {
+      try {
+        return selectVoiceProvider("tts", context, true).providerId;
+      } catch (error) {
+        const localId = settingsManager.get("voiceProviders").localTtsId;
+        voiceDiagnostics.recordSelection({
+          kind: "tts",
+          providerId: localId,
+          locality: "local",
+          traceId: context.traceId,
+          turnId: context.turnId,
+          reason: "selector failed closed; emergency local provider",
+          fallbackReason: (error as { code?: string }).code ?? "selection",
+        });
+        return localId;
+      }
+    };
     const conversationManager = new ConversationManager({
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
-      onStateChanged: (snapshot: unknown) => {
+      onStateChanged: (snapshot: any) => {
+        voiceDiagnostics.recordState({
+          traceId: snapshot.traceId,
+          sessionId: snapshot.sessionId,
+          turnId: snapshot.turnId,
+          generation: snapshot.generation,
+          state: snapshot.state,
+        });
         if (orchestrationEnabled()) notchWindow.safeSend(IPC.VOICE_STATE, snapshot);
       },
       onFlushPlayback: () =>
         notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
-      onStateViolation: (snapshot: { invalidTransitionCount: number }, kind: string) =>
+      onStateViolation: (snapshot: { invalidTransitionCount: number }, kind: string) => {
+        voiceDiagnostics.recordAnomaly("state");
+        voiceRollout.record("state-violation", `invalid transition: ${kind}`);
         console.warn(
           `[VOICE:state] violation event=${kind} count=${snapshot.invalidTransitionCount}`,
-        ),
+        );
+      },
     });
     const voiceToolRegistry = buildVoiceToolRegistry();
     const voiceToolPolicyContext = () => {
@@ -920,10 +1210,21 @@ app.whenReady().then(() => {
         toolName?: string;
         invocationHash?: string;
         reason?: string;
-      }) =>
+      }) => {
+        if (
+          event.kind === "denied" &&
+          /replay|token|binding|expired|mutation|wrong/i.test(event.reason ?? "")
+        ) {
+          voiceDiagnostics.recordAnomaly("permission");
+          voiceRollout.record(
+            "permission-anomaly",
+            `bound permission rejected: ${event.reason ?? "denied"}`,
+          );
+        }
         console.log(
           `[VOICE:tool] kind=${event.kind} request=${event.requestId ?? "none"} tool=${event.toolName ?? "none"} invocation=${event.invocationHash?.slice(0, 16) ?? "none"} reason=${event.reason ?? "none"}`,
-        ),
+        );
+      },
     });
     hookHttpServer.setVoiceToolAuthorizationHandler(
       voiceToken,
@@ -1166,6 +1467,24 @@ app.whenReady().then(() => {
     ]).catch((error: unknown) =>
       console.log("[VOICE:provider] startup health failed:", String(error)),
     );
+    const profileProbeTimer = setInterval(() => {
+      if (conversationManager.getSnapshot().state !== "idle") return;
+      for (const circuit of profileCircuits.list()) {
+        if (!profileCircuits.beginProbe(circuit, false)) continue;
+        const controller = new AbortController();
+        void providerRegistry
+          .checkHealth(circuit.providerId, maintenanceContext(), controller.signal)
+          .then(
+            (health: { state: string }) =>
+              profileCircuits.finishProbe(
+                circuit,
+                health.state === "healthy" || health.state === "degraded",
+              ),
+            () => profileCircuits.finishProbe(circuit, false),
+          );
+      }
+    }, 30_000);
+    profileProbeTimer.unref?.();
     ipcMain.handle(IPC.VOICE_STATE_GET, () =>
       orchestrationEnabled() ? conversationManager.getSnapshot() : null,
     );
@@ -1262,7 +1581,7 @@ app.whenReady().then(() => {
                 Math.max(0.8, baseSpeed + (tone ? (TONE_DELTA[tone] ?? 0) : 0)),
               );
               const providers = selectedProviders();
-              const providerId = selectedTtsProviderId();
+              const providerId = selectedTtsProviderId(context);
               const remote = providerId === OPENAI_STREAMING_TTS_PROVIDER_ID;
               const profile = remote ? resolveOpenAiTtsProfile() : null;
               if (remote && profile) {
@@ -1299,22 +1618,55 @@ app.whenReady().then(() => {
                 speed,
                 style: tone,
               };
+              const fallbackBudget = new ProviderFallbackBudget({
+                maxAttempts: 2,
+                allowLocalFallback: providers.allowAutomaticLocalFallback,
+                allowCloudFallback: providers.allowAutomaticCloudFallback,
+              });
+              fallbackBudget.claim(
+                {
+                  providerId,
+                  locality: remote ? "cloud" : "local",
+                  eligible: true,
+                  consented: !remote || providers.allowCloudAssistantText,
+                },
+                false,
+              );
               const selected = synthesizeWithSafeSegmentFallback({
                 primary: () =>
                   providerRegistry.startTts(providerId, plan, signal),
-                fallback: () =>
-                  providerRegistry.startTts(
+                fallback: () => {
+                  if (
+                    !fallbackBudget.claim(
+                      {
+                        providerId: providers.localTtsId,
+                        locality: "local",
+                        eligible: true,
+                        consented: true,
+                      },
+                      true,
+                    )
+                  ) {
+                    throw new Error("TTS fallback attempt budget exhausted");
+                  }
+                  return providerRegistry.startTts(
                     providers.localTtsId,
                     { ...plan, voiceId: voice },
                     signal,
-                  ),
+                  );
+                },
                 allowFallback:
                   remote && providers.allowAutomaticLocalFallback === true,
                 signal,
-                onFallback: (error: unknown) =>
+                onFallback: (error: unknown) => {
+                  voiceDiagnostics.recordFallback(
+                    "tts",
+                    (error as { category?: string })?.category ?? "provider",
+                  );
                   console.warn(
                     `[VOICE:tts] trace=${context.traceId} segment=${segmentId} cloud failed before audio category=${(error as { category?: string })?.category ?? "provider"}; using local fallback`,
-                  ),
+                  );
+                },
               });
               return (async function* () {
                 activeUnifiedTtsProviderId = providerId;
@@ -1722,7 +2074,7 @@ app.whenReady().then(() => {
       if (enabled) {
         const providers = selectedProviders();
         const useRegistry = orchestrationEnabled();
-        const realtimeSttId = selectedRealtimeSttProviderId();
+        const realtimeSttId = selectedRealtimeSttProviderId(randomUUID());
         const useStreamingStt = realtimeSttId !== null;
         const useUnifiedTts = unifiedSpeakerEnabled();
         const mode = `${useRegistry ? "registry" : "legacy"}:${
@@ -2016,7 +2368,28 @@ app.whenReady().then(() => {
             return;
           }
           const accumulator = new CaptureFrameAccumulator(frame.traceId);
-          const realtimeProviderId = selectedRealtimeSttProviderId();
+          const realtimeProviderId = selectedRealtimeSttProviderId(frame.traceId);
+          const fallbackBudget = new ProviderFallbackBudget({
+            maxAttempts: 2,
+            allowLocalFallback: selectedProviders().allowAutomaticLocalFallback,
+            allowCloudFallback: selectedProviders().allowAutomaticCloudFallback,
+          });
+          if (realtimeProviderId) {
+            fallbackBudget.claim(
+              {
+                providerId: realtimeProviderId,
+                locality:
+                  realtimeProviderId === OPENAI_REALTIME_STT_PROVIDER_ID
+                    ? "cloud"
+                    : "local",
+                eligible: true,
+                consented:
+                  realtimeProviderId !== OPENAI_REALTIME_STT_PROVIDER_ID ||
+                  selectedProviders().allowCloudMicrophoneAudio,
+              },
+              false,
+            );
+          }
           const liveFrames = realtimeProviderId
             ? new LiveVoiceFrameStream({ maxFrames: 100, maxBytes: 131_072 })
             : null;
@@ -2038,6 +2411,7 @@ app.whenReady().then(() => {
             liveFrames,
             controller,
             providerId: realtimeProviderId,
+            fallbackBudget,
             streamingResult,
             streamingUnavailable: false,
             ended: false,
@@ -2146,12 +2520,24 @@ app.whenReady().then(() => {
             streaming: stream.streamingResult,
             batchFallback: async (streamingError: unknown) => {
               if (stream.cancelled) throw streamingError;
-              if (
-                stream.providerId === OPENAI_REALTIME_STT_PROVIDER_ID &&
-                !selectedProviders().allowAutomaticLocalFallback
-              ) {
+              const cloudReplay =
+                stream.providerId === OPENAI_REALTIME_STT_PROVIDER_ID;
+              const localProviderId = selectedProviders().localSttId;
+              if (!stream.fallbackBudget.claim(
+                {
+                  providerId: localProviderId,
+                  locality: "local",
+                  eligible: true,
+                  consented: true,
+                },
+                true,
+              )) {
                 throw streamingError;
               }
+              voiceDiagnostics.recordFallback(
+                "stt",
+                `${cloudReplay ? "cloud" : "local"}-${(streamingError as { category?: string })?.category ?? "provider"}`,
+              );
               console.warn(
                 `[VOICE:stt] trace=${end.traceId} streaming failed category=${
                   (streamingError as { category?: string })?.category ?? "provider"
@@ -2318,6 +2704,8 @@ app.whenReady().then(() => {
       interruptActiveVoice("barge-in");
     });
     app.once("before-quit", () => {
+      clearInterval(profileProbeTimer);
+      ipcMain.removeListener(IPC.VOICE_DIAGNOSTICS_AUDIO, voiceRolloutAudioHandler);
       unregisterOpenAiValidator();
       providerRegistry.dispose();
       conversationManager.dispose();

@@ -514,6 +514,31 @@ body {
   overflow-wrap: anywhere;
 }
 
+.provider-diagnostics {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  padding: 8px;
+  border: 1px solid #2d3148;
+  border-radius: 8px;
+}
+
+.provider-diagnostic-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.provider-diagnostic-row span:first-child {
+  color: #e2e8f0;
+}
+
+.provider-waterfall {
+  overflow-wrap: anywhere;
+}
+
 .provider-profile {
   display: flex;
   align-items: center;

@@ -295,8 +295,13 @@ function MascotApp() {
             duplexGovernor = new DuplexGovernor({
               naturalBargeInEnabled: () =>
                 naturalBargeInRef.current && audioWorkletCaptureRef.current,
-              onModeChange: (mode, reason) =>
-                console.log(`[VOICE:duplex] mode=${mode} reason=${reason}`),
+              onModeChange: (mode, reason) => {
+                console.log(`[VOICE:duplex] mode=${mode} reason=${reason}`);
+                window.foxy.voiceDiagnosticsAudio({
+                  duplexMode: mode,
+                  duplexReason: reason,
+                });
+              },
               onDuck: (ducked) => voiceTts?.setDucked(ducked),
               onAccept: () => {
                 // Acoustic acceptance mutes locally first; main invalidates the
@@ -314,6 +319,12 @@ function MascotApp() {
                   duplexGovernor?.observeRenderReference(metric.value as never);
                 if (metric.type === "complete" || metric.type === "flush")
                   duplexGovernor?.reset(metric.type);
+                if (
+                  metric.type === "flush" &&
+                  (metric.value as { underruns?: number } | undefined)?.underruns
+                ) {
+                  window.foxy.voiceDiagnosticsAudio({ speakerUnderrun: true });
+                }
               },
             });
             const recorder = audioWorkletCaptureRef.current
@@ -485,6 +496,11 @@ function MascotApp() {
               console.log(`[VOICE:wake] edge-event=${event.type}`);
               if (event.type === "device-profile") {
                 duplexGovernor?.observeDevice({
+                  echoCancellation: event.echoCancellation,
+                  headset: event.headset,
+                });
+                window.foxy.voiceDiagnosticsAudio({
+                  deviceLabel: event.deviceLabel,
                   echoCancellation: event.echoCancellation,
                   headset: event.headset,
                 });

@@ -288,4 +288,8 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.VOICE_PROFILE_DELETE, profileId),
   voiceProfileTest: (profileId: string) =>
     ipcRenderer.invoke(IPC.VOICE_PROFILE_TEST, profileId),
+  voiceDiagnosticsMode: (enabled: boolean) =>
+    ipcRenderer.invoke(IPC.VOICE_DIAGNOSTICS_MODE, enabled),
+  voiceDiagnosticsAudio: (value: unknown) =>
+    ipcRenderer.send(IPC.VOICE_DIAGNOSTICS_AUDIO, value),
 });

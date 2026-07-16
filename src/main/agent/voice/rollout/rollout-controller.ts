@@ -1,0 +1,175 @@
+import type { VoiceFeatureFlags } from "../../../../shared/voice-orchestration";
+import type { VoiceDiagnostics } from "../observability";
+
+export type VoiceRolloutSignal =
+  | "state-violation"
+  | "credential-privacy"
+  | "post-cancel-output"
+  | "provider-crash"
+  | "echo-self-trigger"
+  | "slo-regression"
+  | "permission-anomaly";
+
+export interface VoiceRolloutControllerOptions {
+  installationId: string;
+  getFlags: () => VoiceFeatureFlags;
+  setFlags: (flags: VoiceFeatureFlags) => void;
+  diagnostics?: VoiceDiagnostics;
+  now?: () => number;
+  windowMs?: number;
+  thresholds?: Partial<Record<VoiceRolloutSignal, number>>;
+}
+
+export interface VoiceRollbackRecord {
+  signal: VoiceRolloutSignal | "kill-switch";
+  reason: string;
+  disabledFlags: Array<keyof VoiceFeatureFlags>;
+  occurredAtMs: number;
+}
+
+const DEFAULT_THRESHOLDS: Record<VoiceRolloutSignal, number> = {
+  "state-violation": 1,
+  "credential-privacy": 1,
+  "post-cancel-output": 2,
+  "provider-crash": 3,
+  "echo-self-trigger": 2,
+  "slo-regression": 5,
+  "permission-anomaly": 1,
+};
+
+const AFFECTED_FLAGS: Record<VoiceRolloutSignal, Array<keyof VoiceFeatureFlags>> = {
+  "state-violation": ["eventOrchestration"],
+  "credential-privacy": ["cloudStt", "cloudTts", "autoProviderSelection"],
+  "post-cancel-output": [
+    "streamingStt",
+    "cloudStt",
+    "unifiedSpeaker",
+    "cloudTts",
+    "naturalBargeIn",
+    "autoProviderSelection",
+  ],
+  "provider-crash": ["streamingStt", "cloudStt", "unifiedSpeaker", "cloudTts", "autoProviderSelection"],
+  "echo-self-trigger": ["naturalBargeIn"],
+  "slo-regression": ["autoProviderSelection"],
+  "permission-anomaly": ["structuredTools"],
+};
+
+/** Local canary guard. It can only turn affected rollout flags off. */
+export class VoiceRolloutController {
+  readonly cohort: number;
+  private readonly now: () => number;
+  private readonly windowMs: number;
+  private readonly thresholds: Record<VoiceRolloutSignal, number>;
+  private readonly signals = new Map<VoiceRolloutSignal, number[]>();
+  private readonly disabled = new Set<keyof VoiceFeatureFlags>();
+  private lastRollback?: VoiceRollbackRecord;
+
+  constructor(private readonly options: VoiceRolloutControllerOptions) {
+    this.now = options.now ?? Date.now;
+    this.windowMs = Math.max(10_000, options.windowMs ?? 5 * 60_000);
+    this.thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
+    this.cohort = stableCohort(options.installationId);
+    this.publish();
+  }
+
+  eligible(percent: number): boolean {
+    const bounded = Math.max(0, Math.min(100, Math.floor(percent)));
+    return this.cohort < bounded;
+  }
+
+  record(
+    signal: VoiceRolloutSignal,
+    detail = signal,
+    affectedOverride?: Array<keyof VoiceFeatureFlags>,
+  ): VoiceRollbackRecord | undefined {
+    const now = this.now();
+    const history = (this.signals.get(signal) ?? []).filter(
+      (timestamp) => timestamp >= now - this.windowMs,
+    );
+    history.push(now);
+    this.signals.set(signal, history);
+    if (history.length < this.thresholds[signal]) return undefined;
+    history.length = 0;
+    return this.disable(signal, detail, affectedOverride ?? AFFECTED_FLAGS[signal]);
+  }
+
+  killSwitch(
+    flags: Array<keyof VoiceFeatureFlags>,
+    reason = "operator kill switch",
+  ): VoiceRollbackRecord | undefined {
+    return this.disable("kill-switch", reason, flags);
+  }
+
+  snapshot(): {
+    cohort: number;
+    disabledFlags: string[];
+    lastRollbackReason?: string;
+    lastRollbackAtMs?: number;
+  } {
+    return {
+      cohort: this.cohort,
+      disabledFlags: [...this.disabled].sort(),
+      lastRollbackReason: this.lastRollback?.reason,
+      lastRollbackAtMs: this.lastRollback?.occurredAtMs,
+    };
+  }
+
+  lastRollbackRecord(): VoiceRollbackRecord | undefined {
+    return this.lastRollback
+      ? { ...this.lastRollback, disabledFlags: [...this.lastRollback.disabledFlags] }
+      : undefined;
+  }
+
+  private disable(
+    signal: VoiceRollbackRecord["signal"],
+    reason: string,
+    affected: Array<keyof VoiceFeatureFlags>,
+  ): VoiceRollbackRecord | undefined {
+    const current = this.options.getFlags();
+    const next = { ...current };
+    const changed: Array<keyof VoiceFeatureFlags> = [];
+    for (const flag of affected) {
+      if (next[flag] === true) {
+        next[flag] = false;
+        changed.push(flag);
+        this.disabled.add(flag);
+      }
+    }
+    if (!changed.length) {
+      this.publish();
+      return undefined;
+    }
+    this.options.setFlags(next);
+    this.lastRollback = {
+      signal,
+      reason: boundedReason(reason),
+      disabledFlags: changed,
+      occurredAtMs: this.now(),
+    };
+    this.publish();
+    return this.lastRollbackRecord();
+  }
+
+  private publish(): void {
+    this.options.diagnostics?.setRollout(this.snapshot());
+  }
+}
+
+export function stableCohort(installationId: string): number {
+  // FNV-1a gives a stable, dependency-free 0..99 bucket. The identifier never
+  // leaves the machine and is not included in diagnostics.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < installationId.length; index++) {
+    hash ^= installationId.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % 100;
+}
+
+function boundedReason(reason: string): string {
+  return String(reason)
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}

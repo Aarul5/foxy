@@ -8,6 +8,7 @@ export interface VoiceFeatureFlags {
   cloudTts: boolean;
   naturalBargeIn: boolean;
   structuredTools: boolean;
+  autoProviderSelection: boolean;
 }
 
 /**
@@ -24,6 +25,7 @@ export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   cloudTts: false,
   naturalBargeIn: false,
   structuredTools: false,
+  autoProviderSelection: false,
 };
 
 export function normalizeVoiceFeatureFlags(

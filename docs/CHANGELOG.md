@@ -1,5 +1,81 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 11: hybrid selection, observability, and rollout
+
+### Done
+
+- Added a deterministic hybrid selector that first enforces privacy, consent,
+  enterprise/user policy, credentials, network, required language/streaming/
+  cancellation capability, health, and circuit state; it then scores explicit
+  preference, warm state, device pressure, recent latency/error rate, and
+  estimated operation cost. The result is pinned for the turn/generation and
+  automatic selection has its own default-off rollout flag.
+- Added circuit identity per provider, credential-profile revision, and STT/TTS
+  leg. Authentication opens immediately, quota/rate-limit failures are
+  weighted, retry-after is honored, and half-open health probes run only while
+  the conversation is idle. Credential rotation receives a new circuit
+  identity without mutating profile data.
+- Added a two-attempt per-operation fallback budget with a visited-provider
+  set. Local fallback follows its explicit policy; cloud fallback is impossible
+  without both the cloud-fallback setting and exact leg consent. STT produces
+  one final transcript, and TTS fallback remains before the first emitted/
+  potentially audible frame so speech is not duplicated.
+- Added a local content-free diagnostics store for turn/state waterfalls,
+  selection and fallback reasons, provider health/circuit/warm state, latency,
+  error rate, cancellation/late-output counters, cloud bytes/audio duration/
+  usage/cost, AEC/headset/duplex state, device label, speaker underruns, and
+  rollout state. Redaction removes bearer/query/key material, emails, paths,
+  and control characters; audio, transcript, prompt, response, and tool content
+  are never accepted by the store.
+- Added a live diagnostics panel with active STT/TTS locality, credential
+  profile status, provider health and circuit, warm/cold state, last latency,
+  fallback reason, audio device/AEC/headset/duplex status, rollout cohort, and
+  last-turn waterfall. A user can enable enhanced local diagnostics for ten
+  minutes; it expires automatically and exposes no credential read API.
+- Added stable local canary cohorts and rolling safety thresholds. The rollback
+  controller can only turn affected flags off on state violations, privacy/
+  credential anomalies, repeated post-cancel output, provider crash loops,
+  echo self-trigger, SLO regression, or bound-permission anomalies. It never
+  auto-enables a feature or mutates provider settings, encrypted credentials,
+  conversation history, or user content.
+- Kept local/local and the legacy local push-to-talk route available: every new
+  Phase 11 behavior remains behind existing rollout gates, and
+  `autoProviderSelection` defaults off.
+
+### Verification
+
+- Phase 11 focused suites: 187 assertions pass across the selector matrix and
+  property invariants, profile/leg circuit transitions, fallback loops and
+  budgets, redaction/diagnostic expiry, rollback scope, production wiring, and
+  a virtual eight-hour/28,800-turn soak with offline periods, CPU/memory
+  pressure, quota failures, credential rotations, consent/policy changes, and
+  repeated provider switching at turn boundaries.
+- TypeScript and production bundles: main, preload, notch, panel, and voice MCP
+  build successfully.
+- Voice regression suite: all 72 harnesses pass, including positive/negative
+  flows, cancellation, late-output quarantine, cloud consent, local fallback,
+  permission binding, latency, packaged worker resolution, and prior behavior.
+
+### Not done, and why
+
+- A physical eight-hour microphone/speaker soak and acoustic ear test were not
+  run in this non-interactive workspace. The deterministic virtual soak covers
+  orchestration lifetime and fault transitions; real device drift, thermal
+  behavior, and room echo still require the release-lab matrix.
+- A clean Windows VM portable local/local turn and live cloud STT/TTS cohorts
+  were not run here because they require packaged-machine control and secure
+  disposable provider credentials. Offline contract/fake-server tests and
+  packaged-resource resolution remain green without transmitting user data.
+- Two stable release cycles and commercial cloud privacy/latency/reliability/
+  cost gates cannot be claimed from one implementation session. All canary,
+  visibility, and automatic rollback mechanisms are implemented, but automatic
+  provider selection and cloud/natural-barge cohorts remain default-off until
+  those operational gates are completed.
+- The rollback controller is deliberately local and fail-safe; Foxy has no
+  renderer-controlled remote-config channel that can turn a feature on. A
+  signed fleet rollout service may supply cohort percentages later, but it must
+  preserve this one-way local kill-switch rule.
+
 ## 2026-07-16 — Voice Agent Phase 10: structured tool policy and permissions
 
 ### Done
