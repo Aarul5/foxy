@@ -1,13 +1,17 @@
 # Foxy Voice Agent Implementation Plan
 
-**Status:** Proposed implementation sequence; documentation only<br>
+**Status:** Phases 0–11 implemented behind rollout gates; automated release gate passed; physical/canary validation pending<br>
 **Date:** 2026-07-16<br>
 **Source design:** [`voice-agent-orchestration.md`](voice-agent-orchestration.md)<br>
-**Constraint:** Do not begin product-code work from this document until the architecture, provider policy, and first cloud-provider choices are approved
+**Constraint:** This document and the source design are the implementation source of truth. Cloud transmission, structured writes, natural full duplex, and automatic provider selection remain independently gated until their acceptance criteria are met
 
 ## 1. Outcome
 
-Implement the production voice orchestration design without breaking Foxy's working voice loop. Delivery is incremental: first wrap current behavior behind stable contracts, then centralize state/cancellation, then make audio and STT truly streaming, then add opt-in cloud speech providers, measured duplex, structured permissions, and production rollout controls.
+The production voice orchestration design is now implemented without removing
+Foxy's compatibility path. Delivery remains incremental at runtime: local
+adapters and orchestration can be enabled independently, while cloud speech,
+natural duplex, structured writes, and automatic selection require their own
+policy and rollout gates.
 
 The final system must support these independently selected speech configurations:
 
@@ -20,6 +24,46 @@ The final system must support these independently selected speech configurations
 
 No phase may make cloud transmission an implicit consequence of enabling voice.
 
+### 1.1 Current implementation snapshot
+
+| Phase | Delivered state | Remaining release evidence |
+| --- | --- | --- |
+| 0 — Baseline/packaging | Turn/trace/generation IDs, latency spans, packaged Whisper resource path, feature flags | Physical clean-machine portable turn |
+| 1 — Contracts/config/secrets | Normalized STT/TTS contracts, local-default migration, safeStorage credential profiles, dedicated validated IPC | Owner review of live cloud profiles/terms |
+| 2 — Orchestration | Typed event bus, pure reducer, six authoritative states, cancellation tree, generation quarantine | Continue compatibility-facade cleanup after rollout |
+| 3 — Local adapters | Registered local Whisper batch/streaming and Kokoro adapters with health/circuit state | Representative low-end hardware timings |
+| 4 — Audio edge/VAD | Shared AudioWorklet, 20 ms bounded frames, local adaptive VAD, manual and hands-free capture ownership | Microphone/noise/device matrix |
+| 5 — Streaming STT | Supervised framed Whisper, partial stability, 60 s turns, 90 s cold start, bounded batch fallback/retries | Physical long-form and slow-CPU validation |
+| 6 — TTS/speaker | Unified segmented speech pipeline, normalized providers, bounded sequenced speaker, underrun telemetry | Physical ear/underrun matrix |
+| 7 — Cloud STT | Opt-in OpenAI Realtime STT adapter, consent/credentials, cancellation and local fallback | Region, retention, quota, live credential acceptance |
+| 8 — Cloud TTS | Opt-in OpenAI streaming TTS adapter, voice catalog/cache, safe segment fallback | Voice rights/quality and live credential acceptance |
+| 9 — Duplex/barge-in | Duplex governor, wake arbitration, echo self-trigger rollback; deterministic cancel-and-listen hotkey correction | Natural arbitrary interruption only on acoustically qualified devices |
+| 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
+| 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
+
+The implementation has 77 deterministic voice harnesses. Main, preload,
+notch, usage-panel, and voice-MCP production builds pass. Source defaults for
+all orchestration gates remain false; the local release-candidate test profile
+enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
+unified speaker, and natural barge-in while leaving both cloud gates,
+`structuredTools`, and `autoProviderSelection` false.
+
+### 1.2 Conversation remediation checkpoints
+
+The post-implementation physical test findings were addressed as separate,
+reversible commits:
+
+| Stage | Commit | Result |
+| --- | --- | --- |
+| Behavior audit | `da1cc64` | Durable content-free capture, endpoint, state, provider, cancellation, latency, and duplex evidence |
+| Long turns | `60afb10` | Manual capture submits only on the second hotkey; hands-free waits through 3–4 second pauses; 60 second bounds |
+| VAD/STT readiness | `ee1f22e` | Production local VAD, long-turn streaming limits, supervised cold/warm recovery, batch fallback |
+| Correction ownership | `ba21cff` | Hotkey during thinking/speaking cancels stale work and immediately records the replacement correction |
+| Response latency | `c5c12c8` | Local clock/date/day intents and a reusable read-only Haiku stream process; write/Sonnet lanes stay one-shot |
+
+The full done/not-done/why record for each checkpoint is in
+[`CHANGELOG.md`](CHANGELOG.md).
+
 ## 2. Current code baseline
 
 The plan assumes the current `foxy-connector` branch and its existing behavior.
@@ -28,7 +72,7 @@ The plan assumes the current `foxy-connector` branch and its existing behavior.
 
 | Current file/module | Existing responsibility | Migration role |
 | --- | --- | --- |
-| `src/notch-renderer/voice/recorder.ts` | `getUserMedia`, 16 kHz `ScriptProcessorNode`, full-turn PCM buffer | Keep behind a capture facade until `AudioWorklet` replacement is proven |
+| `src/notch-renderer/voice/recorder.ts` | Legacy `ScriptProcessorNode` compatibility capture | Keep only as the flag-off fallback; `audio-edge.ts` owns the shared AudioWorklet path when enabled |
 | `src/notch-renderer/voice/endpoint.ts` | Pure RMS endpoint detector | Retain as deterministic fallback/signal inside adaptive endpoint policy |
 | `src/notch-renderer/voice/wake-gate.ts` | Pure RMS wake-window gate | Retain as local pre-cloud privacy gate |
 | `src/notch-renderer/voice/wake-listener.ts` | Wake capture and state-tagged playback listening | Move onto the shared audio edge without changing wake semantics first |
@@ -46,25 +90,37 @@ The plan assumes the current `foxy-connector` branch and its existing behavior.
 
 ### 2.2 Existing settings and IPC
 
-Current settings include `voiceEnabled`, `voiceHotkey`, `voiceTtsVoice`, `voiceTtsSpeed`, and `voiceWakeEnabled`. Current IPC transfers a full `Float32Array` after capture and sends synthesized WAV chunks to the renderer.
+Settings retain `voiceEnabled`, `voiceHotkey`, `voiceTtsVoice`,
+`voiceTtsSpeed`, and `voiceWakeEnabled`, and now add provider policy,
+credential-profile references, and independent orchestration flags. The enabled
+audio path streams validated bounded frames while retaining one bounded final
+PCM buffer for batch fallback compatibility; synthesized output is sequenced
+and generation-labelled.
 
-The migration must:
+The compatibility/migration invariants are:
 
 - preserve those keys and their defaults;
 - treat `voiceTtsVoice` as the selected local Kokoro voice until migrated;
-- add provider policy as an optional nested setting with local defaults;
+- provider policy remains optional and migrates to local defaults;
 - never store API keys through generic `SETTINGS_SET`;
-- version new IPC/audio frame schemas so old renderer/main combinations fail clearly during development.
+- versioned IPC/audio frame schemas make old renderer/main combinations fail clearly during development.
 
-### 2.3 Existing test baseline
+### 2.3 Current test baseline
 
-The current voice harness covers abort behavior, chunk ordering, process resolution, controller/chunk state, endpointing, greetings, head gating, rules loading, speech pipeline, stream parsing, argument construction, session streaming, wake gating/matching/routing, and a manual live Claude smoke.
+The current 77-harness voice suite covers state properties, abort/generation
+quarantine, chunk/frame bounds, manual and adaptive endpointing, wake routing,
+local/cloud provider contracts, secrets/privacy, circuits/fallback, structured
+permissions, persistent model reuse, failure injection, rollout, soak, and
+production wiring. Live Claude and physical acoustic checks remain explicit
+manual gates.
 
 Every implementation phase must keep the existing harness green and add focused contract/state/provider tests. Rewriting existing tests wholesale is not acceptable because they protect shipped behavior.
 
-### 2.4 Known deployment gap to close early
+### 2.4 Packaging status
 
-The portable build configuration includes the Kokoro model but does not currently copy `transcribe_server.py` into packaged resources, while runtime code resolves it from the source tree. A clean-machine packaging smoke must be introduced before provider work is considered releasable.
+The portable build copies `transcribe_server.py` into packaged resources and
+runtime resolves packaged/development paths separately. A physical clean-machine
+portable voice turn remains required before general availability.
 
 ## 3. Delivery principles
 
@@ -190,7 +246,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 17 voice harnesses.
+- Existing 77 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -245,7 +301,7 @@ Error categories should include:
 
 #### P1.4 Add dedicated IPC and settings UI plan
 
-Future product work adds dedicated handlers for:
+The product exposes dedicated validated handlers for:
 
 - list provider capabilities/health;
 - list redacted profiles;
@@ -768,9 +824,11 @@ Auto-disable affected flags on state violations, credential/privacy anomalies, r
 - Rollback does not corrupt settings, credentials, or conversation history.
 - The current local push-to-talk path remains available as emergency fallback.
 
-## 18. Test inventory to add
+## 18. Test inventory
 
-Planned test files should follow the existing lightweight voice harness pattern until the repository adopts a general test runner.
+The lightweight voice harness pattern is implemented and remains the required
+regression boundary. The list below is a logical inventory; current filenames
+may be more specific (for example, separate wiring and provider-runtime tests).
 
 ```text
 tests/voice/
@@ -800,9 +858,11 @@ tests/voice/
 
 Live provider tests are opt-in and skipped without secure CI credentials. Unit/contract tests use fake servers and never require network access.
 
-## 19. Pull request sequence
+## 19. Review and change sequence
 
-Keep changes reviewable and independently reversible.
+Keep future changes reviewable and independently reversible. The table records
+the original delivery boundaries; completed code remains separated by the same
+flags and provider contracts.
 
 | PR | Scope | Behavior change |
 | --- | --- | --- |
@@ -824,11 +884,22 @@ Do not combine first cloud STT and cloud TTS adapters in one PR; their privacy, 
 
 ## 20. Verification commands and evidence
 
-Exact commands may be adjusted if the project test runner changes. Each implementation PR should record:
+The automated release gate used for the current implementation is:
 
-```text
+```powershell
 npm run test:voice
-npm run build
+npm run build:main
+npm run build:preload
+npm run build:mascot
+npm run build:panel
+npm run build:voice-mcp
+```
+
+It must report all 77 voice harnesses passing and every production build
+completing. Packaging is a separate release/manual gate because it fetches and
+bundles runtime models:
+
+```powershell
 npm run package
 ```
 
@@ -860,15 +931,44 @@ Networked live tests must identify provider/profile by non-secret label, record 
 | Stop while thinking | LLM/providers abort; no later speech |
 | Stop while speaking | Speaker mutes within target; late cloud/local frames dropped |
 | Correction during speech | Old generation cancelled; replacement transcript controls next reply |
+| Manual long-form turn | First `Ctrl+Shift+V` starts recording; 3–4 second pauses do not submit; second hotkey submits exactly once |
+| Hands-free thinking pause | A 2–3 second pause remains listening; a completed utterance ends only after the adaptive margin |
+| Correction while thinking/speaking | One hotkey cancels old work and immediately shows recording; speak correction; second hotkey submits |
+| Exact “What is the time?” | Local answer is spoken without model startup; follow-up listening resumes |
+| Repeated ordinary questions | First non-local turn may be cold; compatible following Haiku turns log `model.lane` reuse |
 | Permission request then “yes” | Only exact bound invocation runs once |
 | Permission request then interruption | Approval invalid; old action does not run |
 | Window recreation | State/provider indicator/active interaction rehydrate |
 | Device hot-swap | Explicit continuation or safe idle; never unintended output device |
 | Portable clean machine | Python worker/Kokoro/models/resources resolve without source tree |
 
+### 21.1 Behavior audit during a physical test
+
+Foxy writes the durable audit to
+`%APPDATA%\foxy\logs\audit-YYYY-MM-DD.log`. Tail only voice records while
+reproducing a turn:
+
+```powershell
+$log = Join-Path $env:APPDATA "foxy\logs\audit-$(Get-Date -Format yyyy-MM-dd).log"
+Get-Content $log -Wait | Select-String "\[VOICE\]"
+```
+
+Record the wall-clock test time, trigger (`manual`, wake, or hands-free),
+expected result, actual result, microphone/headset/speaker class, and whether
+the turn was cold or warm. Do not add transcript or audio content to bug
+reports. Correlate by `traceId`; inspect `capture.*`, `endpoint.*`, state,
+provider outcome, cancellation, `model.lane`, latency, duplex, and rollout
+events. If a flag returns to false, first look for the corresponding automatic
+rollback event instead of treating the settings write as the root cause.
+
+The `better-sqlite3` `NODE_MODULE_VERSION` error is unrelated to voice capture
+but should be repaired before broader app testing with `npm run rebuild`, using
+the Electron/Node version that launches Foxy.
+
 ## 22. Approval gates and unresolved decisions
 
-Implementation must pause for owner/security approval at these gates:
+The adapters and policy code exist, but these capabilities remain disabled
+until owner/security acceptance at their gates:
 
 1. Local incremental STT engine and license.
 2. First cloud STT provider, region, retention, pricing, and data terms.
@@ -879,25 +979,28 @@ Implementation must pause for owner/security approval at these gates:
 7. Natural barge-in acoustic thresholds and eligible-device policy.
 8. Final transcript/history retention default.
 
-Phases 0–3 can proceed after architecture approval without choosing cloud vendors. Cloud adapter phases cannot begin until their respective provider gate is resolved.
+These gates block enablement and rollout, not compilation or deterministic
+contract tests. No cloud leg may transmit data merely because the adapter is
+installed.
 
 ## 23. Completion checklist
 
-- [ ] Current local voice behavior is captured by tests and baseline telemetry.
+- [x] Current local voice behavior is captured by tests and baseline telemetry.
 - [ ] Portable local voice works on a clean machine.
-- [ ] Provider contracts and deterministic fakes exist.
-- [ ] Local/local is the migration/default configuration.
-- [ ] Credentials are OS-encrypted and never exposed to renderer/settings/logs.
-- [ ] One reducer owns all six dialogue states.
-- [ ] Generation cancellation blocks all late output.
-- [ ] Audio capture and local STT are streaming and bounded.
-- [ ] Local TTS and speaker use normalized frames/backpressure.
-- [ ] Cloud STT is independently opt-in and locally wake-gated.
-- [ ] Cloud TTS is independently opt-in and receives speakable text only.
-- [ ] Fallback cannot widen privacy or duplicate transcript/audio/action.
-- [ ] Barge-in flushes speaker first and cancels all eligible providers.
-- [ ] Tool writes require invocation-bound authorization.
-- [ ] Provider/state/latency/privacy observability passes redaction tests.
-- [ ] Acoustic, fault-injection, soak, and manual ear gates pass.
-- [ ] Feature flags and automatic rollback are proven.
-- [ ] Documentation, settings help, and privacy disclosures match implementation.
+- [x] Provider contracts and deterministic fakes exist.
+- [x] Local/local is the migration/default configuration.
+- [x] Credentials are OS-encrypted and never exposed to renderer/settings/logs.
+- [x] One reducer owns all six dialogue states.
+- [x] Generation cancellation blocks all late output.
+- [x] Audio capture and local STT are streaming and bounded.
+- [x] Local TTS and speaker use normalized frames/backpressure.
+- [x] Cloud STT is independently opt-in and locally wake-gated.
+- [x] Cloud TTS is independently opt-in and receives speakable text only.
+- [x] Fallback cannot widen privacy or duplicate transcript/audio/action.
+- [x] Barge-in flushes speaker first and cancels all eligible providers.
+- [x] Tool writes require invocation-bound authorization.
+- [x] Provider/state/latency/privacy observability passes redaction tests.
+- [ ] Physical acoustic and manual ear gates pass.
+- [x] Fault-injection and automated soak gates pass; acoustic/manual ear gates remain.
+- [x] Feature flags and automatic rollback are proven by deterministic tests.
+- [x] Engineering documentation and privacy boundaries match implementation.

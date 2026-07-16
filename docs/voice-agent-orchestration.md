@@ -1,6 +1,6 @@
 # Foxy Voice Agent Orchestration
 
-**Status:** Production engineering design<br>
+**Status:** Implemented production reference; automated release gate passed, physical/canary validation pending<br>
 **Date:** 2026-07-16<br>
 **Scope:** Windows Electron voice experience with continuous, low-latency, interruption-friendly conversation similar in feel to ChatGPT Voice<br>
 **Approach:** Evolve Foxy's shipped voice stack behind adapters and feature flags; do not replace working components all at once<br>
@@ -8,7 +8,14 @@
 
 ## 1. Executive summary
 
-Foxy already has the important vertical slice: microphone capture, local endpoint detection, native Whisper transcription, a conversational Claude session with MCP tools, streamed text, streamed Kokoro speech, spoken permissions, wake-word handling, follow-up listening, and barge-in. The next step is to turn those cooperating modules into one production-grade real-time system.
+Foxy now implements the production orchestration described here behind independent
+feature flags: shared AudioWorklet capture, adaptive local VAD/endpointing,
+streaming STT with bounded fallback, authoritative conversation state and
+generation cancellation, hybrid STT/TTS providers, bounded speech playback,
+structured tool authorization, full-duplex qualification, content-free
+diagnostics, and automatic rollback. The current release-candidate work focuses
+on physical acoustic validation and measured rollout rather than another
+architecture rewrite.
 
 The target architecture has one authoritative `ConversationManager` in the Electron main process. It owns the turn state, cancellation generation, permission context, session memory, and typed event stream. Audio capture and playback stay in the renderer, compute-heavy speech services run in long-lived workers, and all model/tool providers sit behind replaceable interfaces.
 
@@ -23,20 +30,20 @@ The experience should obey four invariants:
 
 This design is grounded in the current `foxy-connector` implementation.
 
-| Area | Implemented today | Production limitation to address |
+| Area | Implemented today | Remaining production validation |
 | --- | --- | --- |
-| Microphone | Renderer `getUserMedia`, mono capture, `echoCancellation` and `noiseSuppression` enabled | Deprecated `ScriptProcessorNode`; 4096-sample callbacks; full utterance buffered and copied over IPC |
-| Endpointing | RMS detector: 600 ms minimum speech, 900 ms trailing silence, 15 s cap, 5 s no-speech cancel | Fixed thresholds; no semantic endpointing; weak in variable noise |
-| Wake listening | Opt-in RMS gate over a roughly 2 s ring buffer; supports “Hey Foxy” and “Foxy” | Wake windows are batch-transcribed; false-positive and latency behavior are not continuously measured |
-| STT | Persistent local `faster-whisper` Python worker, `base.en` | Batch per utterance through a temporary PCM file; no partial or stable transcript events |
-| Conversation | `VoiceSession` routes stop, permissions, interaction choices, and conversation; same-day Claude session survives restarts | State is distributed across renderer controller, session booleans, brain child process, and audio queue |
-| LLM | A new `claude -p` process per turn; `stream-json`; Haiku/Sonnet routing; MCP access; hook isolation | Process startup and MCP initialization add tail latency; tool intent is not a structured application-owned protocol |
-| Tools | Foxy read-only MCP plus Slack/Notion/ADO connectors; built-in dangerous tools blocked | Write safety relies partly on disallowed-name lists and the textual `[CONFIRM]` convention |
-| TTS | Local Kokoro, streamed by sentence; tone-aware speed; cached smart acknowledgement | Sentence boundaries can create gaps; no adaptive buffer target or explicit backpressure contract |
-| Speaker | Ordered renderer chunk queue; turn/sequence identifiers; immediate cancellation | Playback is not an explicit render reference for echo analysis; underruns are not measured |
-| Barge-in | Stop and wake-prefixed corrections work during playback; process tree and speech pipeline abort | Command-only duplex is deliberately conservative; arbitrary natural interruption is not yet safe |
-| Interaction | `InteractionBroker` unifies visual and spoken ask/confirm flows | Voice and tool permissions need invocation-bound, expiring approval objects |
-| Tests | Seventeen deterministic voice harnesses plus manual live smoke | No acoustic lab suite, state-model property tests, long soak, or latency SLO gate |
+| Microphone | Shared renderer AudioWorklet edge, mono 20 ms frames, Chromium echo/noise processing, bounded foreground and wake streams | Physical device hot-swap and clean-machine microphone matrix |
+| Endpointing | Manual push-to-talk owns the floor until the second hotkey; hands-free uses adaptive noise/VAD/STT margins, 15 s dead-air cancellation, and a 60 s safety cap | Tune against labelled microphones, accents, noise, and long-form speech |
+| Wake listening | Shared local wake gate supports “Hey Foxy” and “Foxy” without stealing foreground stream ownership | Measure false wakes/misses and speaker-echo behavior on representative devices |
+| STT | Supervised local streaming Whisper, stable partial hints, 60 s frame bounds, 90 s cold allowance, bounded batch fallback and warm retries; opt-in OpenAI Realtime adapter | Live slow-CPU and network-loss timing matrix |
+| Conversation | Main-process `ConversationManager`, reducer, typed event bus, turn generation, quarantine, and compatibility `VoiceSession` facade | Continue removing compatibility-only distributed UI state after rollout |
+| LLM | Streamed Claude CLI; reusable read-only Haiku `stream-json` lane; one-shot Sonnet/write lanes; device-local time/date/day intents | First non-local cold turn and provider/network latency remain real; run live subscription smoke |
+| Tools | Application-owned registry, schemas, risk policy, invocation-bound tokens, authorization hook, idempotency, and exact-argument router behind `structuredTools` | Owner acceptance of write catalogs and destructive review UX |
+| TTS | Normalized local Kokoro and opt-in OpenAI streaming adapters, safe segment fallback, cancellation, catalog cache, and unified speech pipeline | Physical voice quality and cloud region/terms acceptance |
+| Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
+| Barge-in | Hotkey correction cancels thinking/speaking and immediately records the replacement; wake and qualified natural barge-in share generation cancellation | Natural arbitrary interruption remains enabled only when duplex/AEC qualification passes |
+| Interaction | `InteractionBroker` plus exact, expiring, one-use tool authorization | End-to-end owner review for each sensitive/write connector |
+| Tests | 77 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
 
 The existing modules remain useful adapters during rollout. In particular, `VoiceBrain`, `VoiceSession`, `SpeechTurn`, `InteractionBroker`, `NativeWhisper`, and the renderer chunk queue should be wrapped before they are replaced.
 
@@ -83,7 +90,7 @@ All latency is measured on supported Windows hardware after model warm-up. Cold-
 
 ### 4.1 Resource budgets
 
-- Capture ring: 2 s pre-roll plus at most 30 s active speech.
+- Capture ring: 2 s wake pre-roll plus at most 60 s active speech.
 - STT input queue: at most 500 ms; drop oldest non-speech frames before voiced frames.
 - LLM delta queue: at most 256 text events or 64 KiB per turn.
 - TTS pending text: at most 2,000 characters; apply backpressure to LLM consumption above the high-water mark.
@@ -234,6 +241,30 @@ Defaults:
 
 The existing `voiceTtsVoice` remains the local Kokoro selection during migration. New provider settings are additive and migrated without overwriting it. Settings exposed through preload contain provider/profile identifiers and health only—never API keys, decrypted secrets, or authorization headers.
 
+The release-candidate local test profile enables the implemented local path but
+keeps cloud transmission, structured writes, and automatic provider choice off:
+
+```json
+{
+  "eventOrchestration": true,
+  "audioWorkletCapture": true,
+  "neuralVad": true,
+  "streamingStt": true,
+  "cloudStt": false,
+  "unifiedSpeaker": true,
+  "cloudTts": false,
+  "naturalBargeIn": true,
+  "structuredTools": false,
+  "autoProviderSelection": false
+}
+```
+
+Source defaults remain false so rollout starts fail-safe. The rollout controller
+may demote a gate after state violations, late post-cancel output, echo
+self-trigger, unexpected cloud transmission, or repeated provider failure. That
+demotion is expected safety behavior and must be visible in diagnostics/audit;
+it must never silently expand cloud or write authority.
+
 ### 6.4 Provider selection
 
 `ProviderSelector` runs in the main process at voice startup and at each turn boundary. It evaluates, in order:
@@ -275,7 +306,7 @@ Both local and cloud STT adapters accept the same timestamped 20 ms audio frames
 - Partial transcript churn is normalized so the UI and intent pre-router do not depend on vendor revision semantics.
 - A provider final is accepted once. Duplicate or late finals are dropped by turn/generation and provider-sequence checks.
 - Cloud reconnect may replay only the bounded, in-memory current-turn buffer. It may not read historical audio from disk.
-- Batch local Whisper remains the first migration fallback while a true incremental local adapter is built.
+- Batch local Whisper remains the bounded fallback when the supervised streaming worker is unavailable, warming, cancelled, or fails during a turn.
 
 ### 6.6 Streaming TTS behavior
 
@@ -608,8 +639,13 @@ stateDiagram-v2
 | Capture pre-roll | 500 ms normal, 2 s wake mode | Preserve first phoneme and wake remainder |
 | Speech-start confirmation | 60–120 ms | Reject clicks while feeling immediate |
 | Minimum speech | 250 ms command, 500 ms conversation | Avoid shipping coughs/noise |
-| Endpoint hangover | 450–900 ms adaptive | Preserve phrase-final words |
-| Incomplete-utterance extension | +300–700 ms | Give “and then…” or unfinished clauses room |
+| Manual push-to-talk endpoint | Second hotkey; silence never submits | User owns long-form speech and thinking pauses |
+| Hands-free endpoint silence | 3,200 ms conservative baseline | Avoid pushing the user to speak unnaturally fast |
+| Wake/no-semantic margin | 3,500 ms total | Compensate when no reliable transcript hints exist |
+| Unstable partial extension | +600 ms | Wait for a low-stability partial to settle |
+| Incomplete-utterance extension | +2,200 ms | Give “and then…” or unfinished clauses room |
+| Dead-air cancellation | 15,000 ms | Release an abandoned microphone turn |
+| Active-turn safety cap | 60,000 ms | Bound memory and worker input without normal early cuts |
 | Confirmation answer window | 5 s listening, 30 s authorization expiry | Natural yes/no without leaving stale authority |
 | Follow-up window | 5 s, extended while speech begins | Preserve current conversation-mode behavior |
 
@@ -856,6 +892,13 @@ Required attributes include provider, model, device class, duplex mode, state, t
 - Release dashboards split cold/warm, provider, device type, and feature flag cohort.
 - Alert on unauthorized execution, invalid state transitions, elevated crash loops, p95 latency regression, permission failure-open behavior, and echo-related self-interruption.
 
+The durable development audit is written to
+`%APPDATA%\foxy\logs\audit-YYYY-MM-DD.log`. Files rotate at 10 MiB and are
+retained for at most 14 days or 20 files. `VOICE` records include capture,
+endpoint, state, provider, cancellation, latency, duplex, local-intent, and
+model-lane events. They intentionally exclude raw audio, transcripts, prompts,
+tool arguments/results, credentials, URLs, and paths.
+
 ## 16. Security and privacy
 
 - Validate every renderer IPC payload and enforce size/rate limits.
@@ -982,7 +1025,7 @@ Score wake false accepts/rejects, endpoint cuts, word error rate, interruption a
 
 **Exit:** two stable release cycles and successful clean-machine portable validation.
 
-## 19. Proposed code organization
+## 19. Logical code organization
 
 ```text
 src/main/agent/voice/
@@ -1032,21 +1075,21 @@ src/notch-renderer/voice/
   speaker.ts
 ```
 
-Migration mapping:
+Current compatibility mapping:
 
-- `voice-session.ts` becomes an adapter/facade over `ConversationManager` before being retired.
+- `voice-session.ts` is the adapter/facade over `ConversationManager` and remains until flag-off compatibility is retired.
 - `controller.ts` remains renderer UX glue but receives authoritative state events.
-- `recorder.ts` is replaced behind the same capture interface.
-- `endpoint.ts` becomes one signal provider to the new endpoint policy.
-- `brain.ts` becomes `claude-cli-adapter.ts` and keeps batch fallback.
+- `recorder.ts` is the legacy flag-off capture; `audio-edge.ts` owns enabled AudioWorklet capture.
+- `endpoint.ts` supplies manual, conservative, and adaptive endpoint policies.
+- `brain.ts` is the Claude CLI adapter in place, with one-shot fallback and a bounded reusable read-only Haiku lane.
 - `speech-pipeline.ts`, `local-kokoro.ts`, and `chunk-queue.ts` are retained behind streaming TTS/speaker contracts.
 - `InteractionBroker` remains the cross-modality surface; its confirmation path delegates authority to the new permission engine.
 
-## 20. Open decisions
+## 20. Resolved and open decisions
 
-1. Whether the first streaming STT provider remains faster-whisper or uses a lower-latency local model specialized for incremental decoding.
+1. Resolved for this release: supervised local faster-whisper streaming with bounded batch fallback; a different engine requires contract/latency evidence.
 2. Whether to ship an explicit AEC model/native module or rely on Chromium AEC plus measured duplex demotion for the first release.
-3. Which persistent LLM transport is available under the desired subscription/authentication model.
+3. Resolved for native Claude installations: CLI `stream-json` input/output process reuse for compatible read-only Haiku turns; shell shims, Sonnet, and writes remain one-shot.
 4. Whether sensitive-read consent is per connector, per session, or per data category.
 5. Supported minimum CPU/RAM and whether neural VAD, STT, and Kokoro may run concurrently on that floor.
 6. Whether multilingual input is in the first production scope or follows English `base.en` stabilization.
@@ -1057,7 +1100,8 @@ Migration mapping:
    rights, deployment retention/terms, and current pricing remain rollout
    inputs.
 
-These decisions do not block Phases 0–1 because the provider and policy seams are explicit.
+Remaining decisions block only the affected enablement/release gate because the
+provider, privacy, permission, and fallback seams are explicit.
 
 ## 21. Production definition of done
 

@@ -1,5 +1,37 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 6: release evidence and handoff
+
+### Done
+
+- Updated the orchestration design from a future-state baseline to the current
+  implemented architecture, including exact manual/hands-free margins, the
+  release-candidate feature profile, automatic rollback behavior, persistent
+  read-only model lane, and durable audit location/privacy boundary.
+- Updated the implementation plan with a phase 0–11 delivery matrix, the five
+  remediation commits, current automated gate, physical acceptance scenarios,
+  audit-tail procedure, packaging/ABI notes, and an evidence-based completion
+  checklist.
+- Kept physical acoustic, live-provider, packaged clean-machine, owner policy,
+  canary, and two-stable-release requirements explicit rather than marking
+  automated code coverage as general availability proof.
+
+### Verification
+
+- Voice regression suite remains at all 77 harnesses passing.
+- Main, preload, notch, panel, and voice MCP production builds remain green.
+- Markdown link targets, phase/feature names, and current source-default flag
+  values were checked against the repository.
+
+### Not done, and why
+
+- No live cloud credential, model subscription, microphone, speaker, or portable
+  package was exercised during the automated handoff. Those tests transmit
+  data, consume external service capacity, or require interactive hardware and
+  therefore remain explicit owner-run release gates.
+- No rollout gate was forced back on after an automatic demotion; the audit must
+  identify and resolve the triggering state/provider/echo condition first.
+
 ## 2026-07-16 — Conversation remediation Stage 5: response latency
 
 ### Done
