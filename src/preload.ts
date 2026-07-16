@@ -3,6 +3,7 @@ import { IPC } from "./shared/ipc-channels";
 import type {
   VoiceCapturePayload,
   VoiceCaptureFramePayload,
+  VoiceStopSpeakingPayload,
   VoiceCaptureStreamCancelPayload,
   VoiceCaptureStreamEndPayload,
   VoicePlaybackEventPayload,
@@ -203,8 +204,9 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.VOICE_SPEAK, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_SPEAK, handler);
   },
-  onVoiceStopSpeaking: (fn: () => void) => {
-    const handler = () => fn();
+  onVoiceStopSpeaking: (fn: (payload: VoiceStopSpeakingPayload) => void) => {
+    const handler = (_event: unknown, payload?: VoiceStopSpeakingPayload) =>
+      fn(payload ?? {});
     ipcRenderer.on(IPC.VOICE_STOP_SPEAKING, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_STOP_SPEAKING, handler);
   },

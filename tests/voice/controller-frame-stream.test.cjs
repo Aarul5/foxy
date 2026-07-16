@@ -74,5 +74,50 @@ function create(options = {}) {
     eq(calls.cancels[0].reason, "capture-unavailable", "device loss cancels streamed capture");
     eq(calls.stopOptions[0], { returnPcm: false }, "device loss releases capture without a batch copy");
   }
+  {
+    const { controller, calls, emit } = create();
+    controller.toggle();
+    await tick();
+    emit(0.05, 20, undefined, logicalFrame);
+    controller.onStopSpeaking({
+      preserveCapture: true,
+      reason: "newer-turn",
+    });
+    eq(
+      controller.getState(),
+      "recording",
+      "flushing stale playback preserves the foreground replacement capture",
+    );
+    eq(calls.cancels, [], "preserved replacement capture is not cancelled");
+    controller.toggle();
+    eq(
+      controller.getState(),
+      "thinking",
+      "the second hotkey still endpoints and processes the preserved recording",
+    );
+    eq(calls.ends.length, 1, "the preserved recording closes exactly one stream");
+    eq(
+      calls.stopOptions,
+      [{ returnPcm: false }],
+      "the preserved recording releases the microphone exactly once",
+    );
+  }
+  {
+    const { controller, calls, emit } = create();
+    controller.toggle();
+    await tick();
+    emit(0.05, 20, undefined, logicalFrame);
+    controller.onStopSpeaking({
+      preserveCapture: false,
+      reason: "capture-stream-invalid",
+    });
+    eq(controller.getState(), "idle", "fatal main-process stop releases an active recording");
+    eq(calls.cancels[0].reason, "user-cancel", "fatal stop explicitly cancels the stream");
+    eq(
+      calls.stopOptions,
+      [{ returnPcm: false }],
+      "fatal stop releases the recorder without retaining a PCM copy",
+    );
+  }
   report("controller-frame-stream");
 })();

@@ -5,6 +5,7 @@ import {
 } from "./endpoint";
 import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
 import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration";
+import type { VoiceStopSpeakingPayload } from "../../shared/voice-orchestration";
 import type {
   VoiceCaptureAudioFrame,
   VoiceCaptureFramePayload,
@@ -260,13 +261,27 @@ export class VoiceController {
     this.set("idle");
   }
   /** Main says the turn is over with nothing (more) to speak, or barge-in. */
-  onStopSpeaking(): void {
-    log("stop/idle from main");
+  onStopSpeaking(options: VoiceStopSpeakingPayload = {}): void {
+    const preserveCapture =
+      options.preserveCapture === true && this.state === "recording";
+    log(
+      preserveCapture
+        ? "flush old playback; preserving replacement capture"
+        : "stop/idle from main",
+    );
     this.recordAfterTurn = false;
     this.deps.tts.cancel();
     this.reportPlayback("flushed");
     this.activePlayback = null;
     this.playbackStarted = false;
+    if (preserveCapture) return;
+    if (this.state === "recording") {
+      this.deps.recorder.stop({ returnPcm: !this.deps.sendAudioFrame });
+      this.cancelCaptureStream("user-cancel");
+      this.captureTraceId = "";
+      this.endpointAtMs = 0;
+      this.activeEndpoint = null;
+    }
     this.set("idle");
   }
 

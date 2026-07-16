@@ -963,7 +963,10 @@ app.whenReady().then(() => {
       }
       // Mute/flush crosses IPC before provider cleanup. Generation is then
       // invalidated synchronously so late async output cannot become audible.
-      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, {
+        preserveCapture: false,
+        reason,
+      });
       const generation = turnTracker.interrupt();
       for (const stream of captureStreams.values()) stream.cancel();
       captureStreams.clear();
@@ -1160,8 +1163,10 @@ app.whenReady().then(() => {
         });
         if (orchestrationEnabled()) notchWindow.safeSend(IPC.VOICE_STATE, snapshot);
       },
-      onFlushPlayback: () =>
-        notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null),
+      onFlushPlayback: (request: {
+        preserveCapture: boolean;
+        reason: string;
+      }) => notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, request),
       onStateViolation: (snapshot: { invalidTransitionCount: number }, kind: string) => {
         voiceDiagnostics.recordAnomaly("state");
         voiceRollout.record("state-violation", `invalid transition: ${kind}`);
@@ -2375,12 +2380,20 @@ app.whenReady().then(() => {
       let stream = captureStreams.get(frame.traceId);
       try {
         if (!stream) {
-          if (frame.sequence !== 0 || captureStreams.size >= 2) {
+          if (frame.sequence !== 0) {
             console.warn(
               `[VOICE:capture] rejected first frame trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"} sequence=${String(frame.sequence)} activeStreams=${captureStreams.size}`,
             );
             stopVoiceOutput("capture-stream-invalid");
             return;
+          }
+          if (captureStreams.size) {
+            console.warn(
+              `[VOICE:capture] superseding ${captureStreams.size} stale stream(s) with trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"}`,
+            );
+            for (const stale of captureStreams.values())
+              stale.cancel("superseded-capture");
+            captureStreams.clear();
           }
           const accumulator = new CaptureFrameAccumulator(frame.traceId);
           if (orchestrationEnabled())

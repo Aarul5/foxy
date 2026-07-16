@@ -6,12 +6,13 @@ const { ManagedVoiceSession } = loadTs(
   "src/main/agent/voice/orchestration/managed-voice-session.ts",
 );
 
-function createManager() {
+function createManager(overrides = {}) {
   let now = 100;
   let trace = 0;
   let event = 0;
   const states = [];
   const lifecycle = [];
+  const flushes = [];
   const violations = [];
   const manager = new ConversationManager({
     sessionId: "session-1",
@@ -20,10 +21,14 @@ function createManager() {
     traceIdFactory: () => `trace-${++trace}`,
     eventIdFactory: () => `event-${++event}`,
     onStateChanged: (snapshot) => states.push(snapshot),
-    onFlushPlayback: () => lifecycle.push("flush"),
+    onFlushPlayback: (request) => {
+      lifecycle.push("flush");
+      flushes.push(request);
+    },
     onStateViolation: (snapshot, kind) => violations.push([snapshot.state, kind]),
+    ...overrides,
   });
-  return { manager, states, lifecycle, violations };
+  return { manager, states, lifecycle, flushes, violations };
 }
 
 (async () => {
@@ -62,6 +67,32 @@ function createManager() {
   await captureFixture.manager.beginCapture("capture-trace-0002");
   await captureFixture.manager.cancel("no-speech");
   eq(captureFixture.manager.getSnapshot().state, "idle", "cancelled capture returns authoritative state to idle");
+
+  const replacementCapture = createManager();
+  await replacementCapture.manager.runLegacyTurn("stale response", undefined, async () => {
+    await replacementCapture.manager.markSpeechPlanned("stale-segment");
+  });
+  eq(replacementCapture.manager.getSnapshot().state, "speaking", "fixture reproduces lost playback acknowledgement");
+  await replacementCapture.manager.beginCapture("replacement-trace-0001");
+  eq(replacementCapture.manager.getSnapshot().state, "listening", "new capture replaces stale speaking state");
+  eq(
+    replacementCapture.flushes.at(-1),
+    { preserveCapture: true, reason: "newer-turn" },
+    "stale playback flush explicitly preserves the replacement microphone stream",
+  );
+
+  const lostPlayback = createManager({ playbackStartTimeoutMs: 5 });
+  await lostPlayback.manager.runLegacyTurn("lost audio IPC", undefined, async () => {
+    await lostPlayback.manager.markSpeechPlanned("lost-segment");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await lostPlayback.manager.whenIdle();
+  eq(lostPlayback.manager.getSnapshot().state, "idle", "missing playback start acknowledgement cannot remain speaking forever");
+  eq(
+    lostPlayback.flushes.at(-1),
+    { preserveCapture: false, reason: "playback-start-timeout" },
+    "playback acknowledgement timeout performs a full stale-output cleanup",
+  );
 
   await manager.runLegacyTurn("replacement question", undefined, async () => {
     await manager.markToolStarted("tool-1");

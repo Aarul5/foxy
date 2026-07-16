@@ -146,3 +146,10 @@ export interface VoicePlaybackEventPayload {
   followUp?: boolean;
   occurredAtMs: number;
 }
+
+export interface VoiceStopSpeakingPayload {
+  /** Flush old playback without cancelling a foreground recording that has
+   * already started as the replacement turn. */
+  preserveCapture?: boolean;
+  reason?: string;
+}

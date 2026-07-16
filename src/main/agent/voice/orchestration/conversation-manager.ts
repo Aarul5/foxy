@@ -7,6 +7,7 @@ import { matchStop } from "../intents";
 import { VoiceEventBus } from "./event-bus";
 import {
   VoiceEventFactory,
+  type VoiceEvent,
   type VoiceEventKind,
   type VoiceEventPayload,
   type VoiceEventPrivacy,
@@ -23,8 +24,12 @@ export interface ConversationManagerOptions {
   traceIdFactory?: () => string;
   eventIdFactory?: () => string;
   onStateChanged?: (snapshot: VoiceStateSnapshot) => void;
-  onFlushPlayback?: () => void;
+  onFlushPlayback?: (request: {
+    preserveCapture: boolean;
+    reason: string;
+  }) => void;
   onStateViolation?: (snapshot: VoiceStateSnapshot, eventKind: string) => void;
+  playbackStartTimeoutMs?: number;
 }
 
 export interface LegacyTurnOptions {
@@ -40,6 +45,8 @@ export class ConversationManager {
   private commandChain: Promise<void> = Promise.resolve();
   private turnSequence = 0;
   private speechPlannedForTurn = false;
+  private playbackStartedForTurn = false;
+  private playbackStartTimer: ReturnType<typeof setTimeout> | null = null;
   private capturePrimed = false;
   private disposed = false;
   private readonly now: () => number;
@@ -62,7 +69,7 @@ export class ConversationManager {
       async (event) => {
         const result = reduceVoiceEvent(this.state, event);
         this.state = result.state;
-        for (const effect of result.effects) this.applyEffect(effect, event.kind);
+        for (const effect of result.effects) this.applyEffect(effect, event);
       },
       { id: `conversation-manager:${options.sessionId}`, maxQueue: 256 },
     );
@@ -131,7 +138,9 @@ export class ConversationManager {
       await this.ensureSyntheticTurn();
       if (this.state.value !== "thinking" && this.state.value !== "executing_tool") return;
       this.speechPlannedForTurn = true;
+      this.playbackStartedForTurn = false;
       await this.dispatch("speech.segment_planned", "tts", "metadata", { segmentId });
+      this.armPlaybackStartTimeout();
     });
   }
 
@@ -140,7 +149,12 @@ export class ConversationManager {
       await this.ensureSyntheticTurn();
       if (this.state.value === "thinking" || this.state.value === "executing_tool") {
         this.speechPlannedForTurn = true;
+        this.playbackStartedForTurn = true;
+        this.clearPlaybackStartTimeout();
         await this.dispatch("playback.started", "speaker", "metadata", { segmentId });
+      } else if (this.state.value === "speaking") {
+        this.playbackStartedForTurn = true;
+        this.clearPlaybackStartTimeout();
       }
       // `speech.segment_planned` normally enters speaking before the renderer
       // can acknowledge the first audible frame. That later acknowledgement is
@@ -152,6 +166,8 @@ export class ConversationManager {
   markPlaybackCompleted(followUp = false): Promise<void> {
     return this.command(async () => {
       if (this.state.value !== "speaking") return;
+      this.playbackStartedForTurn = false;
+      this.clearPlaybackStartTimeout();
       await this.dispatch("playback.completed", "speaker", "metadata", { followUp });
     });
   }
@@ -159,6 +175,8 @@ export class ConversationManager {
   markPlaybackFlushed(): Promise<void> {
     return this.command(async () => {
       if (this.state.value === "idle") return;
+      this.playbackStartedForTurn = false;
+      this.clearPlaybackStartTimeout();
       await this.dispatch("playback.flushed", "speaker", "metadata", {});
       if (this.state.value === "speaking") {
         await this.dispatch("turn.cancelled", "orchestrator", "metadata", {
@@ -188,6 +206,8 @@ export class ConversationManager {
     return this.command(async () => {
       if (this.state.value === "idle" || this.state.value === "interrupted") return;
       this.capturePrimed = false;
+      this.playbackStartedForTurn = false;
+      this.clearPlaybackStartTimeout();
       await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", { reason });
     });
   }
@@ -196,6 +216,8 @@ export class ConversationManager {
     return this.command(async () => {
       if (this.state.value === "idle") return;
       this.capturePrimed = false;
+      this.playbackStartedForTurn = false;
+      this.clearPlaybackStartTimeout();
       await this.dispatch("turn.cancelled", "orchestrator", "metadata", { reason });
     });
   }
@@ -208,6 +230,7 @@ export class ConversationManager {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearPlaybackStartTimeout();
     this.cancellation.dispose();
   }
 
@@ -243,6 +266,8 @@ export class ConversationManager {
     this.factory.setContext(this.turnSequence, this.cancellation.snapshot().generation);
     this.factory.setTraceId(this.traceIdFactory());
     this.speechPlannedForTurn = false;
+    this.playbackStartedForTurn = false;
+    this.clearPlaybackStartTimeout();
     await this.dispatch("turn.started", "orchestrator", "metadata", {
       source: "out-of-band",
     });
@@ -266,6 +291,8 @@ export class ConversationManager {
     this.factory.setContext(this.turnSequence, this.cancellation.snapshot().generation);
     this.factory.setTraceId(traceId ?? this.traceIdFactory());
     this.speechPlannedForTurn = false;
+    this.playbackStartedForTurn = false;
+    this.clearPlaybackStartTimeout();
     this.capturePrimed = false;
     await this.dispatch("turn.started", "orchestrator", "metadata", {
       source: options?.outOfBand ? "out-of-band" : "microphone",
@@ -282,15 +309,55 @@ export class ConversationManager {
     await this.bus.whenIdle();
   }
 
-  private applyEffect(effect: VoiceEffect, eventKind: string): void {
+  private armPlaybackStartTimeout(): void {
+    this.clearPlaybackStartTimeout();
+    const turnId = this.state.turnId;
+    const generation = this.state.generation;
+    const timeoutMs = Math.max(1, this.options.playbackStartTimeoutMs ?? 8_000);
+    this.playbackStartTimer = setTimeout(() => {
+      this.playbackStartTimer = null;
+      if (this.disposed) return;
+      void this.command(async () => {
+        if (
+          this.state.value !== "speaking" ||
+          this.state.turnId !== turnId ||
+          this.state.generation !== generation ||
+          this.playbackStartedForTurn
+        ) {
+          return;
+        }
+        await this.dispatch("turn.cancelled", "orchestrator", "metadata", {
+          reason: "playback-start-timeout",
+        });
+      }).catch(() => undefined);
+    }, timeoutMs);
+    this.playbackStartTimer.unref?.();
+  }
+
+  private clearPlaybackStartTimeout(): void {
+    if (!this.playbackStartTimer) return;
+    clearTimeout(this.playbackStartTimer);
+    this.playbackStartTimer = null;
+  }
+
+  private applyEffect(effect: VoiceEffect, event: VoiceEvent): void {
     switch (effect.type) {
-      case "flush_playback":
-        this.options.onFlushPlayback?.();
+      case "flush_playback": {
+        const reason =
+          typeof event.payload.reason === "string"
+            ? event.payload.reason
+            : event.kind;
+        this.options.onFlushPlayback?.({
+          preserveCapture:
+            event.kind === "turn.interrupt_requested" && reason === "newer-turn",
+          reason,
+        });
         break;
+      }
       case "abort_generation": {
         const snapshot = this.cancellation.snapshot();
         if (snapshot.generation === effect.generation) {
-          const generation = this.cancellation.advance(eventKind);
+          const generation = this.cancellation.advance(event.kind);
           this.factory.setContext(snapshot.turnId, generation);
           this.state = { ...this.state, generation };
         }
@@ -300,7 +367,7 @@ export class ConversationManager {
         this.options.onStateChanged?.(this.getSnapshot());
         break;
       case "emit_state_violation":
-        this.options.onStateViolation?.(this.getSnapshot(), eventKind);
+        this.options.onStateViolation?.(this.getSnapshot(), event.kind);
         break;
       default:
         break;

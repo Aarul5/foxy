@@ -1,5 +1,41 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Two-toggle capture ownership hotfix
+
+### Done
+
+- Split the renderer stop contract into a full stop and a playback-only flush.
+  When a new microphone turn interrupts stale speech, Foxy now cancels the old
+  audio while preserving the replacement recording instead of silently forcing
+  its local controller back to idle.
+- Made a full main-process stop release an active recorder and explicitly cancel
+  its streamed capture, preventing orphaned microphone streams.
+- Changed first-frame ownership so a valid sequence-zero frame supersedes and
+  cancels any stale capture accumulator. A leaked prior stream can no longer
+  accumulate until `activeStreams=2` rejects the user's next turn.
+- Added an eight-second playback-start acknowledgement watchdog. Lost renderer
+  IPC can no longer leave the authoritative state stuck in `speaking`
+  indefinitely.
+- Added an end-to-end controller/manager regression for the reported sequence:
+  stale speaking state, first hotkey, first audio frame, old-playback flush,
+  second hotkey, exactly one stream end, and processing state.
+
+### Verification
+
+- Exact two-toggle orchestration regression: 8 assertions pass, including one
+  stream end, zero healthy-flow cancellations, and one microphone release.
+- Focused controller, conversation-manager, and frame-wiring suites: 82
+  assertions pass.
+- Voice regression suite: all 73 harnesses pass.
+- TypeScript and production bundles: main, preload, notch, panel, and voice MCP
+  build successfully.
+
+### Not done, and why
+
+- A physical microphone and global-hotkey smoke test remains manual because the
+  automated workspace has no interactive audio-device session. The exact
+  cross-process state sequence is covered by the new deterministic harness.
+
 ## 2026-07-16 — Streaming Whisper pipe crash hotfix
 
 ### Done

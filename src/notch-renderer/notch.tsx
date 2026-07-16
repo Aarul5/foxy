@@ -8,6 +8,7 @@ import type {
   VoiceStateSnapshot,
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
+  VoiceStopSpeakingPayload,
 } from "../shared/voice-orchestration";
 
 declare global {
@@ -390,9 +391,11 @@ function MascotApp() {
         void ensureVoice().then((c) => c.onSpeak(d.text, d.outOfBand));
       },
     );
-    const unsubVStop = window.foxy.onVoiceStopSpeaking(() => {
-      void ensureVoice().then((c) => c.onStopSpeaking());
-    });
+    const unsubVStop = window.foxy.onVoiceStopSpeaking(
+      (payload: VoiceStopSpeakingPayload) => {
+        void ensureVoice().then((c) => c.onStopSpeaking(payload));
+      },
+    );
     const unsubVPlay = window.foxy.onVoicePlayAudio(
       (d: {
         bytes: Uint8Array;
