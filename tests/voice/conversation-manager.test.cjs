@@ -39,6 +39,11 @@ function createManager() {
   eq(states.map((state) => state.state).slice(0, 3), ["listening", "thinking", "speaking"], "manager emits required state sequence");
   eq(manager.getSnapshot().rendererState, "speaking", "authoritative speaking maps to renderer vocabulary");
 
+  await manager.markPlaybackStarted("segment-1");
+  eq(manager.getSnapshot().state, "speaking", "renderer playback acknowledgement is idempotent after speech planning");
+  eq(manager.getSnapshot().invalidTransitionCount, 0, "duplicate playback start does not trip rollout safety");
+  eq(violations, [], "healthy planned playback emits no state violation");
+
   await manager.markPlaybackCompleted(true);
   eq(manager.getSnapshot().state, "listening", "playback completion can open authoritative follow-up");
   eq(manager.getSnapshot().rendererState, "recording", "follow-up listening maps to renderer recording");

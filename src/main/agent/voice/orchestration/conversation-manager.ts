@@ -141,9 +141,11 @@ export class ConversationManager {
       if (this.state.value === "thinking" || this.state.value === "executing_tool") {
         this.speechPlannedForTurn = true;
         await this.dispatch("playback.started", "speaker", "metadata", { segmentId });
-      } else if (this.state.value === "speaking") {
-        await this.dispatch("playback.started", "speaker", "metadata", { segmentId });
       }
+      // `speech.segment_planned` normally enters speaking before the renderer
+      // can acknowledge the first audible frame. That later acknowledgement is
+      // idempotent; dispatching a second playback.started event would turn a
+      // healthy turn into a reducer violation and trip the rollout kill switch.
     });
   }
 

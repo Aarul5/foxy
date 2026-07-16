@@ -1,5 +1,32 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice orchestration rollback hotfix
+
+### Done
+
+- Made the renderer's `playback.started` acknowledgement idempotent when
+  `speech.segment_planned` has already moved the authoritative state to
+  `speaking`. Healthy playback no longer creates a false state violation or
+  automatically disables `eventOrchestration`.
+- Made an enabled-to-disabled orchestration transition flush playback,
+  invalidate the active generation, cancel STT/TTS, and abort the in-flight
+  brain turn before the legacy path becomes authoritative. A reply from the
+  rolled-back turn can no longer become audible later.
+- Added regression coverage for both the duplicate playback-start sequence and
+  production rollback cancellation wiring.
+
+### Verification
+
+- Voice regression suite: all 72 harnesses pass, including 31 conversation
+  manager assertions and the production rollback-cancellation wiring check.
+- TypeScript and production bundles: main, preload, notch, panel, and voice MCP
+  build successfully.
+
+### Not done, and why
+
+- Live microphone/speaker validation remains a manual check because this
+  workspace has no interactive audio-device session.
+
 ## 2026-07-16 — Voice Agent Phase 11: hybrid selection, observability, and rollout
 
 ### Done

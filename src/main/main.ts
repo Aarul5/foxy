@@ -2110,10 +2110,18 @@ app.whenReady().then(() => {
     );
     applyVoiceEnabled();
     settingsManager.onChange(applyVoiceEnabled);
+    let orchestrationWasEnabled = orchestrationEnabled();
     settingsManager.onChange(() => {
-      if (!orchestrationEnabled()) {
+      const orchestrationIsEnabled = orchestrationEnabled();
+      if (orchestrationWasEnabled && !orchestrationIsEnabled) {
+        // A rollout rollback must stop the active generation before the legacy
+        // adapter becomes authoritative. Otherwise the old LLM/TTS work can
+        // finish later and speak after the feature visibly resets to off.
+        interruptActiveVoice("orchestration-flag-disabled");
+      } else if (!orchestrationIsEnabled) {
         void conversationManager.cancel("orchestration-flag-disabled");
       }
+      orchestrationWasEnabled = orchestrationIsEnabled;
       if (
         activeProviderSttId === OPENAI_REALTIME_STT_PROVIDER_ID &&
         !cloudSttEligible()

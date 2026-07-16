@@ -16,6 +16,7 @@ ok(main.includes("voiceDiagnostics.recordSpan"), "turn latency feeds the local w
 ok(main.includes("new VoiceRolloutController"), "production composition owns automatic rollback");
 ok(main.includes('"post-cancel-output"') && main.includes("late output"), "late output can disable affected rollout gates");
 ok(main.includes('voiceRollout.record("state-violation"'), "state violations fail the reducer rollout closed");
+ok(main.includes('interruptActiveVoice("orchestration-flag-disabled")'), "orchestration rollback cancels the active generation before legacy fallback");
 ok(main.includes('voiceRollout.record("echo-self-trigger"'), "echo self-trigger feeds duplex rollback");
 ok(main.includes('"credential-privacy"') && main.includes("transmitted && !consent"), "unexpected cloud usage fails affected cloud gates closed");
 ok(main.includes("profileProbeTimer") && main.includes("state !== \"idle\""), "half-open health probes run only outside active turns");
