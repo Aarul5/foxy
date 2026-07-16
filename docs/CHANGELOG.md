@@ -1,5 +1,59 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 8: opt-in cloud TTS
+
+### Done
+
+- Added an OpenAI Speech provider adapter using `gpt-4o-mini-tts` and streamed
+  24 kHz PCM. It sends exactly one sanitized speakable segment plus bounded
+  voice/prosody metadata, authenticates only in main, aligns fragmented PCM,
+  bounds response size, emits normalized frames/usage, types provider errors,
+  and aborts the request/reader on cancellation.
+- Required the independent `cloudTts` flag, unified speaker, explicit
+  assistant-text consent, non-local preference, a selected OpenAI TTS profile,
+  and valid credential state. Cloud TTS remains default-off and cannot inherit
+  cloud STT consent.
+- Added conservative segment fallback: a cloud failure before any provider
+  frame may synthesize the whole segment with local Kokoro when policy allows;
+  after the first cloud frame, fallback is forbidden so audible speech cannot
+  repeat. Synchronous circuit-open failures are covered by the same boundary.
+- Extended the bounded Web Audio speaker to decode aligned PCM16/float frames
+  directly into `AudioBuffer`s while retaining WAV support, queue limits,
+  crossfades, generation flush, and duplicate suppression.
+- Added a TTL/configuration-revision voice catalog cache, declared OpenAI voice
+  metadata and `coral` default, saved-voice validation, and a user notification
+  when a removed saved voice is replaced. Catalog metadata is fetched/created
+  only when cloud TTS is selected.
+- Added an active “cloud voice” indicator and explicit AI-generated voice
+  disclosure. Profile/consent/flag revocation aborts the active unified cloud
+  speech turn and discards late frames.
+
+### Verification
+
+- Phase 8 focused suites: 72 assertions pass for fragmented PCM, payload
+  minimization, consent/no-network denial, auth failures, cancellation,
+  late-data rejection, pre/post-commit fallback, voice cache TTL/revision,
+  removed-voice handling, raw PCM playback, and production wiring.
+- TypeScript: main, preload, and full renderer configurations pass with
+  `--noEmit`.
+- Voice regression suite: all 58 harnesses pass. One existing Windows temp-file
+  rename race failed once, then the affected harness and complete suite passed
+  cleanly on immediate rerun.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- No live provider call or commercial voice-quality evaluation was run because
+  Foxy does not read provider credentials from environment variables. Account
+  retention/region, current pricing/quota, voice rights, physical-device first-
+  audio latency, and naturalness remain explicit rollout gates.
+- The fallback boundary deliberately treats the first provider frame as
+  potentially audible. A renderer playback acknowledgement could permit a
+  slightly wider fallback window, but the stricter boundary prevents duplicate
+  speech even under delayed IPC or playback telemetry.
+- Cloud TTS does not enable natural barge-in. Phase 9 qualifies duplex behavior
+  from acoustic render/microphone measurements before arbitrary interruption.
+
 ## 2026-07-16 — Voice Agent Phase 7: opt-in cloud STT
 
 ### Done

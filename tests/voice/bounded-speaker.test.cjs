@@ -24,6 +24,16 @@ function fakeContext(options = {}) {
         getChannelData: () => new Float32Array([0.1, -0.1, 0.1, -0.1]),
       };
     },
+    createBuffer: (channels, length, sampleRate) => {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        duration: length / sampleRate,
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        getChannelData: (channel) => data[channel],
+      };
+    },
     createBufferSource: () => {
       const source = {
         buffer: null,
@@ -149,6 +159,24 @@ const chunk = (turnId, seq, final = false, overrides = {}) => ({
   });
   await flushTasks();
   eq(category, "unsupported-encoding", "unsupported encoding fails with a typed category");
+
+  const pcm = fakeContext();
+  const pcmSpeaker = new BoundedWebAudioSpeaker({
+    contextFactory: () => pcm.context,
+    setTimer: (fn) => { fn(); return 1; },
+    clearTimer: () => {},
+  });
+  pcmSpeaker.enqueue(chunk(6, 0, false, {
+    encoding: "pcm_s16le",
+    mime: "audio/pcm",
+    sampleRate: 24_000,
+    channels: 1,
+    bytes: new Uint8Array([0xff, 0x7f, 0x00, 0x80]),
+  }));
+  await flushTasks();
+  eq(pcm.decodeCalls, 0, "raw PCM bypasses compressed decodeAudioData");
+  eq(pcm.sources.length, 1, "aligned PCM is converted to a schedulable AudioBuffer");
+  ok(pcm.sources[0].buffer.duration > 0, "PCM buffer carries deterministic duration");
 
   report("bounded-speaker");
 })().catch((error) => {

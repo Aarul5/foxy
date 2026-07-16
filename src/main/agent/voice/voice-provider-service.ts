@@ -83,6 +83,22 @@ const INSTALLED_CAPABILITIES: VoiceProviderCapabilities[] = [
     wordTimestamps: false,
     supportsResume: false,
   },
+  {
+    id: "openai-streaming-tts",
+    kind: "tts",
+    locality: "cloud",
+    streaming: true,
+    cancellable: true,
+    languages: ["en", "en-US", "multilingual"],
+    sampleRates: [24_000],
+    encodings: ["pcm_s16le"],
+    voices: [
+      { id: "coral", locale: "multilingual" },
+      { id: "marin", locale: "multilingual" },
+      { id: "cedar", locale: "multilingual" },
+    ],
+    supportsResume: false,
+  },
 ];
 
 export class VoiceProviderService {

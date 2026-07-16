@@ -89,6 +89,7 @@ export interface VoiceSttEndpointHint {
 
 export interface VoiceRemoteAudioState {
   active: boolean;
+  kind?: "stt" | "tts";
   providerId?: string;
   traceId?: string;
 }

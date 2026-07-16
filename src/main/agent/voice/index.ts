@@ -18,4 +18,7 @@ export * from "./providers/stt/local-whisper-streaming";
 export * from "./providers/stt/transcript-stability";
 export * from "./providers/stt/cloud/openai-realtime-stt";
 export * from "./providers/stt/shadow-stt-evaluator";
+export * from "./providers/tts/cloud/openai-streaming-tts";
+export * from "./providers/tts/safe-segment-fallback";
+export * from "./providers/tts/voice-catalog-cache";
 export * from "./whisper/framed-worker";

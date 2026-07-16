@@ -580,7 +580,9 @@ Add one approved cloud streaming TTS provider through the unified TTS/speaker pa
 
 ### Preconditions
 
-- Provider voice/locale, retention, pricing, streaming formats, cancellation, and commercial terms reviewed.
+- OpenAI Speech (`gpt-4o-mini-tts`, streamed PCM) selected through the
+  architecture decision in §6.12; deployment retention, pricing/quota, voice
+  rights, and commercial terms remain cohort rollout gates.
 - Cloud-assistant-text disclosure and voice selection UX approved.
 
 ### Tasks

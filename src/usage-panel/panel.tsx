@@ -1008,6 +1008,7 @@ function VoiceTab() {
                 }
               />
               Allow speakable assistant text to the selected cloud TTS provider
+              for AI-generated voice output
             </label>
             <label className="setting-row">
               Language

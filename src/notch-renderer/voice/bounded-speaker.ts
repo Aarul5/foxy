@@ -24,6 +24,11 @@ interface AudioContextLike {
   state: string;
   resume(): Promise<void>;
   decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer>;
+  createBuffer(
+    numberOfChannels: number,
+    length: number,
+    sampleRate: number,
+  ): AudioBuffer;
   createBufferSource(): SourceLike;
   createGain(): GainLike;
 }
@@ -149,18 +154,21 @@ export class BoundedWebAudioSpeaker {
         const chunk = this.queue.next();
         if (!chunk) break;
         this.queuedBytes = Math.max(0, this.queuedBytes - chunk.bytes.byteLength);
-        if ((chunk.encoding ?? "wav") !== "wav") {
+        if (
+          chunk.encoding !== undefined &&
+          chunk.encoding !== "wav" &&
+          chunk.encoding !== "pcm_s16le" &&
+          chunk.encoding !== "pcm_f32le"
+        ) {
           this.callbacks.onDecodeError?.("unsupported-encoding");
           continue;
         }
         try {
           const context = this.getContext();
           if (context.state === "suspended") await context.resume();
-          const input = chunk.bytes.buffer.slice(
-            chunk.bytes.byteOffset,
-            chunk.bytes.byteOffset + chunk.bytes.byteLength,
-          ) as ArrayBuffer;
-          const decoded = await context.decodeAudioData(input);
+          const decoded = (chunk.encoding ?? "wav") === "wav"
+            ? await decodeCompressed(context, chunk.bytes)
+            : decodePcm(context, chunk);
           if (epoch !== this.epoch) return;
           this.schedule(context, chunk, decoded, epoch);
           if (
@@ -270,6 +278,52 @@ export class BoundedWebAudioSpeaker {
     }
     return this.context;
   }
+}
+
+async function decodeCompressed(
+  context: AudioContextLike,
+  bytes: Uint8Array,
+): Promise<AudioBuffer> {
+  const input = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+  return context.decodeAudioData(input);
+}
+
+function decodePcm(context: AudioContextLike, chunk: SpeechChunk): AudioBuffer {
+  const channels = chunk.channels ?? 0;
+  const sampleRate = chunk.sampleRate ?? 0;
+  const bytesPerSample = chunk.encoding === "pcm_s16le" ? 2 : 4;
+  if (
+    !Number.isSafeInteger(channels) ||
+    channels < 1 ||
+    channels > 2 ||
+    !Number.isSafeInteger(sampleRate) ||
+    sampleRate < 8_000 ||
+    sampleRate > 96_000 ||
+    !chunk.bytes.byteLength ||
+    chunk.bytes.byteLength % (channels * bytesPerSample) !== 0
+  ) {
+    throw new Error("invalid PCM frame");
+  }
+  const frameCount = chunk.bytes.byteLength / (channels * bytesPerSample);
+  const output = context.createBuffer(channels, frameCount, sampleRate);
+  const view = new DataView(
+    chunk.bytes.buffer,
+    chunk.bytes.byteOffset,
+    chunk.bytes.byteLength,
+  );
+  for (let channel = 0; channel < channels; channel++) {
+    const target = output.getChannelData(channel);
+    for (let frame = 0; frame < frameCount; frame++) {
+      const offset = (frame * channels + channel) * bytesPerSample;
+      target[frame] = chunk.encoding === "pcm_s16le"
+        ? view.getInt16(offset, true) / 32_768
+        : view.getFloat32(offset, true);
+    }
+  }
+  return output;
 }
 
 function audioRms(buffer: AudioBuffer): number {

@@ -379,6 +379,16 @@ protocol, bounded replay, and cancellation behavior stay provider-neutral.
 Deployment region/account retention and live pricing are operator/account
 properties that must be reviewed before enabling a production cohort.
 
+Cloud TTS uses OpenAI's Speech endpoint with `gpt-4o-mini-tts` and streamed
+24 kHz PCM, following the current [text-to-speech guide](https://developers.openai.com/api/docs/guides/text-to-speech).
+Only one sanitized speakable segment plus bounded voice/prosody metadata is
+sent. The UI discloses that the output is AI-generated. `cloudTts`, assistant-
+text consent, a validated TTS profile, and the unified speaker must all be
+enabled independently; local Kokoro remains the default. A cloud failure may
+replay a segment locally only before the first cloud frame crosses the speaker
+boundary. After that boundary, Foxy fails visibly or continues at a later
+segment rather than risk repeated audible speech.
+
 ## 7. End-to-end flow
 
 ### 7.1 Microphone and capture
@@ -1043,7 +1053,9 @@ Migration mapping:
 7. Retention defaults for finalized transcripts and compacted conversation summaries.
 8. Cloud STT provider is resolved to OpenAI Realtime; deployment region,
    account retention/terms, and current pricing/quota remain rollout inputs.
-9. First cloud TTS provider, voice rights, retention, pricing, and streaming format.
+9. Cloud TTS provider/format is resolved to OpenAI Speech streamed PCM; voice
+   rights, deployment retention/terms, and current pricing remain rollout
+   inputs.
 
 These decisions do not block Phases 0–1 because the provider and policy seams are explicit.
 

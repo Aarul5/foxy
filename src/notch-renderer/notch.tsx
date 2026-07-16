@@ -151,7 +151,8 @@ function MascotApp() {
   // Push-to-talk voice indicator state (idle hides the badge).
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [wakeListening, setWakeListening] = useState(false);
-  const [remoteAudioActive, setRemoteAudioActive] = useState(false);
+  const [remoteAudioState, setRemoteAudioState] =
+    useState<VoiceRemoteAudioState>({ active: false });
   const voiceStateRef = useRef<VoiceState>("idle");
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
@@ -425,7 +426,7 @@ function MascotApp() {
         ),
     );
     const unsubVRemoteAudio = window.foxy.onVoiceRemoteAudioState(
-      (state: VoiceRemoteAudioState) => setRemoteAudioActive(state.active),
+      (state: VoiceRemoteAudioState) => setRemoteAudioState(state),
     );
     void window.foxy
       .voiceStateGet()
@@ -902,13 +903,21 @@ function MascotApp() {
         <div className="voice-indicator">{voiceState}</div>
       )}
 
-      {remoteAudioActive && (
+      {remoteAudioState.active && (
         <div
           className="remote-audio-indicator"
-          title="Microphone audio is being transcribed by your selected cloud provider"
-          aria-label="Cloud transcription active"
+          title={
+            remoteAudioState.kind === "tts"
+              ? "Speakable assistant text is being synthesized by your selected cloud provider"
+              : "Microphone audio is being transcribed by your selected cloud provider"
+          }
+          aria-label={
+            remoteAudioState.kind === "tts"
+              ? "Cloud speech synthesis active"
+              : "Cloud transcription active"
+          }
         >
-          cloud mic
+          {remoteAudioState.kind === "tts" ? "cloud voice" : "cloud mic"}
         </div>
       )}
 

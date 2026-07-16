@@ -422,10 +422,16 @@ app.whenReady().then(() => {
       ManagedVoiceSession,
       OpenAiRealtimeSttAdapter,
       OPENAI_REALTIME_STT_PROVIDER_ID,
+      OpenAiStreamingTtsAdapter,
+      OPENAI_STREAMING_TTS_PROVIDER_ID,
+      OPENAI_TTS_DEFAULT_VOICE,
+      OPENAI_TTS_VOICES,
       resolveStreamingSttWithBatchFallback,
       readWavMetadata,
       startUnifiedSpeechTurn,
+      synthesizeWithSafeSegmentFallback,
       validateOpenAiRealtimeCredential,
+      VoiceCatalogCache,
       VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
@@ -670,6 +676,44 @@ app.whenReady().then(() => {
       "openai",
       validateOpenAiRealtimeCredential,
     );
+    const resolveOpenAiTtsProfile = () => {
+      const profileId = settingsManager.get("voiceProviders").cloudTtsProfileId;
+      if (!profileId) return null;
+      const profile = voiceProviderService
+        .listProfiles()
+        .find(
+          (candidate: { profileId: string; providerId: string; kinds: string[] }) =>
+            candidate.profileId === profileId &&
+            candidate.providerId === "openai" &&
+            candidate.kinds.includes("tts"),
+        );
+      if (!profile) return null;
+      return {
+        profileId,
+        apiKey: voiceProviderService.resolveCredential(profileId),
+        validationStatus: profile.validationStatus,
+        endpoint: profile.endpoint,
+        configurationRevision: profile.credentialRevision,
+      };
+    };
+    const openAiStreamingTtsProvider = new OpenAiStreamingTtsAdapter({
+      resolveProfile: resolveOpenAiTtsProfile,
+      hasAssistantTextConsent: () =>
+        settingsManager.get("voiceFeatureFlags").cloudTts === true &&
+        settingsManager.get("voiceProviders").allowCloudAssistantText === true,
+      onTelemetry: (event: {
+        providerId: string;
+        outcome: string;
+        elapsedMs: number;
+        firstOutputMs?: number;
+        usage?: { audioOutputMs?: number; characters?: number; bytesReceived?: number };
+      }) =>
+        console.log(
+          `[VOICE:provider] id=${event.providerId} operation=tts locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioOutputMs ?? 0} characters=${event.usage?.characters ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
+        ),
+    });
+    const cloudVoiceCatalog = new VoiceCatalogCache();
+    const notifiedInvalidCloudVoices = new Set<string>();
     const localKokoroProvider = new LocalKokoroAdapter(
       {
         synthesizeLocal,
@@ -712,6 +756,7 @@ app.whenReady().then(() => {
     providerRegistry.register(localStreamingWhisperProvider);
     providerRegistry.register(openAiRealtimeSttProvider);
     providerRegistry.register(localKokoroProvider);
+    providerRegistry.register(openAiStreamingTtsProvider);
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
@@ -747,6 +792,7 @@ app.whenReady().then(() => {
     let activeProviderSttAbort: AbortController | null = null;
     let activeProviderSttId: string | null = null;
     let activeProviderTtsAbort: AbortController | null = null;
+    let activeUnifiedTtsProviderId: string | null = null;
     let activeUnifiedSpeechAbort: (() => void) | null = null;
     const beginInputTrace = (traceId: string = randomUUID()) => {
       pendingInputTraceId = traceId;
@@ -776,6 +822,7 @@ app.whenReady().then(() => {
       activeProviderSttId = null;
       activeProviderTtsAbort?.abort(reason);
       activeProviderTtsAbort = null;
+      activeUnifiedTtsProviderId = null;
       activeUnifiedSpeechAbort?.();
       activeUnifiedSpeechAbort = null;
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
@@ -812,6 +859,22 @@ app.whenReady().then(() => {
           : null;
     const unifiedSpeakerEnabled = () =>
       settingsManager.get("voiceFeatureFlags").unifiedSpeaker === true;
+    const cloudTtsEligible = () => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const providers = settingsManager.get("voiceProviders");
+      return (
+        flags.unifiedSpeaker === true &&
+        flags.cloudTts === true &&
+        providers.ttsPreference !== "local" &&
+        providers.allowCloudAssistantText === true &&
+        !!providers.cloudTtsProfileId &&
+        resolveOpenAiTtsProfile()?.validationStatus === "valid"
+      );
+    };
+    const selectedTtsProviderId = () =>
+      cloudTtsEligible()
+        ? OPENAI_STREAMING_TTS_PROVIDER_ID
+        : settingsManager.get("voiceProviders").localTtsId;
     const conversationManager = new ConversationManager({
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
       onStateChanged: (snapshot: unknown) => {
@@ -1037,6 +1100,11 @@ app.whenReady().then(() => {
         startupHealthContext,
         new AbortController().signal,
       ),
+      providerRegistry.checkHealth(
+        OPENAI_STREAMING_TTS_PROVIDER_ID,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
     ]).catch((error: unknown) =>
       console.log("[VOICE:provider] startup health failed:", String(error)),
     );
@@ -1135,17 +1203,86 @@ app.whenReady().then(() => {
                 1.3,
                 Math.max(0.8, baseSpeed + (tone ? (TONE_DELTA[tone] ?? 0) : 0)),
               );
-              return providerRegistry.startTts(
-                selectedProviders().localTtsId,
-                {
-                  context,
-                  segmentId,
-                  text,
-                  voiceId: voice,
-                  speed,
-                },
+              const providers = selectedProviders();
+              const providerId = selectedTtsProviderId();
+              const remote = providerId === OPENAI_STREAMING_TTS_PROVIDER_ID;
+              const profile = remote ? resolveOpenAiTtsProfile() : null;
+              if (remote && profile) {
+                const revision = profile.configurationRevision ?? 0;
+                if (!cloudVoiceCatalog.get(providerId, revision))
+                  cloudVoiceCatalog.set(providerId, revision, OPENAI_TTS_VOICES);
+              }
+              const voiceResolution = remote && profile
+                ? cloudVoiceCatalog.resolveVoice(
+                    providerId,
+                    profile.configurationRevision ?? 0,
+                    providers.preferredVoiceByProvider[providerId],
+                    OPENAI_TTS_DEFAULT_VOICE,
+                  )
+                : { voiceId: voice, changed: false };
+              const cloudVoice = voiceResolution.voiceId;
+              if (remote && profile && voiceResolution.changed) {
+                const noticeKey = `${profile.profileId}:${profile.configurationRevision ?? 0}`;
+                if (!notifiedInvalidCloudVoices.has(noticeKey)) {
+                  notifiedInvalidCloudVoices.add(noticeKey);
+                  notificationStore.addItem({
+                    title: "Voice selection updated",
+                    body: `The saved cloud voice is unavailable. Foxy is using ${cloudVoice}.`,
+                    priority: "normal",
+                    source: "voice-provider",
+                  });
+                }
+              }
+              const plan = {
+                context,
+                segmentId,
+                text,
+                voiceId: cloudVoice,
+                speed,
+                style: tone,
+              };
+              const selected = synthesizeWithSafeSegmentFallback({
+                primary: () =>
+                  providerRegistry.startTts(providerId, plan, signal),
+                fallback: () =>
+                  providerRegistry.startTts(
+                    providers.localTtsId,
+                    { ...plan, voiceId: voice },
+                    signal,
+                  ),
+                allowFallback:
+                  remote && providers.allowAutomaticLocalFallback === true,
                 signal,
-              );
+                onFallback: (error: unknown) =>
+                  console.warn(
+                    `[VOICE:tts] trace=${context.traceId} segment=${segmentId} cloud failed before audio category=${(error as { category?: string })?.category ?? "provider"}; using local fallback`,
+                  ),
+              });
+              return (async function* () {
+                activeUnifiedTtsProviderId = providerId;
+                if (remote) {
+                  notchWindow.safeSend(IPC.VOICE_REMOTE_AUDIO_STATE, {
+                    active: true,
+                    kind: "tts",
+                    providerId,
+                    traceId: context.traceId,
+                  });
+                }
+                try {
+                  for await (const frame of selected) yield frame;
+                } finally {
+                  if (activeUnifiedTtsProviderId === providerId)
+                    activeUnifiedTtsProviderId = null;
+                  if (remote) {
+                    notchWindow.safeSend(IPC.VOICE_REMOTE_AUDIO_STATE, {
+                      active: false,
+                      kind: "tts",
+                      providerId,
+                      traceId: context.traceId,
+                    });
+                  }
+                }
+              })();
             },
             send: (payload: unknown) => {
               if (!planned) {
@@ -1518,6 +1655,12 @@ app.whenReady().then(() => {
         !cloudSttEligible()
       ) {
         activeProviderSttAbort?.abort("cloud-stt-policy-revoked");
+      }
+      if (
+        activeUnifiedTtsProviderId === OPENAI_STREAMING_TTS_PROVIDER_ID &&
+        !cloudTtsEligible()
+      ) {
+        activeUnifiedSpeechAbort?.();
       }
     });
     // Voice change → re-synthesize the ack phrases in the new voice.
