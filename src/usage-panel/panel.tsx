@@ -608,6 +608,16 @@ interface VoiceProviderStatusView {
   settings: VoiceProviderSettingsView;
   profiles: VoiceProfileView[];
   encryptionAvailable: boolean;
+  featureFlags: {
+    cloudTts: boolean;
+    unifiedSpeaker: boolean;
+  };
+  capabilities: Array<{
+    id: string;
+    kind: "stt" | "tts";
+    locality: "local" | "cloud";
+    voices?: Array<{ id: string; locale?: string }>;
+  }>;
   active: Array<{
     kind: "stt" | "tts";
     providerId: string;
@@ -813,6 +823,19 @@ function VoiceTab() {
     await loadProviderStatus();
     setProviderMessage("Credential rotated; validate it before cloud use.");
   };
+
+  const selectedCloudTtsProfile = providerStatus?.profiles.find(
+    (profile) => profile.profileId === providerStatus.settings.cloudTtsProfileId,
+  );
+  const selectedCloudTtsProviderId =
+    selectedCloudTtsProfile?.providerId === "google-gemini"
+      ? "gemini-streaming-tts"
+      : selectedCloudTtsProfile?.providerId === "openai"
+        ? "openai-streaming-tts"
+        : undefined;
+  const selectedCloudTtsCapability = providerStatus?.capabilities.find(
+    (capability) => capability.id === selectedCloudTtsProviderId,
+  );
 
   return (
     <div className="tab-content settings-tab">
@@ -1023,6 +1046,31 @@ function VoiceTab() {
               </div>
             </div>
             <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={providerStatus.featureFlags.cloudTts}
+                disabled={providerBusy === "cloud-tts-flag"}
+                onChange={async (e) => {
+                  const enabled = e.target.checked;
+                  setProviderBusy("cloud-tts-flag");
+                  const result: ProviderIpcResult<{
+                    cloudTts: boolean;
+                    unifiedSpeaker: boolean;
+                  }> = await window.foxy.voiceCloudTtsSetEnabled(enabled);
+                  setProviderBusy(null);
+                  await loadProviderStatus();
+                  setProviderMessage(
+                    result.ok
+                      ? enabled
+                        ? "Cloud TTS preview enabled; unified streaming speaker is enabled too."
+                        : "Cloud TTS preview disabled; active cloud speech was cancelled."
+                      : result.error || "Cloud TTS preview update failed.",
+                  );
+                }}
+              />
+              Enable cloud TTS preview runtime
+            </label>
+            <label className="setting-row">
               Speech recognition
               <select
                 value={providerStatus.settings.sttPreference}
@@ -1098,6 +1146,33 @@ function VoiceTab() {
                   ))}
               </select>
             </label>
+            {selectedCloudTtsCapability?.voices?.length ? (
+              <label className="setting-row">
+                Cloud TTS voice
+                <select
+                  value={
+                    providerStatus.settings.preferredVoiceByProvider[
+                      selectedCloudTtsCapability.id
+                    ] ||
+                    (selectedCloudTtsCapability.id === "gemini-streaming-tts"
+                      ? "Kore"
+                      : "coral")
+                  }
+                  onChange={(e) =>
+                    setProviderField("preferredVoiceByProvider", {
+                      ...providerStatus.settings.preferredVoiceByProvider,
+                      [selectedCloudTtsCapability.id]: e.target.value,
+                    })
+                  }
+                >
+                  {selectedCloudTtsCapability.voices.map((voice) => (
+                    <option key={voice.id} value={voice.id}>
+                      {voice.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="setting-row">
               <input
                 type="checkbox"
@@ -1170,6 +1245,22 @@ function VoiceTab() {
             ? " OS encryption is currently unavailable, so profile writes are disabled."
             : ""}
         </div>
+        <button
+          className="btn-secondary"
+          disabled={!providerStatus?.encryptionAvailable}
+          onClick={() => {
+            setProfileProviderId("google-gemini");
+            setProfileLabel("Google Gemini TTS");
+            setProfileKinds(["tts"]);
+            setProfileEndpoint("");
+            setProfileRegion("");
+            setProviderMessage(
+              "Gemini preset ready. Paste the API key, create the encrypted profile, then Test it.",
+            );
+          }}
+        >
+          Set up Google Gemini TTS
+        </button>
         {providerStatus?.profiles.map((profile) => (
           <div className="provider-profile" key={profile.profileId}>
             <div>
@@ -1203,7 +1294,12 @@ function VoiceTab() {
             value={profileProviderId}
             placeholder="Provider ID"
             onChange={(e) => setProfileProviderId(e.target.value)}
+            list="voice-provider-identifiers"
           />
+          <datalist id="voice-provider-identifiers">
+            <option value="google-gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+          </datalist>
           <input
             className="text-input"
             value={profileLabel}

@@ -61,6 +61,10 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.VOICE_PROVIDER_STATUS, () =>
     safeVoiceProviderIpc(() => ({
       ...getVoiceProviderService().getStatus(),
+      featureFlags: {
+        cloudTts: settingsManager.get("voiceFeatureFlags").cloudTts,
+        unifiedSpeaker: settingsManager.get("voiceFeatureFlags").unifiedSpeaker,
+      },
       diagnostics: getVoiceDiagnostics().snapshot(),
     })),
   );
@@ -69,6 +73,22 @@ export function registerIpcHandlers(): void {
   );
   ipcMain.handle(IPC.VOICE_PROVIDER_SETTINGS_RESET, () =>
     safeVoiceProviderIpc(() => getVoiceProviderService().resetSettings()),
+  );
+  ipcMain.handle(
+    IPC.VOICE_CLOUD_TTS_ENABLED_UPDATE,
+    (_e, enabled: unknown) =>
+      safeVoiceProviderIpc(() => {
+        if (typeof enabled !== "boolean")
+          throw new Error("Invalid cloud TTS rollout request");
+        const flags = settingsManager.get("voiceFeatureFlags");
+        const next = {
+          ...flags,
+          cloudTts: enabled,
+          unifiedSpeaker: enabled ? true : flags.unifiedSpeaker,
+        };
+        settingsManager.set("voiceFeatureFlags", next);
+        return { cloudTts: next.cloudTts, unifiedSpeaker: next.unifiedSpeaker };
+      }),
   );
   ipcMain.handle(IPC.VOICE_PROFILE_LIST, () =>
     safeVoiceProviderIpc(() => getVoiceProviderService().listProfiles()),

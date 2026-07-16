@@ -284,6 +284,8 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, settings),
   voiceProviderResetSettings: () =>
     ipcRenderer.invoke(IPC.VOICE_PROVIDER_SETTINGS_RESET),
+  voiceCloudTtsSetEnabled: (enabled: boolean) =>
+    ipcRenderer.invoke(IPC.VOICE_CLOUD_TTS_ENABLED_UPDATE, enabled),
   voiceProfileList: () => ipcRenderer.invoke(IPC.VOICE_PROFILE_LIST),
   voiceProfileCreate: (profile: unknown) =>
     ipcRenderer.invoke(IPC.VOICE_PROFILE_CREATE, profile),

@@ -15,6 +15,10 @@ import type {
   VoiceProviderCapabilities,
   VoiceProviderHealth,
 } from "./providers/types";
+import {
+  GEMINI_STREAMING_TTS_PROVIDER_ID,
+  GEMINI_TTS_VOICES,
+} from "./providers/tts/cloud/gemini-streaming-tts";
 
 export interface VoiceProviderSettingsAdapter {
   get(): VoiceProviderSettings;
@@ -97,6 +101,18 @@ const INSTALLED_CAPABILITIES: VoiceProviderCapabilities[] = [
       { id: "marin", locale: "multilingual" },
       { id: "cedar", locale: "multilingual" },
     ],
+    supportsResume: false,
+  },
+  {
+    id: GEMINI_STREAMING_TTS_PROVIDER_ID,
+    kind: "tts",
+    locality: "cloud",
+    streaming: true,
+    cancellable: true,
+    languages: ["en", "en-US", "multilingual"],
+    sampleRates: [24_000],
+    encodings: ["pcm_s16le"],
+    voices: GEMINI_TTS_VOICES.map((voice) => ({ ...voice })),
     supportsResume: false,
   },
 ];

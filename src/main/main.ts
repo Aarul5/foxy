@@ -432,11 +432,17 @@ app.whenReady().then(() => {
       OPENAI_STREAMING_TTS_PROVIDER_ID,
       OPENAI_TTS_DEFAULT_VOICE,
       OPENAI_TTS_VOICES,
+      GeminiStreamingTtsAdapter,
+      GEMINI_STREAMING_TTS_PROVIDER_ID,
+      GEMINI_TTS_DEFAULT_VOICE,
+      GEMINI_TTS_VOICES,
+      GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID,
       resolveStreamingSttWithBatchFallback,
       readWavMetadata,
       startUnifiedSpeechTurn,
       synthesizeWithSafeSegmentFallback,
       validateOpenAiRealtimeCredential,
+      validateGeminiTtsCredential,
       VoiceCatalogCache,
       VoiceProviderRegistry,
       VoiceProviderSelector,
@@ -856,6 +862,10 @@ app.whenReady().then(() => {
       "openai",
       validateOpenAiRealtimeCredential,
     );
+    const unregisterGeminiValidator = voiceProviderService.registerValidator(
+      GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID,
+      validateGeminiTtsCredential,
+    );
     const resolveOpenAiTtsProfile = () => {
       const profileId = settingsManager.get("voiceProviders").cloudTtsProfileId;
       if (!profileId) return null;
@@ -893,6 +903,44 @@ app.whenReady().then(() => {
             `[VOICE:provider] id=${event.providerId} operation=tts locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioOutputMs ?? 0} characters=${event.usage?.characters ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
           );
         },
+    });
+    const resolveGeminiTtsProfile = () => {
+      const profileId = settingsManager.get("voiceProviders").cloudTtsProfileId;
+      if (!profileId) return null;
+      const profile = voiceProviderService
+        .listProfiles()
+        .find(
+          (candidate: { profileId: string; providerId: string; kinds: string[] }) =>
+            candidate.profileId === profileId &&
+            candidate.providerId === GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID &&
+            candidate.kinds.includes("tts"),
+        );
+      if (!profile) return null;
+      return {
+        profileId,
+        apiKey: voiceProviderService.resolveCredential(profileId),
+        validationStatus: profile.validationStatus,
+        endpoint: profile.endpoint,
+        configurationRevision: profile.credentialRevision,
+      };
+    };
+    const geminiStreamingTtsProvider = new GeminiStreamingTtsAdapter({
+      resolveProfile: resolveGeminiTtsProfile,
+      hasAssistantTextConsent: () =>
+        settingsManager.get("voiceFeatureFlags").cloudTts === true &&
+        settingsManager.get("voiceProviders").allowCloudAssistantText === true,
+      onTelemetry: (event: {
+        providerId: string;
+        outcome: string;
+        elapsedMs: number;
+        firstOutputMs?: number;
+        usage?: { audioOutputMs?: number; characters?: number; bytesReceived?: number };
+      }) => {
+        recordProviderTelemetry(event);
+        console.log(
+          `[VOICE:provider] id=${event.providerId} operation=tts locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioOutputMs ?? 0} characters=${event.usage?.characters ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
+        );
+      },
     });
     const cloudVoiceCatalog = new VoiceCatalogCache();
     const notifiedInvalidCloudVoices = new Set<string>();
@@ -943,6 +991,49 @@ app.whenReady().then(() => {
     providerRegistry.register(openAiRealtimeSttProvider);
     providerRegistry.register(localKokoroProvider);
     providerRegistry.register(openAiStreamingTtsProvider);
+    providerRegistry.register(geminiStreamingTtsProvider);
+    const credentialProviderIdForRuntime = (providerId: string): string | null => {
+      if (
+        providerId === OPENAI_REALTIME_STT_PROVIDER_ID ||
+        providerId === OPENAI_STREAMING_TTS_PROVIDER_ID
+      ) {
+        return "openai";
+      }
+      if (providerId === GEMINI_STREAMING_TTS_PROVIDER_ID)
+        return GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID;
+      return null;
+    };
+    const isCloudTtsProvider = (providerId: string): boolean =>
+      providerId === OPENAI_STREAMING_TTS_PROVIDER_ID ||
+      providerId === GEMINI_STREAMING_TTS_PROVIDER_ID;
+    const cloudTtsConfiguration = (providerId: string) => {
+      if (providerId === OPENAI_STREAMING_TTS_PROVIDER_ID) {
+        return {
+          profile: resolveOpenAiTtsProfile(),
+          voices: OPENAI_TTS_VOICES,
+          defaultVoice: OPENAI_TTS_DEFAULT_VOICE,
+        };
+      }
+      if (providerId === GEMINI_STREAMING_TTS_PROVIDER_ID) {
+        return {
+          profile: resolveGeminiTtsProfile(),
+          voices: GEMINI_TTS_VOICES,
+          defaultVoice: GEMINI_TTS_DEFAULT_VOICE,
+        };
+      }
+      return null;
+    };
+    const selectedCloudTtsProfile = () => {
+      const profileId = settingsManager.get("voiceProviders").cloudTtsProfileId;
+      if (!profileId) return null;
+      return voiceProviderService.listProfiles().find(
+        (candidate: { profileId: string; providerId: string; kinds: string[] }) =>
+          candidate.profileId === profileId &&
+          candidate.kinds.includes("tts") &&
+          (candidate.providerId === "openai" ||
+            candidate.providerId === GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID),
+      ) ?? null;
+    };
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
     const { pickVoiceModel } = require("./agent/voice/intents");
@@ -1134,13 +1225,14 @@ app.whenReady().then(() => {
     const cloudTtsEligible = () => {
       const flags = settingsManager.get("voiceFeatureFlags");
       const providers = settingsManager.get("voiceProviders");
+      const profile = selectedCloudTtsProfile();
       return (
         flags.unifiedSpeaker === true &&
         flags.cloudTts === true &&
         providers.ttsPreference !== "local" &&
         providers.allowCloudAssistantText === true &&
         !!providers.cloudTtsProfileId &&
-        resolveOpenAiTtsProfile()?.validationStatus === "valid"
+        profile?.validationStatus === "valid"
       );
     };
     const currentDeviceLoad = () => {
@@ -1172,10 +1264,19 @@ app.whenReady().then(() => {
           const profileId = kind === "stt"
             ? providers.cloudSttProfileId
             : providers.cloudTtsProfileId;
+          const credentialProviderId = credentialProviderIdForRuntime(
+            snapshot.providerId,
+          );
           const profile = locality === "cloud"
             ? profiles.find(
-                (candidate: { profileId: string; kinds: string[] }) =>
-                  candidate.profileId === profileId && candidate.kinds.includes(kind),
+                (candidate: {
+                  profileId: string;
+                  providerId: string;
+                  kinds: string[];
+                }) =>
+                  candidate.profileId === profileId &&
+                  candidate.providerId === credentialProviderId &&
+                  candidate.kinds.includes(kind),
               )
             : undefined;
           const circuitProfileId = locality === "cloud"
@@ -1609,6 +1710,11 @@ app.whenReady().then(() => {
         startupHealthContext,
         new AbortController().signal,
       ),
+      providerRegistry.checkHealth(
+        GEMINI_STREAMING_TTS_PROVIDER_ID,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
     ]).catch((error: unknown) =>
       console.log("[VOICE:provider] startup health failed:", String(error)),
     );
@@ -1727,23 +1833,30 @@ app.whenReady().then(() => {
               );
               const providers = selectedProviders();
               const providerId = selectedTtsProviderId(context);
-              const remote = providerId === OPENAI_STREAMING_TTS_PROVIDER_ID;
-              const profile = remote ? resolveOpenAiTtsProfile() : null;
-              if (remote && profile) {
+              const remote = isCloudTtsProvider(providerId);
+              const cloudConfiguration = remote
+                ? cloudTtsConfiguration(providerId)
+                : null;
+              const profile = cloudConfiguration?.profile ?? null;
+              if (profile && cloudConfiguration) {
                 const revision = profile.configurationRevision ?? 0;
                 if (!cloudVoiceCatalog.get(providerId, revision))
-                  cloudVoiceCatalog.set(providerId, revision, OPENAI_TTS_VOICES);
+                  cloudVoiceCatalog.set(
+                    providerId,
+                    revision,
+                    cloudConfiguration.voices,
+                  );
               }
-              const voiceResolution = remote && profile
+              const voiceResolution = profile && cloudConfiguration
                 ? cloudVoiceCatalog.resolveVoice(
                     providerId,
                     profile.configurationRevision ?? 0,
                     providers.preferredVoiceByProvider[providerId],
-                    OPENAI_TTS_DEFAULT_VOICE,
+                    cloudConfiguration.defaultVoice,
                   )
                 : { voiceId: voice, changed: false };
               const cloudVoice = voiceResolution.voiceId;
-              if (remote && profile && voiceResolution.changed) {
+              if (profile && voiceResolution.changed) {
                 const noticeKey = `${profile.profileId}:${profile.configurationRevision ?? 0}`;
                 if (!notifiedInvalidCloudVoices.has(noticeKey)) {
                   notifiedInvalidCloudVoices.add(noticeKey);
@@ -2281,7 +2394,8 @@ app.whenReady().then(() => {
         activeProviderSttAbort?.abort("cloud-stt-policy-revoked");
       }
       if (
-        activeUnifiedTtsProviderId === OPENAI_STREAMING_TTS_PROVIDER_ID &&
+        activeUnifiedTtsProviderId !== null &&
+        isCloudTtsProvider(activeUnifiedTtsProviderId) &&
         !cloudTtsEligible()
       ) {
         activeUnifiedSpeechAbort?.();
@@ -2904,6 +3018,7 @@ app.whenReady().then(() => {
       ipcMain.removeListener(IPC.VOICE_DIAGNOSTICS_AUDIO, voiceRolloutAudioHandler);
       ipcMain.removeListener(IPC.VOICE_BEHAVIOR_EVENT, voiceBehaviorHandler);
       unregisterOpenAiValidator();
+      unregisterGeminiValidator();
       voiceBrain.dispose();
       providerRegistry.dispose();
       conversationManager.dispose();

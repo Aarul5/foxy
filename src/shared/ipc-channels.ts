@@ -63,6 +63,7 @@ export const IPC = {
   VOICE_PROVIDER_STATUS: "voice-provider:status",
   VOICE_PROVIDER_SETTINGS_UPDATE: "voice-provider:settings-update",
   VOICE_PROVIDER_SETTINGS_RESET: "voice-provider:settings-reset",
+  VOICE_CLOUD_TTS_ENABLED_UPDATE: "voice-provider:cloud-tts-enabled-update",
   VOICE_PROFILE_LIST: "voice-profile:list",
   VOICE_PROFILE_CREATE: "voice-profile:create",
   VOICE_PROFILE_UPDATE: "voice-profile:update",

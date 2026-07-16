@@ -62,5 +62,7 @@ for (const [key, value] of [
 const ipcSource = fs.readFileSync(path.join(ROOT, "src/main/ipc-handlers.ts"), "utf8");
 ok(ipcSource.includes("settingsManager.setFromRenderer(key, value)"), "generic settings IPC uses validated renderer boundary");
 ok(!ipcSource.includes("value as any"), "generic settings IPC no longer coerces arbitrary values");
+ok(ipcSource.includes("VOICE_CLOUD_TTS_ENABLED_UPDATE"), "cloud TTS rollout has a dedicated validated IPC boundary");
+ok(ipcSource.includes('typeof enabled !== "boolean"'), "cloud TTS rollout IPC accepts only an explicit boolean");
 
 report("settings-write-policy");

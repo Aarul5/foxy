@@ -9,9 +9,11 @@ const segmenter = fs.readFileSync(path.join(ROOT, "src/main/agent/voice/unified-
 const speaker = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/bounded-speaker.ts"), "utf8");
 
 ok(main.includes("providerRegistry.register(openAiStreamingTtsProvider)"), "cloud TTS is registered behind the provider contract");
+ok(main.includes("providerRegistry.register(geminiStreamingTtsProvider)"), "Gemini cloud TTS is registered behind the same provider contract");
 ok(main.includes('flags.cloudTts === true'), "cloud TTS requires independent feature flag");
 ok(main.includes('providers.allowCloudAssistantText === true'), "cloud TTS requires assistant-text consent");
-ok(main.includes('resolveOpenAiTtsProfile()?.validationStatus === "valid"'), "cloud TTS requires validated selected profile");
+ok(main.includes('profile?.validationStatus === "valid"'), "cloud TTS requires a validated selected provider profile");
+ok(main.includes("candidate.providerId === credentialProviderId"), "selected profile identity is bound to the matching runtime adapter");
 ok(main.includes('flags.unifiedSpeaker === true'), "cloud TTS is available only through unified speaker path");
 ok(main.includes("synthesizeWithSafeSegmentFallback"), "cloud TTS uses the no-duplicate segment fallback boundary");
 ok(main.includes("allowAutomaticLocalFallback"), "local TTS fallback follows explicit policy");
@@ -21,6 +23,8 @@ ok(main.includes("notificationStore.addItem"), "removed saved voice notifies the
 ok(segmenter.includes("ResponseSegmenter"), "provider receives output only after provider-neutral speakable segmentation");
 ok(speaker.includes('chunk.encoding === "pcm_s16le"'), "speaker decodes cloud PCM without compressed-audio buffering");
 ok(panel.includes("for AI-generated voice output"), "settings discloses assistant-text transfer and AI-generated voice output");
+ok(panel.includes("Set up Google Gemini TTS"), "settings offers a safe Gemini TTS profile preset");
+ok(panel.includes("Enable cloud TTS preview runtime"), "settings exposes explicit cloud TTS rollout opt-in");
 ok(flags.includes("cloudTts: false"), "cloud TTS remains default-off");
 ok(main.includes("providers.localTtsId"), "local Kokoro remains selected default and fallback");
 

@@ -1,5 +1,51 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Google Gemini streaming TTS
+
+### Done
+
+- Added an opt-in Google Gemini TTS provider using the exact
+  `gemini-3.1-flash-tts-preview` model. The adapter consumes incremental SSE,
+  validates the audio contract, and emits bounded mono 24 kHz PCM frames to
+  Foxy's existing streaming speaker.
+- Added encrypted `google-gemini` credential profiles and exact-model access
+  validation. API keys are sent only from the main process in the
+  `x-goog-api-key` header; they never enter generic settings, URLs, renderer
+  responses, or telemetry.
+- Generalized cloud TTS selection so an OpenAI profile can activate only the
+  OpenAI adapter and a Gemini profile can activate only the Gemini adapter.
+  Both providers now share voice catalog handling, health/circuit telemetry,
+  policy-revocation cancellation, remote indicators, and safe local fallback.
+- Added a Settings preset for Gemini, an explicit cloud TTS preview toggle, the
+  documented Gemini voice list with `Kore` as the default, and a complete setup
+  flow that does not require manually editing the settings JSON.
+- Preserved the independent assistant-text consent gate, default-off cloud
+  feature flag, local Kokoro default, and no-replay boundary after any segment
+  audio becomes audible.
+- Updated the orchestration design and implementation plan with the exact
+  Gemini wire contract, privacy/cancellation/fallback behavior, setup sequence,
+  and remaining live acceptance gates.
+
+### Verification
+
+- Gemini provider harness: 26 positive, negative, privacy, fragmentation,
+  credential-validation, format, and cancellation assertions pass.
+- Cloud wiring, OpenAI regression, provider service, and settings boundary
+  harnesses pass.
+- Full voice regression suite: all 79 harnesses pass.
+- Main, preload, notch, panel, and voice MCP production builds pass.
+
+### Not done, and why
+
+- No real API key was stored or exercised by the automated run. Live synthesis
+  would transmit assistant text and consume the owner's external quota, so the
+  owner must perform the documented one-turn acceptance test.
+- The Gemini model is a preview. Physical voice quality, first-audio latency,
+  quota/rate-limit behavior, retention/terms acceptance, and sustained service
+  stability remain measured rollout gates.
+- No changes were pushed. This work remains in the local repository until the
+  owner asks to publish it.
+
 ## 2026-07-16 — Headset microphone routing hotfix
 
 ### Done

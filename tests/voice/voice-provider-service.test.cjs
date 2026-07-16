@@ -40,6 +40,7 @@ function capture(fn) {
   eq(initial.active.map((leg) => leg.locality), ["local", "local"], "status starts local/local");
   eq(initial.profiles, [], "status starts with no credential profiles");
   ok(initial.capabilities.some((item) => item.id === "local-whisper-batch"), "status lists local STT capability");
+  ok(initial.capabilities.some((item) => item.id === "gemini-streaming-tts"), "status lists Gemini streaming TTS capability");
   ok(!JSON.stringify(initial).includes("credential"), "public status contains no credential values");
 
   const secret = "service-secret-must-not-render";

@@ -36,12 +36,12 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 5 — Streaming STT | Supervised framed Whisper, partial stability, 60 s turns, 90 s cold start, bounded batch fallback/retries | Physical long-form and slow-CPU validation |
 | 6 — TTS/speaker | Unified segmented speech pipeline, normalized providers, bounded sequenced speaker, underrun telemetry | Physical ear/underrun matrix |
 | 7 — Cloud STT | Opt-in OpenAI Realtime STT adapter, consent/credentials, cancellation and local fallback | Region, retention, quota, live credential acceptance |
-| 8 — Cloud TTS | Opt-in OpenAI streaming TTS adapter, voice catalog/cache, safe segment fallback | Voice rights/quality and live credential acceptance |
+| 8 — Cloud TTS | Opt-in OpenAI and Google Gemini 3.1 Flash TTS preview adapters, encrypted profiles, voice catalog/cache, SSE/PCM streaming, cancellation, and safe segment fallback | Gemini preview voice quality, quota/latency, region/terms, and live credential acceptance |
 | 9 — Duplex/barge-in | Duplex governor, wake arbitration, echo self-trigger rollback; deterministic cancel-and-listen hotkey correction | Natural arbitrary interruption only on acoustically qualified devices |
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 78 deterministic voice harnesses. Main, preload,
+The implementation has 79 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -107,7 +107,7 @@ The compatibility/migration invariants are:
 
 ### 2.3 Current test baseline
 
-The current 78-harness voice suite covers state properties, abort/generation
+The current 79-harness voice suite covers state properties, abort/generation
 quarantine, chunk/frame bounds, manual and adaptive endpointing, wake routing,
 local/cloud provider contracts, secrets/privacy, circuits/fallback, structured
 permissions, persistent model reuse, failure injection, rollout, soak, and
@@ -246,7 +246,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 78 voice harnesses.
+- Existing 79 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -632,13 +632,17 @@ Internal-only, explicit-consent mode may run cloud STT in parallel with local ST
 
 ### Objective
 
-Add one approved cloud streaming TTS provider through the unified TTS/speaker path.
+Add approved cloud streaming TTS providers through the unified TTS/speaker path
+without introducing provider-specific branches into conversation orchestration.
 
 ### Preconditions
 
-- OpenAI Speech (`gpt-4o-mini-tts`, streamed PCM) selected through the
-  architecture decision in §6.12; deployment retention, pricing/quota, voice
-  rights, and commercial terms remain cohort rollout gates.
+- OpenAI Speech (`gpt-4o-mini-tts`, streamed PCM) remains supported through the
+  existing adapter.
+- Google Gemini (`gemini-3.1-flash-tts-preview`, streamed SSE carrying 24 kHz
+  PCM) is the newly approved profile option. Preview stability, deployment
+  retention, pricing/quota, voice rights, and commercial terms remain cohort
+  rollout gates.
 - Cloud-assistant-text disclosure and voice selection UX approved.
 
 ### Tasks
@@ -675,6 +679,41 @@ Add one approved cloud streaming TTS provider through the unified TTS/speaker pa
 - Cloud TTS can be independently enabled with local STT.
 - No duplicate audible segment during fault injection.
 - Local Kokoro remains default and fallback.
+
+### Phase 8 provider extension record — Google Gemini TTS (2026-07-16)
+
+#### Done
+
+- Added the isolated `gemini-streaming-tts` adapter using
+  `gemini-3.1-flash-tts-preview`, `streamGenerateContent?alt=sse`, the
+  `x-goog-api-key` header, the documented prebuilt voice catalog, and normalized
+  mono 24 kHz PCM output.
+- Added exact-model credential validation for encrypted `google-gemini`
+  profiles. API keys remain main-process-only, never enter URLs or generic
+  settings, and are absent from telemetry and public profile responses.
+- Bound each cloud runtime candidate to its matching credential-provider ID so
+  selecting a Gemini profile cannot activate OpenAI TTS, and selecting an
+  OpenAI profile cannot activate Gemini TTS.
+- Generalized catalog/default-voice resolution, active remote indicators,
+  policy-revocation cancellation, startup health, circuits, and safe local
+  fallback across both cloud TTS providers.
+- Added a Settings preset, model-safe profile test, explicit cloud-runtime
+  toggle, selected-provider voice list, and the existing independent
+  assistant-text consent and TTS preference controls.
+- Added positive streaming/fragmentation tests plus negative consent,
+  authentication, invalid format/sample rate, cancellation, credential
+  validation, privacy, provider-binding, and rollout-wiring coverage.
+
+#### Not done, and why
+
+- No owner API key was stored by development tooling or used in automated
+  tests. A live synthesis would transmit assistant text and consume external
+  quota, so it remains an explicit owner-run acceptance test.
+- Gemini 3.1 Flash TTS is a preview model. Physical voice quality, first-audio
+  latency, rate-limit/quota behavior, service-side policy/retention acceptance,
+  and sustained provider availability require live rollout evidence.
+- The adapter does not replay a segment after audible cloud output. This is an
+  intentional duplicate-speech safety boundary, not a missing retry path.
 
 ## 15. Phase 9 — Measured duplex and natural barge-in
 
@@ -895,7 +934,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 78 voice harnesses passing and every production build
+It must report all 79 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 

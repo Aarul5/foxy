@@ -39,11 +39,11 @@ This design is grounded in the current `foxy-connector` implementation.
 | Conversation | Main-process `ConversationManager`, reducer, typed event bus, turn generation, quarantine, and compatibility `VoiceSession` facade | Continue removing compatibility-only distributed UI state after rollout |
 | LLM | Streamed Claude CLI; reusable read-only Haiku `stream-json` lane; one-shot Sonnet/write lanes; device-local time/date/day intents | First non-local cold turn and provider/network latency remain real; run live subscription smoke |
 | Tools | Application-owned registry, schemas, risk policy, invocation-bound tokens, authorization hook, idempotency, and exact-argument router behind `structuredTools` | Owner acceptance of write catalogs and destructive review UX |
-| TTS | Normalized local Kokoro and opt-in OpenAI streaming adapters, safe segment fallback, cancellation, catalog cache, and unified speech pipeline | Physical voice quality and cloud region/terms acceptance |
+| TTS | Normalized local Kokoro plus opt-in OpenAI and Google Gemini streaming adapters, safe segment fallback, cancellation, catalog cache, and unified speech pipeline | Physical voice quality, live Gemini preview stability, and cloud region/terms acceptance |
 | Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
 | Barge-in | Hotkey correction cancels thinking/speaking and immediately records the replacement; wake and qualified natural barge-in share generation cancellation | Natural arbitrary interruption remains enabled only when duplex/AEC qualification passes |
 | Interaction | `InteractionBroker` plus exact, expiring, one-use tool authorization | End-to-end owner review for each sensitive/write connector |
-| Tests | 78 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
+| Tests | 79 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
 
 The existing modules remain useful adapters during rollout. In particular, `VoiceBrain`, `VoiceSession`, `SpeechTurn`, `InteractionBroker`, `NativeWhisper`, and the renderer chunk queue should be wrapped before they are replaced.
 
@@ -181,7 +181,7 @@ Local/local is the default because it minimizes data exposure, works offline aft
 | Leg | Local options | Cloud options | Primary trade-off |
 | --- | --- | --- | --- |
 | STT | Current persistent faster-whisper worker; future framed/incremental Whisper-compatible worker; optional ONNX/native streaming adapter | Vendor-neutral bidirectional streaming STT adapter over authenticated WebSocket/HTTP2 | Local privacy/offline versus cloud language coverage, lower client compute, and network dependency |
-| TTS | Current Kokoro streaming adapter; Windows system speech as degraded fallback; future local ONNX voices | Vendor-neutral streaming neural TTS adapter returning PCM or supported compressed frames | Local privacy/predictable cost versus cloud voice range and potentially faster low-end-device synthesis |
+| TTS | Current Kokoro streaming adapter; Windows system speech as degraded fallback; future local ONNX voices | OpenAI streaming speech and Google Gemini 3.1 Flash TTS preview adapters returning normalized PCM | Local privacy/predictable cost versus cloud voice range and potentially faster low-end-device synthesis |
 
 Cloud provider names and wire formats belong in provider modules and deployment configuration, not orchestration types. Every provider must pass the same contract suite before it is eligible for automatic selection or fallback.
 
@@ -318,6 +318,42 @@ Both local and cloud TTS adapters receive normalized `SpeechPlan` segments and r
 - Provider audio is normalized to the speaker contract's channel count and sample rate before enqueue.
 - The speaker queue acknowledges the first audible frame per segment, enabling duplicate suppression during fallback.
 - Fixed acknowledgements may have pre-generated local audio so a cloud TTS cold start does not delay feedback.
+
+#### 6.6.1 Implemented Google Gemini TTS profile
+
+The Google adapter is an independent provider module, not a conditional branch
+inside orchestration:
+
+| Item | Production value |
+| --- | --- |
+| Credential profile provider ID | `google-gemini` |
+| Runtime provider ID | `gemini-streaming-tts` |
+| Model | `gemini-3.1-flash-tts-preview` |
+| API | `v1beta/models/{model}:streamGenerateContent?alt=sse` |
+| Authentication | `x-goog-api-key` header from the encrypted main-process profile |
+| Request data | One speakable segment, bounded tone/pace direction, and selected prebuilt voice |
+| Output contract | Incremental SSE audio decoded as mono 24 kHz 16-bit PCM frames |
+| Default voice | `Kore`; the settings catalog exposes the documented prebuilt voices |
+
+The adapter follows Google's [Gemini TTS generation contract](https://ai.google.dev/gemini-api/docs/generate-content/speech-generation)
+and the exact [Gemini 3.1 Flash TTS preview model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-tts-preview).
+Because the model is preview, live credential, quota, latency, and voice-quality
+checks remain rollout evidence rather than assumptions.
+
+Setup is explicit and reversible:
+
+1. In **Settings → Voice → Encrypted cloud profiles**, choose **Set up Google Gemini TTS**.
+2. Paste a key created through Google's [Gemini API key flow](https://ai.google.dev/gemini-api/docs/api-key), create the encrypted TTS-only profile, then select **Test**. The test checks access to the exact model without synthesizing user text.
+3. Select that profile under **Cloud TTS profile**, choose a Gemini voice, and enable assistant-text consent.
+4. Set speech synthesis to **Cloud**, then enable the **cloud TTS preview runtime**. This also enables the required unified streaming speaker without changing STT.
+5. Keep automatic local fallback enabled during preview rollout. Disabling the cloud runtime or revoking consent cancels the active request and returns subsequent speech to local policy selection.
+
+The API key never enters generic settings, the renderer cannot read it back, and
+the request URL never contains it. Barge-in aborts the fetch and SSE reader;
+late frames remain generation-quarantined. An authentication, network, quota,
+server, malformed SSE, unsupported audio, or empty-audio failure before the
+first audible frame may fall back to local Kokoro. Once any cloud audio for a
+segment is audible, Foxy does not replay that segment locally.
 
 ### 6.7 Cancellation and barge-in
 
