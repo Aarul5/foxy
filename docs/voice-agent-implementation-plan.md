@@ -41,7 +41,7 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 79 deterministic voice harnesses. Main, preload,
+The implementation has 80 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -107,7 +107,7 @@ The compatibility/migration invariants are:
 
 ### 2.3 Current test baseline
 
-The current 79-harness voice suite covers state properties, abort/generation
+The current 80-harness voice suite covers state properties, abort/generation
 quarantine, chunk/frame bounds, manual and adaptive endpointing, wake routing,
 local/cloud provider contracts, secrets/privacy, circuits/fallback, structured
 permissions, persistent model reuse, failure injection, rollout, soak, and
@@ -246,7 +246,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 79 voice harnesses.
+- Existing 80 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -715,6 +715,41 @@ without introducing provider-specific branches into conversation orchestration.
 - The adapter does not replay a segment after audible cloud output. This is an
   intentional duplicate-speech safety boundary, not a missing retry path.
 
+### Phase 8 expressive performance extension (2026-07-16)
+
+#### Done
+
+- Converted Google's TTS prompting guide into a runtime Claude performance
+  rule rather than an unused repository-only skill. Eligibility is recomputed
+  per turn from feature flags, consent, provider preference, and the validated
+  `google-gemini` profile.
+- Added a curated two-tag budget, subtle-use/default-none guidance, sensitive
+  context exclusions, confirmation protection, and deterministic stripping for
+  local/OpenAI/text/fallback paths.
+- Rebuilt the Gemini request prompt around Audio Profile, Scene, Director's
+  Notes, Sample Context, and an explicitly delimited Transcript. Tone controls
+  now provide descriptive performance direction instead of a single adjective.
+- Added all 30 documented voice traits to capabilities and the Settings voice
+  selector.
+- Added exactly one abortable retry for preview-model HTTP 5xx responses before
+  any audio is accepted; rate limits and post-audio failures are not retried.
+- Added a durable operator-facing rule document and deterministic tests for
+  Claude rule activation, tag vocabulary/budget, safety stripping, prompt
+  structure, voice traits, retry, cancellation compatibility, and fallback
+  transcript cleanliness.
+
+#### Not done, and why
+
+- Foxy does not dynamically change the selected voice to match each emotion.
+  Voice identity remains a stable user choice; director guidance and restrained
+  tags shape delivery without surprising voice switches.
+- Multi-speaker TTS is not enabled for assistant conversation because Foxy has
+  one speaking identity and the normalized speaker contract is single-channel.
+- Acoustic naturalness, whether individual tags are interpreted rather than
+  spoken, and voice/prompt pair quality still require physical listening across
+  representative replies. Automated tests can verify the prompt and audio
+  contract, not subjective performance.
+
 ## 15. Phase 9 — Measured duplex and natural barge-in
 
 ### Objective
@@ -934,7 +969,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 79 voice harnesses passing and every production build
+It must report all 80 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 

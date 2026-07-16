@@ -1,5 +1,43 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Gemini expressive voice performance
+
+### Done
+
+- Implemented a provider-aware Claude voice-performance rule based on Google's
+  Gemini TTS prompting guide. Expressive tags are enabled only for an eligible,
+  validated Gemini TTS profile and are limited to two curated cues per reply.
+- Added default-no-tag guidance, subtle delivery, transcript/performance
+  coherence, confirmation protection, and exclusions for permissions, errors,
+  warnings, emergencies, and other sensitive facts.
+- Added deterministic tag sanitization. Gemini preserves allowed cues; local
+  Kokoro, OpenAI, visible text, legacy speech, and local fallback strip them so
+  bracketed directions cannot be spoken literally.
+- Reworked Gemini prompts into an Audio Profile, Scene, Director's Notes,
+  Sample Context, and explicitly delimited Transcript with tone-specific style,
+  natural pacing, articulation, and restrained dynamics.
+- Added Google's descriptive traits for all 30 voices to the Settings selector
+  and one short cancellable retry for preview-model HTTP 5xx failures.
+- Added a durable Claude rule document with allowed tags, examples, safety
+  boundaries, prompt mapping, and physical acceptance checks.
+
+### Verification
+
+- Voice-performance rule harness: 21 assertions pass.
+- Gemini streaming harness: 34 assertions pass, including prompt structure,
+  voice traits, and bounded server retry.
+- Cloud TTS wiring harness: 20 assertions pass.
+- Full voice regression suite: all 80 harnesses pass.
+- Main, preload, notch, panel, and voice MCP production builds pass.
+
+### Not done, and why
+
+- Automated tests cannot judge whether a laugh, whisper, pause, or vocal smile
+  sounds natural through the selected physical speaker. Listening acceptance
+  remains required.
+- Multi-speaker output and automatic per-emotion voice switching remain out of
+  scope; Foxy retains one stable user-selected voice.
+
 ## 2026-07-16 — Google Gemini streaming TTS
 
 ### Done

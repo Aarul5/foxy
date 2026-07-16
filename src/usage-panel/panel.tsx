@@ -616,7 +616,7 @@ interface VoiceProviderStatusView {
     id: string;
     kind: "stt" | "tts";
     locality: "local" | "cloud";
-    voices?: Array<{ id: string; locale?: string }>;
+    voices?: Array<{ id: string; locale?: string; styles?: string[] }>;
   }>;
   active: Array<{
     kind: "stt" | "tts";
@@ -1168,6 +1168,7 @@ function VoiceTab() {
                   {selectedCloudTtsCapability.voices.map((voice) => (
                     <option key={voice.id} value={voice.id}>
                       {voice.id}
+                      {voice.styles?.[0] ? ` — ${voice.styles[0]}` : ""}
                     </option>
                   ))}
                 </select>

@@ -89,7 +89,7 @@ async function collect(iterable) {
   const frames = await collect(adapter.synthesize({
     context,
     segmentId: "segment-10-0",
-    text: "Only this <safe> sentence.",
+    text: "[warmly] Only this <safe> sentence.",
     voiceId: "Aoede",
     speed: 1.2,
     style: "warm",
@@ -97,6 +97,7 @@ async function collect(iterable) {
 
   eq(adapter.capabilities.id, GEMINI_STREAMING_TTS_PROVIDER_ID, "adapter exposes stable Gemini TTS ID");
   eq(adapter.capabilities.sampleRates, [24000], "Gemini output declares the documented PCM sample rate");
+  eq(adapter.capabilities.voices.find((voice) => voice.id === "Sulafat").styles, ["Warm"], "voice catalog exposes Google's documented voice traits");
   eq(
     requestedUrl,
     `https://gateway.example.test/v1beta/models/${GEMINI_STREAMING_TTS_MODEL}:streamGenerateContent?alt=sse`,
@@ -109,11 +110,15 @@ async function collect(iterable) {
   eq(payload.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Aoede", "selected Gemini voice is sent");
   const prompt = payload.contents[0].parts[0].text;
   ok(prompt.includes("warm") && prompt.includes("faster"), "bounded style and speed are included in the speech direction");
-  ok(prompt.includes("Only this &lt;safe&gt; sentence."), "transcript delimiters are escaped before prompt construction");
+  ok(prompt.includes("[warmly] Only this &lt;safe&gt; sentence."), "audio tags survive while transcript delimiters are escaped");
+  ok(prompt.includes("# AUDIO PROFILE: Foxy"), "prompt gives the virtual voice a stable identity");
+  ok(prompt.includes("## THE SCENE") && prompt.includes("### DIRECTOR'S NOTES"), "prompt follows Google's scene and director-notes structure");
+  ok(prompt.includes("#### TRANSCRIPT") && prompt.includes("exactly and only the text inside"), "prompt clearly labels the only speakable section");
+  ok(prompt.includes("audio tags as silent performance cues"), "prompt interprets Claude audio tags instead of reading them aloud");
   eq(frames.length, 2, "SSE and odd PCM fragments are reassembled into aligned frames");
   ok(frames.every((frame) => frame.data.byteLength % 2 === 0), "every emitted PCM16 frame is sample aligned");
   eq(frames.at(-1).final, true, "last Gemini audio frame is terminal");
-  eq(frames.at(-1).usage.characters, "Only this <safe> sentence.".length, "usage contains only numeric speakable-character count");
+  eq(frames.at(-1).usage.characters, "[warmly] Only this <safe> sentence.".length, "usage contains only numeric speakable-character count");
   ok(!JSON.stringify(telemetry).includes("Only this"), "telemetry contains no assistant text");
   eq(body.cancelled, 1, "SSE reader is closed after completion");
 
@@ -146,6 +151,19 @@ async function collect(iterable) {
     await collect(unauthorized.synthesize({ context, segmentId: "s", text: "Auth.", voiceId: "Kore" }, new AbortController().signal));
   } catch (error) { authCategory = error.category; }
   eq(authCategory, "authentication", "Google HTTP authentication failure is typed");
+
+  let retryAttempts = 0;
+  const failedBody = streamBody([]);
+  const serverRetry = makeAdapter(async () => {
+    retryAttempts++;
+    return retryAttempts === 1
+      ? { ok: false, status: 500, body: failedBody }
+      : { ok: true, status: 200, body: streamBody(encodedChunks(sseAudio([0, 0]))) };
+  });
+  const retryFrames = await collect(serverRetry.synthesize({ context, segmentId: "s", text: "Retry once.", voiceId: "Kore" }, new AbortController().signal));
+  eq(retryAttempts, 2, "preview-model HTTP 500 receives exactly one bounded retry");
+  eq(retryFrames.at(-1).final, true, "bounded server retry can recover the segment before audio is emitted");
+  eq(failedBody.cancelled, 1, "failed server response is closed before retry");
 
   const wrongRate = makeAdapter(async () => ({
     ok: true,

@@ -443,6 +443,8 @@ app.whenReady().then(() => {
       synthesizeWithSafeSegmentFallback,
       validateOpenAiRealtimeCredential,
       validateGeminiTtsCredential,
+      buildClaudeVoicePerformanceRule,
+      prepareVoicePerformanceText,
       VoiceCatalogCache,
       VoiceProviderRegistry,
       VoiceProviderSelector,
@@ -514,7 +516,7 @@ app.whenReady().then(() => {
       voiceConfigWritten = true;
     };
     const VOICE_SYSTEM =
-      "You are Foxy's voice. Everything you write is spoken aloud — no markdown, emoji, or symbols. " +
+      "You are Foxy's voice. Everything you write is spoken aloud — no markdown, emoji, or symbols except the required delivery tag and explicitly permitted Gemini audio tags. " +
       "Begin every reply with a delivery tag in square brackets: [tone:warm], [tone:neutral], [tone:excited], [tone:calm], or [tone:serious] — whichever genuinely fits. " +
       "Be clean and clear: no filler, no padding, no throat-clearing ('well', 'let me', 'I think', 'just', 'actually'). Every sentence earns its place. " +
       "Default to one or two short sentences. Go longer only when the answer truly needs it, and stay tight even then. " +
@@ -571,6 +573,34 @@ app.whenReady().then(() => {
         "",
       ].join("\n"),
     );
+    const expressiveGeminiEnabled = () => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const providers = settingsManager.get("voiceProviders");
+      const profile = providers.cloudTtsProfileId
+        ? voiceProviderService.listProfiles().find(
+            (candidate: {
+              profileId: string;
+              providerId: string;
+              kinds: string[];
+              validationStatus: string;
+            }) =>
+              candidate.profileId === providers.cloudTtsProfileId &&
+              candidate.providerId === GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID &&
+              candidate.kinds.includes("tts") &&
+              candidate.validationStatus === "valid",
+          )
+        : undefined;
+      const selectionCanUseCloud =
+        providers.ttsPreference === "cloud" ||
+        (providers.ttsPreference === "auto" && flags.autoProviderSelection === true);
+      return (
+        flags.unifiedSpeaker === true &&
+        flags.cloudTts === true &&
+        providers.allowCloudAssistantText === true &&
+        selectionCanUseCloud &&
+        !!profile
+      );
+    };
     const voiceSystemWithRules = () => {
       // Single-line the rules: a shell-fallback spawn (.cmd shim) truncates
       // command lines at newlines; without a shell this is just cosmetic.
@@ -579,7 +609,12 @@ app.whenReady().then(() => {
         .map((l: string) => l.trim())
         .filter(Boolean)
         .join(" ");
-      return rules ? `${VOICE_SYSTEM} Owner rules: ${rules}` : VOICE_SYSTEM;
+      const performanceRule = buildClaudeVoicePerformanceRule(
+        expressiveGeminiEnabled(),
+      );
+      return rules
+        ? `${VOICE_SYSTEM} ${performanceRule} Owner rules: ${rules}`
+        : `${VOICE_SYSTEM} ${performanceRule}`;
     };
     ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
 
@@ -1058,6 +1093,11 @@ app.whenReady().then(() => {
         ? { text: t.slice(m[0].length), tone: m[1].toLowerCase() }
         : { text: t };
     };
+    const stripVoicePerformanceTags = (text: string): string =>
+      prepareVoicePerformanceText(text, {
+        preserveGeminiAudioTags: false,
+        maxAudioTags: 0,
+      }).text;
 
     // ─── Streamed speech turns ────────────────────────────────────────────
     // Monotonic turn id shared by streamed turns AND one-shot speech, so the
@@ -1818,6 +1858,7 @@ app.whenReady().then(() => {
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
       const context = nextTurnContext();
       let planned = false;
+      let expressiveAudioTagsRemaining = 2;
       if (unifiedSpeakerEnabled()) {
         const speech = startUnifiedSpeechTurn(
           {
@@ -1838,6 +1879,41 @@ app.whenReady().then(() => {
                 ? cloudTtsConfiguration(providerId)
                 : null;
               const profile = cloudConfiguration?.profile ?? null;
+              const plainPerformance = prepareVoicePerformanceText(text, {
+                preserveGeminiAudioTags: false,
+                maxAudioTags: 0,
+              });
+              const expressivePerformance = prepareVoicePerformanceText(text, {
+                preserveGeminiAudioTags:
+                  providerId === GEMINI_STREAMING_TTS_PROVIDER_ID,
+                maxAudioTags: expressiveAudioTagsRemaining,
+              });
+              if (providerId === GEMINI_STREAMING_TTS_PROVIDER_ID) {
+                expressiveAudioTagsRemaining = Math.max(
+                  0,
+                  expressiveAudioTagsRemaining - expressivePerformance.audioTagsUsed,
+                );
+              }
+              const appliedPerformance =
+                providerId === GEMINI_STREAMING_TTS_PROVIDER_ID
+                  ? expressivePerformance
+                  : plainPerformance;
+              if (
+                appliedPerformance.audioTagsUsed > 0 ||
+                appliedPerformance.audioTagsRemoved > 0
+              ) {
+                audit.voice("tts.performance", {
+                  traceId: context.traceId,
+                  turnId: context.turnId,
+                  generation: context.generation,
+                  providerId,
+                  audioTagsUsed: appliedPerformance.audioTagsUsed,
+                  audioTagsRemoved: appliedPerformance.audioTagsRemoved,
+                });
+              }
+              const providerText =
+                expressivePerformance.text || plainPerformance.text || text;
+              const localFallbackText = plainPerformance.text || text;
               if (profile && cloudConfiguration) {
                 const revision = profile.configurationRevision ?? 0;
                 if (!cloudVoiceCatalog.get(providerId, revision))
@@ -1871,7 +1947,7 @@ app.whenReady().then(() => {
               const plan = {
                 context,
                 segmentId,
-                text,
+                text: providerText,
                 voiceId: cloudVoice,
                 speed,
                 style: tone,
@@ -1909,7 +1985,7 @@ app.whenReady().then(() => {
                   }
                   return providerRegistry.startTts(
                     providers.localTtsId,
-                    { ...plan, voiceId: voice },
+                    { ...plan, text: localFallbackText, voiceId: voice },
                     signal,
                   );
                 },
@@ -2099,7 +2175,9 @@ app.whenReady().then(() => {
     ): void => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
-      const { text, tone } = parseTone(t);
+      const parsed = parseTone(t);
+      const text = stripVoicePerformanceTags(parsed.text);
+      const tone = parsed.tone;
       const delta = tone ? (TONE_DELTA[tone] ?? 0) : 0;
       const speed = Math.min(1.3, Math.max(0.8, baseSpeed + delta));
       const context = nextTurnContext();
@@ -2511,7 +2589,10 @@ app.whenReady().then(() => {
               // A write proposal from the Testing tab: show + speak it; the
               // user types yes/no as their next message (same session).
               if (confirm) speakText(`[tone:neutral] ${confirm}`, true);
-              return { ok: true, text: parseTone(reply.text).text };
+              return {
+                ok: true,
+                text: stripVoicePerformanceTags(parseTone(reply.text).text),
+              };
             } catch (streamErr) {
               stream.abort();
               console.log(
@@ -2524,7 +2605,10 @@ app.whenReady().then(() => {
           const reply = await voiceBrain.ask(q, textSession, model);
           if (reply.sessionId) textSession = reply.sessionId;
           if (speak) speakText(reply.text, true);
-          return { ok: true, text: parseTone(reply.text).text };
+          return {
+            ok: true,
+            text: stripVoicePerformanceTags(parseTone(reply.text).text),
+          };
         } catch (e) {
           console.log("[VOICE] text query failed:", String(e));
           return {

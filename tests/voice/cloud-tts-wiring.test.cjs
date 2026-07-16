@@ -25,6 +25,7 @@ ok(speaker.includes('chunk.encoding === "pcm_s16le"'), "speaker decodes cloud PC
 ok(panel.includes("for AI-generated voice output"), "settings discloses assistant-text transfer and AI-generated voice output");
 ok(panel.includes("Set up Google Gemini TTS"), "settings offers a safe Gemini TTS profile preset");
 ok(panel.includes("Enable cloud TTS preview runtime"), "settings exposes explicit cloud TTS rollout opt-in");
+ok(panel.includes("voice.styles?.[0]"), "settings shows documented Gemini voice traits beside voice names");
 ok(flags.includes("cloudTts: false"), "cloud TTS remains default-off");
 ok(main.includes("providers.localTtsId"), "local Kokoro remains selected default and fallback");
 

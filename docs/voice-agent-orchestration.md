@@ -43,7 +43,7 @@ This design is grounded in the current `foxy-connector` implementation.
 | Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
 | Barge-in | Hotkey correction cancels thinking/speaking and immediately records the replacement; wake and qualified natural barge-in share generation cancellation | Natural arbitrary interruption remains enabled only when duplex/AEC qualification passes |
 | Interaction | `InteractionBroker` plus exact, expiring, one-use tool authorization | End-to-end owner review for each sensitive/write connector |
-| Tests | 79 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
+| Tests | 80 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
 
 The existing modules remain useful adapters during rollout. In particular, `VoiceBrain`, `VoiceSession`, `SpeechTurn`, `InteractionBroker`, `NativeWhisper`, and the renderer chunk queue should be wrapped before they are replaced.
 
@@ -354,6 +354,23 @@ late frames remain generation-quarantined. An authentication, network, quota,
 server, malformed SSE, unsupported audio, or empty-audio failure before the
 first audible frame may fall back to local Kokoro. Once any cloud audio for a
 segment is audible, Foxy does not replay that segment locally.
+
+Gemini expressive delivery follows the runtime
+[`Claude Voice Performance Rule`](claude-voice-performance-rule.md). Claude may
+emit no more than two curated audio tags only when a validated Gemini cloud TTS
+profile is eligible. The composition root recalculates that rule per turn, and
+the synthesis boundary preserves tags only for `gemini-streaming-tts`; local,
+OpenAI, visible-text, and local-fallback paths strip them. The Gemini prompt is
+structured as Audio Profile, Scene, Director's Notes, Sample Context, and an
+explicitly delimited Transcript. This follows Google's performance guidance
+while avoiding age/gender/accent directions that could conflict with the
+selected voice.
+
+The voice catalog includes Google's descriptive trait for every prebuilt voice
+(for example `Achird — Friendly`, `Sulafat — Warm`) so selection communicates
+the likely baseline character. Because the preview model can rarely return an
+HTTP 500 instead of audio, Foxy performs exactly one short, cancellable retry
+before applying the existing safe local fallback rule.
 
 ### 6.7 Cancellation and barge-in
 
