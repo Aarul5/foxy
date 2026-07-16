@@ -24,6 +24,20 @@ const base = {
   ok(a.includes("--include-partial-messages"), "partial messages on");
   ok(a.includes("--verbose"), "verbose on (required by CLI)");
 }
+{
+  const a = buildVoiceArgs({ ...base, stream: true, inputStream: true });
+  const i = a.indexOf("--input-format");
+  eq(a[i + 1], "stream-json", "persistent lane accepts stream-json user input");
+}
+{
+  let error;
+  try {
+    buildVoiceArgs({ ...base, inputStream: true });
+  } catch (caught) {
+    error = caught;
+  }
+  ok(error?.message.includes("requires stream output"), "stream input cannot be misconfigured with batch output");
+}
 
 // 3. Everything else (deny list, resume, system) identical in both modes.
 {

@@ -3,7 +3,8 @@ import {
   InteractionRequest,
 } from "../../interaction/broker";
 import { routeUtterance } from "./router";
-import { matchYesNo } from "./intents";
+import { matchFastLocalIntent, matchYesNo } from "./intents";
+import type { FastLocalIntentId } from "./intents";
 import { isVoiceGenerationSupersededError } from "./orchestration/generation-quarantine";
 import { parseCompatibilityProposal } from "./tools/compatibility-proposal";
 import type {
@@ -39,6 +40,9 @@ export interface VoiceSessionDeps {
   };
   /** Injectable local-date (YYYY-MM-DD) for tests. */
   today?: () => string;
+  /** Injectable local clock for deterministic fast-intent tests. */
+  now?: () => Date;
+  onFastIntent?: (intent: FastLocalIntentId) => void;
   brain: {
     ask: (
       text: string,
@@ -156,6 +160,17 @@ export class VoiceSession implements InteractionChannel {
       }
       case "converse": {
         this.aborting = false;
+        const local = matchFastLocalIntent(
+          text,
+          this.deps.now?.() ?? new Date(),
+        );
+        if (local) {
+          this.deps.onFastIntent?.(local.id);
+          // Preserve normal conversational follow-up behavior while avoiding
+          // any model/MCP process for facts already owned by the device.
+          this.deps.speak(local.response, this.oobTurn, true);
+          return;
+        }
         await this.converse(text, decision.model, undefined);
         return;
       }

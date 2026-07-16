@@ -591,6 +591,11 @@ app.whenReady().then(() => {
       system: voiceSystemWithRules,
       maxTurns: 12,
       settingsPath: claudeSettingsPath,
+      persistentStreaming: !claudeExec.shell,
+      onPersistentLaneEvent: (event: string) => {
+        console.log(`[VOICE:model-lane] event=${event}`);
+        audit.voice("model.lane", { event });
+      },
     });
 
     // TTS: synthesize in-process with Kokoro (offline, natural voice) and play
@@ -2036,6 +2041,11 @@ app.whenReady().then(() => {
       speakStream: (oob = false, followUp = false) =>
         speakStream(oob, followUp),
       stopSpeaking: () => stopVoiceOutput("session-stop"),
+      onFastIntent: (intent: string) => {
+        const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
+        console.log(`[VOICE:latency] trace=${traceId} stage=local-intent intent=${intent} elapsedMs=0`);
+        audit.voice("intent.local", { traceId, intent, elapsedMs: 0 });
+      },
       permissions: {
         hasPending: () => permissionManager.hasPending(),
         approveSelected: () => permissionManager.approveSelected(),
@@ -2886,6 +2896,7 @@ app.whenReady().then(() => {
       ipcMain.removeListener(IPC.VOICE_DIAGNOSTICS_AUDIO, voiceRolloutAudioHandler);
       ipcMain.removeListener(IPC.VOICE_BEHAVIOR_EVENT, voiceBehaviorHandler);
       unregisterOpenAiValidator();
+      voiceBrain.dispose();
       providerRegistry.dispose();
       conversationManager.dispose();
     });

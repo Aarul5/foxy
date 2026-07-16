@@ -111,6 +111,67 @@ export function matchYesNo(text: string): "yes" | "no" | null {
 
 export type VoiceModel = "haiku" | "sonnet";
 
+export type FastLocalIntentId = "local-time" | "local-date" | "local-day";
+
+export interface FastLocalIntent {
+  id: FastLocalIntentId;
+  response: string;
+}
+
+/**
+ * Deterministic device-local answers for facts already owned by the OS clock.
+ * Matching is intentionally exact-ish: calendar, meeting, timezone, historic,
+ * and duration questions must still reach the model/tools.
+ */
+export function matchFastLocalIntent(
+  text: string,
+  now: Date = new Date(),
+): FastLocalIntent | null {
+  const utterance = norm(text).trim();
+  const timeQueries = new Set([
+    "what time is it",
+    "what is the time",
+    "what s the time",
+    "tell me the time",
+    "current time",
+    "time please",
+  ]);
+  if (timeQueries.has(utterance)) {
+    const value = new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(now);
+    return { id: "local-time", response: `[tone:neutral] It's ${value}.` };
+  }
+  const dateQueries = new Set([
+    "what is today s date",
+    "what s today s date",
+    "what is the date",
+    "what s the date",
+    "what date is it",
+    "today s date",
+  ]);
+  if (dateQueries.has(utterance)) {
+    const value = new Intl.DateTimeFormat("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    }).format(now);
+    return { id: "local-date", response: `[tone:neutral] Today is ${value}.` };
+  }
+  const dayQueries = new Set([
+    "what day is it",
+    "what day is today",
+    "what s the day",
+    "what is the day",
+  ]);
+  if (dayQueries.has(utterance)) {
+    const value = new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(now);
+    return { id: "local-day", response: `[tone:neutral] Today is ${value}.` };
+  }
+  return null;
+}
+
 // Synthesis / multi-source processing signals → the heavier model. Tune freely:
 // add words that should make Foxy "think harder". Everything not matched here
 // defaults to the fast model, so add words to ESCALATE, not to speed up.

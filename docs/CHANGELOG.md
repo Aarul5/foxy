@@ -1,5 +1,46 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 5: response latency
+
+### Done
+
+- Added deterministic, device-local answers for exact current time, date, and
+  day questions. These turns do not launch Claude or expose MCP tools, are
+  audited as content-free `intent.local` events, and retain automatic
+  follow-up listening after the short spoken answer.
+- Added a reusable `stream-json` Claude process for normal read-only Haiku
+  conversation turns when Foxy has a native Claude executable. The lane keeps
+  stdin open between turns, streams each response through a fresh parser, and
+  removes repeated CLI/process initialization after the first non-local turn.
+- Kept Sonnet turns and every authorized write/tool execution on the existing
+  one-shot process path. The reusable lane exposes only the configured
+  read-tool allowlist and always blocks all write tools.
+- Bound the reusable lane to the active session, current rules/configuration,
+  a five-minute idle lifetime, and one in-flight request. Barge-in, timeout,
+  configuration changes, application shutdown, pipe errors, and unexpected
+  exits all reject current work and tear down the process tree.
+- Added content-free `model.lane` lifecycle telemetry with separate events for
+  start, reuse, completed turn, intentional stop, and unexpected failure.
+
+### Verification
+
+- Fast-intent tests cover positive clock/date/day requests, ambiguous negative
+  queries, zero model calls, audit signaling, and follow-up listening.
+- Persistent-process tests prove two turns use the same PID, deltas do not leak
+  across turns, barge-in rejects a slow turn, and an unexpected child exit is
+  observable without crashing the host process.
+- Voice regression suite: all 77 harnesses pass.
+- Main, preload, notch, panel, and voice MCP production builds pass.
+
+### Not done, and why
+
+- The first ordinary non-local question still pays Claude startup/network
+  latency; the optimization removes repeated startup from following compatible
+  turns rather than hiding real provider latency.
+- A live Claude subscription smoke and physical microphone/speaker timing check
+  remain manual because automated regression uses a protocol-equivalent local
+  child fixture and has no interactive audio-device session.
+
 ## 2026-07-16 — Conversation remediation Stage 4: correction ownership
 
 ### Done

@@ -7,6 +7,7 @@ const ipc = fs.readFileSync(path.join(ROOT, "src/main/ipc-handlers.ts"), "utf8")
 const preload = fs.readFileSync(path.join(ROOT, "src/preload.ts"), "utf8");
 const panel = fs.readFileSync(path.join(ROOT, "src/usage-panel/panel.tsx"), "utf8");
 const flags = fs.readFileSync(path.join(ROOT, "src/shared/voice-orchestration.ts"), "utf8");
+const brain = fs.readFileSync(path.join(ROOT, "src/main/agent/voice/brain.ts"), "utf8");
 
 ok(main.includes("new VoiceProviderSelector"), "production voice composition owns the hybrid selector");
 ok(main.includes("profileCircuits.snapshot"), "selection consults a profile/provider/leg circuit");
@@ -28,5 +29,10 @@ ok(preload.includes("voiceDiagnosticsAudio") && panel.includes("speakerUnderruns
 ok(panel.includes("never audio, transcripts, prompts, tool results, or API keys"), "UI states the content-free diagnostics boundary");
 ok(panel.includes("setInterval(() => void loadProviderStatus(), 2_000)"), "open diagnostics refreshes live without a restart");
 ok(!panel.includes("resolveCredential") && !ipc.includes("getCredential("), "renderer diagnostics has no credential read path");
+ok(main.includes("persistentStreaming: !claudeExec.shell"), "native Claude installs enable the reusable read-only model lane");
+ok(main.includes("voiceBrain.dispose()"), "application shutdown tears down the reusable model process");
+ok(brain.includes("!authorization") && brain.includes('(model ?? this.opts.model) === "haiku"'), "only normal Haiku turns can enter the reusable model lane");
+ok(brain.includes("disallowedTools: this.opts.writeTools") && brain.includes("allowedTools: this.opts.readTools"), "the reusable lane remains read-only");
+ok(main.includes('audit.voice("model.lane"'), "model lane lifecycle and failure events reach the behavior audit");
 
 report("voice-production-wiring");

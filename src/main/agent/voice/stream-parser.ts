@@ -18,7 +18,10 @@ export class StreamJsonParser {
   private msgIndex = -1;
   private envelope: StreamEnvelope | null = null;
 
-  constructor(private readonly onDelta: DeltaHandler) {}
+  constructor(
+    private readonly onDelta: DeltaHandler,
+    private readonly onEnvelope?: (envelope: StreamEnvelope) => void,
+  ) {}
 
   feed(chunk: string): void {
     this.buf += chunk;
@@ -65,6 +68,7 @@ export class StreamJsonParser {
         costUsd:
           typeof j.total_cost_usd === "number" ? j.total_cost_usd : undefined,
       };
+      this.onEnvelope?.({ ...this.envelope });
     }
   }
 }
