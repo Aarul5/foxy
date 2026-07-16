@@ -5,6 +5,14 @@
 **Source design:** [`voice-agent-orchestration.md`](voice-agent-orchestration.md)<br>
 **Constraint:** This document and the source design are the implementation source of truth. Cloud transmission, structured writes, natural full duplex, and automatic provider selection remain independently gated until their acceptance criteria are met
 
+> **2026-07-16 recovery note:** Gemini TTS circuit recovery now treats
+> `listening` and `interrupted` as safe, content-free health-probe gaps. This
+> prevents continuous hands-free mode from starving the idle-only recovery
+> loop after a rate limit. Actual provider selection and fallback reasons are
+> surfaced in diagnostics, and cloud-to-local fallback produces a throttled
+> user notification. Quota bypass and immediate retry remain intentionally out
+> of scope.
+
 ## 1. Outcome
 
 The production voice orchestration design is now implemented without removing
@@ -41,7 +49,7 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 80 deterministic voice harnesses. Main, preload,
+The implementation has 81 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -246,7 +254,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 80 voice harnesses.
+- Existing 81 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -969,7 +977,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 80 voice harnesses passing and every production build
+It must report all 81 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 

@@ -43,7 +43,7 @@ This design is grounded in the current `foxy-connector` implementation.
 | Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
 | Barge-in | Hotkey correction cancels thinking/speaking and immediately records the replacement; wake and qualified natural barge-in share generation cancellation | Natural arbitrary interruption remains enabled only when duplex/AEC qualification passes |
 | Interaction | `InteractionBroker` plus exact, expiring, one-use tool authorization | End-to-end owner review for each sensitive/write connector |
-| Tests | 80 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
+| Tests | 81 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
 
 The existing modules remain useful adapters during rollout. In particular, `VoiceBrain`, `VoiceSession`, `SpeechTurn`, `InteractionBroker`, `NativeWhisper`, and the renderer chunk queue should be wrapped before they are replaced.
 
@@ -405,7 +405,12 @@ Rules:
 - Automatic local fallback may reduce quality but not privacy.
 - Automatic cloud fallback is off by default and requires prior consent for the exact data class.
 - Failover never changes the LLM/tool permission state.
-- A provider circuit opens after configurable consecutive or weighted failures, transitions through half-open probes outside active turns, and closes only after a successful health/contract check.
+- A provider circuit opens after configurable consecutive or weighted failures,
+  transitions through half-open probes during content-free safe gaps (`idle`,
+  `listening`, or `interrupted`), and closes only after a successful
+  health/contract check. Probes never transmit microphone audio or assistant
+  text and never overlap thinking, tool execution, or speech playback. This
+  keeps continuous hands-free sessions from starving recovery indefinitely.
 - Provider selection and fallback reasons are visible in diagnostics and represented in the turn trace.
 
 ### 6.9 Privacy and data-flow disclosure

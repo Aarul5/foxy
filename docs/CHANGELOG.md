@@ -1,5 +1,34 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Cloud voice recovery and fallback visibility
+
+### Done
+
+- Fixed a circuit-recovery gap that could leave Gemini TTS excluded after rate
+  limiting while hands-free mode continuously alternated between listening,
+  thinking, and speaking without reaching `idle`.
+- Recovery probes may now run during safe listening/interrupted gaps and are
+  triggered immediately after playback completes or flushes. They remain
+  blocked during thinking, tool execution, and speech playback.
+- TTS selector logs, the content-free behavior audit, and diagnostics now
+  identify the actually selected provider and explain when the configured
+  Gemini profile fell back to local synthesis.
+- Added a throttled user notification when cloud TTS fails before audio and
+  Kokoro is used, including a specific Gemini usage-limit explanation.
+
+### Verification
+
+- Added wiring coverage for hands-free circuit recovery, explicit fallback
+  reasons, and visible cloud-to-local fallback notifications.
+- Full voice regression suite: all 81 harnesses pass.
+
+### Not done
+
+- The application does not bypass Gemini API quotas or retry rate-limited
+  synthesis immediately. It preserves the cooldown and safe local fallback.
+- Expressive performance still requires a successful Gemini synthesis; Kokoro
+  intentionally receives a tag-free transcript.
+
 ## 2026-07-16 — Gemini expressive voice performance
 
 ### Done

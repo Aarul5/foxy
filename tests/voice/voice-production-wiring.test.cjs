@@ -20,7 +20,12 @@ ok(main.includes('voiceRollout.record("state-violation"'), "state violations fai
 ok(main.includes('interruptActiveVoice("orchestration-flag-disabled")'), "orchestration rollback cancels the active generation before legacy fallback");
 ok(main.includes('voiceRollout.record("echo-self-trigger"'), "echo self-trigger feeds duplex rollback");
 ok(main.includes('"credential-privacy"') && main.includes("transmitted && !consent"), "unexpected cloud usage fails affected cloud gates closed");
-ok(main.includes("profileProbeTimer") && main.includes("state !== \"idle\""), "half-open health probes run only outside active turns");
+ok(
+  main.includes("profileProbeTimer") &&
+    main.includes("canRunProviderRecoveryProbe") &&
+    main.includes("probeRecoverableProviderCircuits"),
+  "half-open health probes run only during tested content-free recovery gaps",
+);
 ok(main.includes("net.isOnline()") && main.includes("currentDeviceLoad()"), "selection includes network and local load signals");
 ok(main.includes("flags.autoProviderSelection") && flags.includes("autoProviderSelection: false"), "automatic provider choice is independently default-off");
 ok(ipc.includes("getVoiceDiagnostics().snapshot()"), "provider status returns redacted diagnostic snapshot");

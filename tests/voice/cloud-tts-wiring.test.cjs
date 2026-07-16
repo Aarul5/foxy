@@ -17,6 +17,11 @@ ok(main.includes("candidate.providerId === credentialProviderId"), "selected pro
 ok(main.includes('flags.unifiedSpeaker === true'), "cloud TTS is available only through unified speaker path");
 ok(main.includes("synthesizeWithSafeSegmentFallback"), "cloud TTS uses the no-duplicate segment fallback boundary");
 ok(main.includes("allowAutomaticLocalFallback"), "local TTS fallback follows explicit policy");
+ok(main.includes("canRunProviderRecoveryProbe"), "cloud circuit recovery uses the tested hands-free state policy");
+ok(main.includes("probeRecoverableProviderCircuits"), "playback completion triggers prompt cloud circuit recovery");
+ok(main.includes("fallbackReason"), "provider diagnostics expose why explicit cloud selection fell back locally");
+ok(main.includes('audit.voice("provider.selected"'), "actual provider and fallback reason reach the content-free audit log");
+ok(main.includes("Cloud voice temporarily unavailable"), "local fallback is visible to the user instead of silently changing voices");
 ok(main.includes("activeUnifiedSpeechAbort?.()"), "profile/consent revocation cancels an active cloud speech turn");
 ok(main.includes('kind: "tts"'), "active remote cloud speech is visibly identified");
 ok(main.includes("notificationStore.addItem"), "removed saved voice notifies the user before defaulting");

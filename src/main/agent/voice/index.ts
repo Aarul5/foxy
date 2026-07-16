@@ -15,6 +15,7 @@ export * from "./providers/provider-registry";
 export * from "./providers/provider-selector";
 export * from "./providers/provider-circuit-breaker";
 export * from "./providers/provider-fallback";
+export * from "./providers/provider-recovery-policy";
 export * from "./observability";
 export * from "./rollout";
 export * from "./audio/frame-accumulator";

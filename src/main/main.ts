@@ -450,6 +450,7 @@ app.whenReady().then(() => {
       VoiceProviderSelector,
       ProfileProviderCircuitBreaker,
       ProviderFallbackBudget,
+      canRunProviderRecoveryProbe,
       getVoiceDiagnostics,
       VoiceRolloutController,
       VoiceBrain,
@@ -1375,6 +1376,31 @@ app.whenReady().then(() => {
         allowAutomaticCloudFallback: providers.allowAutomaticCloudFallback,
         candidates,
       });
+      const configuredCloudTtsProviderId =
+        kind === "tts" && selectedCloudTtsProfile()?.providerId ===
+          GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID
+          ? GEMINI_STREAMING_TTS_PROVIDER_ID
+          : OPENAI_STREAMING_TTS_PROVIDER_ID;
+      const preferredProviderId =
+        preference === "local"
+          ? kind === "stt"
+            ? providers.localSttId
+            : providers.localTtsId
+          : preference === "cloud"
+            ? kind === "stt"
+              ? OPENAI_REALTIME_STT_PROVIDER_ID
+              : configuredCloudTtsProviderId
+            : undefined;
+      const preferredDenied = preferredProviderId
+        ? selection.candidates.find(
+            (score: any) =>
+              score.providerId === preferredProviderId && score.eligible === false,
+          )
+        : undefined;
+      const fallbackReason =
+        selection.locality !== preference && preferredDenied
+          ? preferredDenied.reasons[preferredDenied.reasons.length - 1]
+          : undefined;
       voiceDiagnostics.recordSelection({
         kind,
         providerId: selection.providerId,
@@ -1382,7 +1408,27 @@ app.whenReady().then(() => {
         traceId: context.traceId,
         turnId: context.turnId,
         reason: selection.reason,
+        fallbackReason,
       });
+      audit.voice("provider.selected", {
+        traceId: context.traceId,
+        turnId: context.turnId,
+        generation: context.generation,
+        kind,
+        providerId: selection.providerId,
+        locality: selection.locality,
+        pinned: selection.pinned,
+        fallbackReason,
+      });
+      const selectionLog =
+        `[VOICE:selector] trace=${context.traceId} leg=${kind} ` +
+        `selected=${selection.providerId} locality=${selection.locality} ` +
+        `pinned=${selection.pinned}`;
+      if (fallbackReason) {
+        console.warn(`${selectionLog} fallback=${fallbackReason}`);
+      } else if (!selection.pinned) {
+        console.log(`${selectionLog} reason=${selection.reason}`);
+      }
       return selection;
     };
     const selectedRealtimeSttProviderId = (traceId: string): string | null => {
@@ -1758,10 +1804,20 @@ app.whenReady().then(() => {
     ]).catch((error: unknown) =>
       console.log("[VOICE:provider] startup health failed:", String(error)),
     );
-    const profileProbeTimer = setInterval(() => {
-      if (conversationManager.getSnapshot().state !== "idle") return;
+    const providerProbesInFlight = new Set<string>();
+    const probeRecoverableProviderCircuits = () => {
+      const state = conversationManager.getSnapshot().state;
+      // Hands-free mode normally returns directly to listening after playback,
+      // so requiring a fully idle window can strand a cooled-down cloud
+      // circuit forever. Health probes carry no microphone audio or assistant
+      // transcript and are safe while idle/listening/interrupted, but never
+      // overlap thinking, tool execution, or speech playback.
+      if (!canRunProviderRecoveryProbe(state)) return;
       for (const circuit of profileCircuits.list()) {
+        const probeId = `${circuit.kind}:${circuit.providerId}:${circuit.profileId}`;
+        if (providerProbesInFlight.has(probeId)) continue;
         if (!profileCircuits.beginProbe(circuit, false)) continue;
+        providerProbesInFlight.add(probeId);
         const controller = new AbortController();
         void providerRegistry
           .checkHealth(circuit.providerId, maintenanceContext(), controller.signal)
@@ -1772,8 +1828,12 @@ app.whenReady().then(() => {
                 health.state === "healthy" || health.state === "degraded",
               ),
             () => profileCircuits.finishProbe(circuit, false),
-          );
+          )
+          .finally(() => providerProbesInFlight.delete(probeId));
       }
+    };
+    const profileProbeTimer = setInterval(() => {
+      probeRecoverableProviderCircuits();
     }, 30_000);
     profileProbeTimer.unref?.();
     ipcMain.handle(IPC.VOICE_STATE_GET, () =>
@@ -1796,9 +1856,13 @@ app.whenReady().then(() => {
         if (event.type === "started") {
           void conversationManager.markPlaybackStarted(event.segmentId);
         } else if (event.type === "completed") {
-          void conversationManager.markPlaybackCompleted(event.followUp === true);
+          void conversationManager
+            .markPlaybackCompleted(event.followUp === true)
+            .then(() => probeRecoverableProviderCircuits());
         } else {
-          void conversationManager.markPlaybackFlushed();
+          void conversationManager
+            .markPlaybackFlushed()
+            .then(() => probeRecoverableProviderCircuits());
         }
       },
     );
@@ -1853,6 +1917,7 @@ app.whenReady().then(() => {
     };
 
     let recentFirstSpeechMs = 1_200;
+    const cloudFallbackNoticeAt = new Map<string, number>();
     const speakStream = (outOfBand = false, followUp = false) => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
@@ -1993,13 +2058,29 @@ app.whenReady().then(() => {
                   remote && providers.allowAutomaticLocalFallback === true,
                 signal,
                 onFallback: (error: unknown) => {
+                  const category =
+                    (error as { category?: string })?.category ?? "provider";
                   voiceDiagnostics.recordFallback(
                     "tts",
-                    (error as { category?: string })?.category ?? "provider",
+                    category,
                   );
                   console.warn(
-                    `[VOICE:tts] trace=${context.traceId} segment=${segmentId} cloud failed before audio category=${(error as { category?: string })?.category ?? "provider"}; using local fallback`,
+                    `[VOICE:tts] trace=${context.traceId} segment=${segmentId} cloud failed before audio category=${category}; using local fallback`,
                   );
+                  const now = Date.now();
+                  const noticeKey = `${providerId}:${category}`;
+                  if (now - (cloudFallbackNoticeAt.get(noticeKey) ?? 0) >= 60_000) {
+                    cloudFallbackNoticeAt.set(noticeKey, now);
+                    notificationStore.addItem({
+                      title: "Cloud voice temporarily unavailable",
+                      body:
+                        category === "rate-limit" || category === "quota"
+                          ? "Google Gemini reached its current usage limit. Foxy is using the local voice and will retry cloud voice automatically."
+                          : "Foxy is using the local voice temporarily and will retry the selected cloud voice automatically.",
+                      priority: "normal",
+                      source: "voice-provider",
+                    });
+                  }
                 },
               });
               return (async function* () {
