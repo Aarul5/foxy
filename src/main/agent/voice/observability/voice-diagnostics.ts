@@ -54,6 +54,7 @@ export interface VoiceDiagnosticsSnapshot {
     duplexMode: "full" | "command" | "half" | "unknown";
     duplexReason?: string;
     deviceLabel?: string;
+    inputRouting?: string;
     echoCancellation?: boolean;
     headset?: boolean;
     vadState?: string;
@@ -263,6 +264,7 @@ export class VoiceDiagnostics {
     duplexMode?: "full" | "command" | "half";
     duplexReason?: string;
     deviceLabel?: string;
+    inputRouting?: string;
     echoCancellation?: boolean;
     headset?: boolean;
     vadState?: string;
@@ -272,6 +274,8 @@ export class VoiceDiagnostics {
     if (value.duplexReason) this.audio.duplexReason = redactDiagnosticMetadata(value.duplexReason);
     if (value.deviceLabel !== undefined)
       this.audio.deviceLabel = redactDiagnosticMetadata(value.deviceLabel).slice(0, 80);
+    if (value.inputRouting)
+      this.audio.inputRouting = safeIdentifier(value.inputRouting);
     if (value.echoCancellation !== undefined)
       this.audio.echoCancellation = value.echoCancellation;
     if (value.headset !== undefined) this.audio.headset = value.headset;

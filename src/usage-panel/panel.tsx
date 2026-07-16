@@ -645,6 +645,7 @@ interface VoiceProviderStatusView {
       duplexMode: string;
       duplexReason?: string;
       deviceLabel?: string;
+      inputRouting?: string;
       echoCancellation?: boolean;
       headset?: boolean;
       speakerUnderruns: number;
@@ -963,6 +964,9 @@ function VoiceTab() {
                 Runtime diagnostics · duplex {providerStatus.diagnostics.audio.duplexMode}
                 {providerStatus.diagnostics.audio.deviceLabel
                   ? ` · ${providerStatus.diagnostics.audio.deviceLabel}`
+                  : ""}
+                {providerStatus.diagnostics.audio.inputRouting
+                  ? ` · mic ${providerStatus.diagnostics.audio.inputRouting}`
                   : ""}
                 {providerStatus.diagnostics.audio.echoCancellation !== undefined
                   ? ` · AEC ${providerStatus.diagnostics.audio.echoCancellation ? "on" : "off"}`

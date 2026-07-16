@@ -218,6 +218,52 @@ function message(sequence, value = 0.25, extra = {}) {
   eq(trackStops, 1, "last consumer stops the shared microphone track");
   eq(closeCalls, 1, "last consumer closes the shared audio context");
 
+  // A headset connected while wake/shared capture is already live must cause
+  // the edge to reopen and re-run output-paired microphone selection.
+  const changeListeners = new Map();
+  let changeAcquisitions = 0;
+  let changeTrackStops = 0;
+  const changingMedia = {
+    getUserMedia: async () => {
+      changeAcquisitions++;
+      const changingTrack = {
+        label: "Microphone Array",
+        getSettings: () => ({ deviceId: "default-mic", echoCancellation: true }),
+        addEventListener: () => {},
+        stop: () => changeTrackStops++,
+      };
+      return {
+        getTracks: () => [changingTrack],
+        getAudioTracks: () => [changingTrack],
+      };
+    },
+    enumerateDevices: async () => [],
+    addEventListener: (name, listener) => changeListeners.set(name, listener),
+    removeEventListener: (name) => changeListeners.delete(name),
+  };
+  const changingContext = {
+    audioWorklet: { addModule: async () => {} },
+    createMediaStreamSource: () => source,
+    createGain: () => mute,
+    destination: {},
+    close: async () => {},
+  };
+  const changingEdge = new SharedMicrophoneAudioEdge({
+    mediaDevices: changingMedia,
+    permissions: { query: async () => permission },
+    createContext: () => changingContext,
+    createNode: () => node,
+    workletUrl: "test-worklet.js",
+    deviceChangeDelayMs: 0,
+  });
+  const releaseChanging = await changingEdge.subscribe({ onFrame: () => {} });
+  eq(changeAcquisitions, 1, "shared edge initially acquires one microphone");
+  changeListeners.get("devicechange")();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  eq(changeAcquisitions, 2, "device change reopens capture and re-evaluates the microphone");
+  ok(changeTrackStops >= 1, "old microphone stream is released during device re-selection");
+  releaseChanging();
+
   const deniedEvents = [];
   const denied = new SharedMicrophoneAudioEdge({
     mediaDevices: {

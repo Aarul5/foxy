@@ -5,6 +5,8 @@ const { ok, report, ROOT } = require("./esbuild-load.cjs");
 const notch = fs.readFileSync(path.join(ROOT, "src/notch-renderer/notch.tsx"), "utf8");
 const flags = fs.readFileSync(path.join(ROOT, "src/shared/voice-orchestration.ts"), "utf8");
 const wake = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/wake-listener.ts"), "utf8");
+const edge = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/audio-edge.ts"), "utf8");
+const recorder = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/recorder.ts"), "utf8");
 
 ok(flags.includes("audioWorkletCapture: false"), "AudioWorklet capture remains default-off");
 ok(notch.includes("s?.voiceFeatureFlags?.audioWorkletCapture === true"), "renderer reads the independent capture flag");
@@ -17,6 +19,9 @@ ok(notch.includes(": new EndpointDetector()"), "feature-off capture retains the 
 ok(notch.includes("useAudioWorklet: () => audioWorkletCaptureRef.current"), "wake receives the same capture flag");
 ok(wake.includes("sharedMicrophoneAudioEdge"), "wake can subscribe to the shared microphone edge");
 ok(wake.includes("this.ringSamples > 32_000"), "wake pre-roll has an explicit two-second bound");
+ok(edge.includes("acquireRoutedMicrophone") && recorder.includes("acquireRoutedMicrophone") && wake.includes("acquireRoutedMicrophone"), "worklet, legacy foreground, and legacy wake capture share headset-aware microphone routing");
+ok(edge.includes("restartAfterDeviceChange"), "a connected or removed audio device causes active shared capture to re-evaluate its microphone");
+ok(notch.includes("inputRouting: event.routing"), "selected microphone routing reaches local diagnostics");
 ok(notch.includes("voiceController?.onCaptureUnavailable()"), "fatal capture events recover foreground UI state");
 
 report("audio-edge-wiring");

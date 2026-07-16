@@ -33,7 +33,7 @@ diagnostics.recordProviderTelemetry({
 });
 diagnostics.recordSelection({ kind: "stt", providerId: "openai-realtime-stt", locality: "cloud", traceId: "trace-1", turnId: 1, reason: "latency 250ms" });
 diagnostics.recordFallback("stt", "network timeout token=secret");
-diagnostics.recordAudio({ duplexMode: "full", duplexReason: "headset qualified", deviceLabel: "Office Mic", echoCancellation: true, headset: true, speakerUnderrun: true });
+diagnostics.recordAudio({ duplexMode: "full", duplexReason: "headset qualified", deviceLabel: "Office Mic", inputRouting: "paired-output-group", echoCancellation: true, headset: true, speakerUnderrun: true });
 diagnostics.recordState({ traceId: "trace-1", sessionId: "session-1", turnId: 1, generation: 0, state: "speaking" });
 diagnostics.recordAnomaly("privacy");
 
@@ -45,6 +45,7 @@ ok(!JSON.stringify(snapshot).includes("must never"), "unknown content fields are
 ok(!JSON.stringify(snapshot).includes("secret"), "fallback metadata is redacted");
 eq(snapshot.audio.duplexMode, "full", "duplex diagnostics are visible");
 eq(snapshot.audio.speakerUnderruns, 1, "speaker underruns are counted");
+eq(snapshot.audio.inputRouting, "paired-output-group", "microphone routing is visible without exposing device identifiers to audit");
 eq(snapshot.counters.privacyAnomalies, 1, "privacy anomalies have a dedicated content-free counter");
 ok(snapshot.lastTurn.spans.some((span) => span.stage === "stt.first_output"), "last-turn waterfall exposes first output latency");
 

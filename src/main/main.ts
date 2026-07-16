@@ -652,12 +652,19 @@ app.whenReady().then(() => {
         typeof input.deviceLabel === "string"
           ? input.deviceLabel.slice(0, 120)
           : undefined;
+      const inputRouting =
+        input.inputRouting === "system-default" ||
+        input.inputRouting === "paired-output-group" ||
+        input.inputRouting === "paired-output-label"
+          ? input.inputRouting
+          : undefined;
       const vadState =
         typeof input.vadState === "string" ? input.vadState.slice(0, 40) : undefined;
       voiceDiagnostics.recordAudio({
         duplexMode,
         duplexReason,
         deviceLabel,
+        inputRouting,
         echoCancellation:
           typeof input.echoCancellation === "boolean"
             ? input.echoCancellation
@@ -669,6 +676,7 @@ app.whenReady().then(() => {
       audit.voice("audio.diagnostics", {
         duplexMode,
         duplexReason: duplexReason?.replace(/[^a-z0-9_-]/gi, "-") ?? "none",
+        inputRouting: inputRouting ?? "unknown",
         echoCancellation: input.echoCancellation === true,
         headset: input.headset === true,
         vadState: vadState?.replace(/[^a-z0-9_-]/gi, "-") ?? "none",

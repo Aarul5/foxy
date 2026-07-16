@@ -1,3 +1,5 @@
+import { acquireRoutedMicrophone } from "./audio-device-routing";
+
 const log = (...a: unknown[]) => console.log("[VOICE:rec]", ...a);
 
 /**
@@ -14,13 +16,13 @@ export class Recorder {
 
   async start(onFrame?: (rms: number, frameMs: number) => void): Promise<void> {
     this.chunks = [];
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
+    const acquired = await acquireRoutedMicrophone(navigator.mediaDevices, {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
     });
+    this.stream = acquired.stream;
+    log(`microphone routing=${acquired.routing} headset=${acquired.headset}`);
     // 16 kHz context — Chromium resamples the mic for us, exactly what Whisper wants.
     this.ctx = new AudioContext({ sampleRate: 16000 });
     const src = this.ctx.createMediaStreamSource(this.stream);

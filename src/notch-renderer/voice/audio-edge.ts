@@ -6,6 +6,10 @@ import {
 } from "./audio-frame";
 import type { AdaptiveEndpointHints } from "./endpoint";
 import type { VoiceCaptureAudioFrame } from "../../shared/voice-orchestration";
+import {
+  acquireRoutedMicrophone,
+  type MicrophoneRouting,
+} from "./audio-device-routing";
 
 export type AudioEdgeEvent =
   | { type: "permission-denied" }
@@ -15,6 +19,7 @@ export type AudioEdgeEvent =
       type: "device-profile";
       echoCancellation: boolean;
       headset: boolean;
+      routing: MicrophoneRouting;
       deviceLabel?: string;
     }
   | { type: "device-removed" }
@@ -46,6 +51,8 @@ interface AudioEdgeDependencies {
   createContext?: () => AudioContext;
   createNode?: (context: AudioContext) => AudioWorkletNode;
   workletUrl?: string;
+  /** Deterministic debounce override for device-change tests. */
+  deviceChangeDelayMs?: number;
 }
 
 export interface BoundedAudioFrameBufferOptions {
@@ -129,7 +136,15 @@ export class SharedMicrophoneAudioEdge {
   private startPromise: Promise<void> | null = null;
   private lastSequence = -1;
   private lastTimestampMs = -1;
-  private readonly onDeviceChange = () => this.publishEvent({ type: "device-change" });
+  private deviceChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly onDeviceChange = () => {
+    this.publishEvent({ type: "device-change" });
+    if (this.deviceChangeTimer) clearTimeout(this.deviceChangeTimer);
+    this.deviceChangeTimer = setTimeout(() => {
+      this.deviceChangeTimer = null;
+      void this.restartAfterDeviceChange();
+    }, Math.max(0, this.deps.deviceChangeDelayMs ?? 350));
+  };
 
   constructor(private readonly deps: AudioEdgeDependencies = {}) {}
 
@@ -168,14 +183,15 @@ export class SharedMicrophoneAudioEdge {
   private async startEdge(): Promise<void> {
     const mediaDevices = this.deps.mediaDevices ?? navigator.mediaDevices;
     try {
-      this.stream = await mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
-        },
+      const acquired = await acquireRoutedMicrophone(mediaDevices, {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: false,
       });
+      this.stream = acquired.stream;
+      this.inputRouting = acquired.routing;
+      this.inputIsHeadset = acquired.headset;
     } catch (error) {
       this.publishEvent({ type: "permission-denied" });
       throw error;
@@ -212,9 +228,8 @@ export class SharedMicrophoneAudioEdge {
       this.publishEvent({
         type: "device-profile",
         echoCancellation: applied.echoCancellation === true,
-        headset: /headset|headphone|airpods|bluetooth|hands-free/i.test(
-          audioTrack?.label ?? "",
-        ),
+        headset: this.inputIsHeadset,
+        routing: this.inputRouting,
         deviceLabel: audioTrack?.label || undefined,
       });
       const permissions = this.deps.permissions ?? navigator.permissions;
@@ -303,7 +318,22 @@ export class SharedMicrophoneAudioEdge {
     }
   }
 
+  private inputRouting: MicrophoneRouting = "system-default";
+  private inputIsHeadset = false;
+
+  private async restartAfterDeviceChange(): Promise<void> {
+    if (!this.subscribers.size) return;
+    this.stopEdge();
+    try {
+      await this.ensureStarted();
+    } catch {
+      this.publishEvent({ type: "device-removed" });
+    }
+  }
+
   private stopEdge(): void {
+    if (this.deviceChangeTimer) clearTimeout(this.deviceChangeTimer);
+    this.deviceChangeTimer = null;
     const mediaDevices = this.deps.mediaDevices ??
       (typeof navigator !== "undefined" ? navigator.mediaDevices : undefined);
     mediaDevices?.removeEventListener?.("devicechange", this.onDeviceChange);
@@ -329,6 +359,8 @@ export class SharedMicrophoneAudioEdge {
     this.mute = null;
     this.lastSequence = -1;
     this.lastTimestampMs = -1;
+    this.inputRouting = "system-default";
+    this.inputIsHeadset = false;
   }
 }
 

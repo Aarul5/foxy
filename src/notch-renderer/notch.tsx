@@ -348,7 +348,27 @@ function MascotApp() {
                     },
                   },
                   onEvent: (event) => {
-                    console.log(`[VOICE:capture] event=${event.type}`);
+                    console.log(
+                      `[VOICE:capture] event=${event.type}${
+                        event.type === "device-profile"
+                          ? ` routing=${event.routing} headset=${event.headset}`
+                          : ""
+                      }`,
+                    );
+                    if (event.type === "device-profile") {
+                      duplexGovernor?.observeDevice({
+                        echoCancellation: event.echoCancellation,
+                        headset: event.headset,
+                      });
+                      window.foxy.voiceDiagnosticsAudio({
+                        deviceLabel: event.deviceLabel,
+                        inputRouting: event.routing,
+                        echoCancellation: event.echoCancellation,
+                        headset: event.headset,
+                      });
+                    } else if (event.type === "device-change") {
+                      duplexGovernor?.observeDevice({ changed: true });
+                    }
                     if (
                       event.type === "permission-revoked" ||
                       event.type === "device-removed" ||
@@ -519,7 +539,13 @@ function MascotApp() {
             state: () => voiceStateRef.current,
             useAudioWorklet: () => audioWorkletCaptureRef.current,
             onEvent: (event) => {
-              console.log(`[VOICE:wake] edge-event=${event.type}`);
+              console.log(
+                `[VOICE:wake] edge-event=${event.type}${
+                  event.type === "device-profile"
+                    ? ` routing=${event.routing} headset=${event.headset}`
+                    : ""
+                }`,
+              );
               if (event.type === "device-profile") {
                 duplexGovernor?.observeDevice({
                   echoCancellation: event.echoCancellation,
@@ -527,6 +553,7 @@ function MascotApp() {
                 });
                 window.foxy.voiceDiagnosticsAudio({
                   deviceLabel: event.deviceLabel,
+                  inputRouting: event.routing,
                   echoCancellation: event.echoCancellation,
                   headset: event.headset,
                 });

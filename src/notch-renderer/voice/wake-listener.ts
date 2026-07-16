@@ -6,6 +6,7 @@ import {
 } from "./audio-edge";
 import type { LogicalCaptureFrame } from "./audio-frame";
 import type { DuplexMode } from "./duplex-governor";
+import { acquireRoutedMicrophone } from "./audio-device-routing";
 
 const log = (...a: unknown[]) => console.log("[VOICE:wake]", ...a);
 
@@ -86,13 +87,13 @@ export class WakeListener {
       }
     }
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
+      const acquired = await acquireRoutedMicrophone(navigator.mediaDevices, {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
       });
+      this.stream = acquired.stream;
+      log(`microphone routing=${acquired.routing} headset=${acquired.headset}`);
     } catch (e) {
       this.starting = false;
       throw e;

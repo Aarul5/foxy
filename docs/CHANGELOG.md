@@ -1,5 +1,53 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Headset microphone routing hotfix
+
+### Done
+
+- Verified speaker playback already follows the Windows/Chromium default audio
+  output. Hearing Foxy through connected headphones confirms that output leg;
+  it did not prove which microphone Chromium had selected.
+- Replaced default-input-only capture with headset-aware microphone acquisition
+  on the AudioWorklet, legacy foreground, and legacy wake paths. After
+  microphone permission unlocks device metadata, Foxy prefers the input paired
+  with the active default output by browser `groupId`.
+- Added a conservative Windows/Bluetooth fallback that matches product identity
+  when a driver omits or splits group IDs. It does not guess for a non-headphone
+  output, penalizes microphone arrays, and requests the chosen mic by exact
+  device ID.
+- Kept the already-live system-default microphone when enumeration or exact
+  headset acquisition fails, so routing heuristics cannot make voice capture
+  unavailable.
+- Debounced device connect/remove events; the shared microphone edge now
+  restarts so plugging in a headset while wake mode is active re-evaluates the
+  input.
+- Added redacted routing diagnostics (`system-default`,
+  `paired-output-group`, or `paired-output-label`) to console, audit metadata,
+  and the local diagnostics panel. Device labels remain excluded from durable
+  behavior audit records.
+
+### Verification
+
+- Device-routing tests cover group pairing, Bluetooth product pairing,
+  unrelated-device rejection, exact acquisition, safe fallback, stream
+  release, and already-paired behavior.
+- Audio-edge, production-wiring, and diagnostics tests cover every capture
+  path, device-change re-evaluation wiring, and local routing visibility.
+- Windows currently reports both `Headphones (WH-1000XM6)` output and
+  `Headset (WH-1000XM6)` input endpoints as present.
+- Voice regression suite: all 78 harnesses pass.
+- Main, preload, notch, and panel production builds pass.
+
+### Not done, and why
+
+- Automated tests cannot speak into the physical WH-1000XM6 microphone. The
+  selected input must be confirmed after restart in Voice Provider Diagnostics
+  or the `[VOICE:capture] ... routing=... headset=...` development log, then by
+  a short physical recording test.
+- Foxy still follows the Windows/Chromium default output rather than overriding
+  a user-selected per-application speaker route. No output change was needed
+  because headphone playback was already confirmed by the user.
+
 ## 2026-07-16 — Conversation remediation Stage 6: release evidence and handoff
 
 ### Done

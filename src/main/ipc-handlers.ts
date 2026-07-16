@@ -122,6 +122,12 @@ export function registerIpcHandlers(): void {
         typeof input.duplexReason === "string" ? input.duplexReason.slice(0, 180) : undefined,
       deviceLabel:
         typeof input.deviceLabel === "string" ? input.deviceLabel.slice(0, 80) : undefined,
+      inputRouting:
+        input.inputRouting === "system-default" ||
+        input.inputRouting === "paired-output-group" ||
+        input.inputRouting === "paired-output-label"
+          ? input.inputRouting
+          : undefined,
       echoCancellation:
         typeof input.echoCancellation === "boolean" ? input.echoCancellation : undefined,
       headset: typeof input.headset === "boolean" ? input.headset : undefined,

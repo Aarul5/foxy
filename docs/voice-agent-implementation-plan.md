@@ -41,7 +41,7 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 77 deterministic voice harnesses. Main, preload,
+The implementation has 78 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -107,7 +107,7 @@ The compatibility/migration invariants are:
 
 ### 2.3 Current test baseline
 
-The current 77-harness voice suite covers state properties, abort/generation
+The current 78-harness voice suite covers state properties, abort/generation
 quarantine, chunk/frame bounds, manual and adaptive endpointing, wake routing,
 local/cloud provider contracts, secrets/privacy, circuits/fallback, structured
 permissions, persistent model reuse, failure injection, rollout, soak, and
@@ -246,7 +246,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 77 voice harnesses.
+- Existing 78 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -895,7 +895,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 77 voice harnesses passing and every production build
+It must report all 78 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 

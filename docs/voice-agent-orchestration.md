@@ -43,7 +43,7 @@ This design is grounded in the current `foxy-connector` implementation.
 | Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
 | Barge-in | Hotkey correction cancels thinking/speaking and immediately records the replacement; wake and qualified natural barge-in share generation cancellation | Natural arbitrary interruption remains enabled only when duplex/AEC qualification passes |
 | Interaction | `InteractionBroker` plus exact, expiring, one-use tool authorization | End-to-end owner review for each sensitive/write connector |
-| Tests | 77 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
+| Tests | 78 deterministic voice harnesses, reducer property coverage, provider/fault/cancellation tests, soak checks, and five green production builds | Physical acoustic, live-provider, packaged clean-machine, and canary SLO gates |
 
 The existing modules remain useful adapters during rollout. In particular, `VoiceBrain`, `VoiceSession`, `SpeechTurn`, `InteractionBroker`, `NativeWhisper`, and the renderer chunk queue should be wrapped before they are replaced.
 
