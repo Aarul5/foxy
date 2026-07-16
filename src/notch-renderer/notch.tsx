@@ -158,6 +158,7 @@ function MascotApp() {
   const voiceStateRef = useRef<VoiceState>("idle");
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
+  const neuralVadRef = useRef(false);
   const unifiedSpeakerRef = useRef(false);
   const naturalBargeInRef = useRef(false);
 
@@ -200,6 +201,7 @@ function MascotApp() {
         s?.voiceFeatureFlags?.eventOrchestration === true;
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
+      neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -212,6 +214,7 @@ function MascotApp() {
         s?.voiceFeatureFlags?.eventOrchestration === true;
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
+      neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -291,11 +294,13 @@ function MascotApp() {
             DEFAULT_ADAPTIVE_ENDPOINT,
             DuplexGovernor,
             EndpointDetector,
+            LocalVoiceActivityClassifier,
             ManualEndpointDetector,
             Recorder,
             Tts,
             VoiceController,
           }) => {
+            const localVad = new LocalVoiceActivityClassifier();
             duplexGovernor = new DuplexGovernor({
               naturalBargeInEnabled: () =>
                 naturalBargeInRef.current && audioWorkletCaptureRef.current,
@@ -333,6 +338,15 @@ function MascotApp() {
             });
             const recorder = audioWorkletCaptureRef.current
               ? new AudioWorkletCapture({
+                  neuralVad: {
+                    classify: (samples) => {
+                      if (!neuralVadRef.current) {
+                        localVad.reset();
+                        return undefined;
+                      }
+                      return localVad.classify(samples);
+                    },
+                  },
                   onEvent: (event) => {
                     console.log(`[VOICE:capture] event=${event.type}`);
                     if (

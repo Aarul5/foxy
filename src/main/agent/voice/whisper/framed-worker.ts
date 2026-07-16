@@ -199,6 +199,7 @@ export interface FramedWhisperWorkerOptions {
   cwd?: string;
   spawnProcess?: typeof spawn;
   newRequestId?: () => string;
+  startupTimeoutMs?: number;
 }
 
 export interface FramedWhisperTurn {
@@ -407,11 +408,15 @@ export class FramedWhisperWorker {
       let startupStderr = "";
       let started = false;
       let initializeSent = false;
+      const startupTimeoutMs = Math.max(
+        1_000,
+        Math.min(120_000, this.options.startupTimeoutMs ?? 90_000),
+      );
       const timeout = setTimeout(() => {
         if (started) return;
         reject(new Error("streaming Whisper worker startup timed out"));
         child.kill();
-      }, 30_000);
+      }, startupTimeoutMs);
       child.stdin?.on("error", (error: Error) => {
         // ChildProcess does not forward stdin socket errors to child.on(error).
         // Without this listener an asynchronous EPIPE is process-fatal.

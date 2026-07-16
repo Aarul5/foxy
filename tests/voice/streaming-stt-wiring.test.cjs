@@ -59,6 +59,16 @@ ok(
   "worker bounds turn audio and command lines",
 );
 ok(
+  python.includes("LONG_TURN_PARTIAL_INTERVAL_FRAMES = 150"),
+  "long streaming turns reduce growing-window partial inference churn",
+);
+ok(
+  main.includes('ensureStreamingSttWarm("capture-selection")') &&
+    main.includes('ensureStreamingSttWarm("bounded-retry"'),
+  "an unavailable streaming provider arms batch fallback and bounded recovery",
+);
+ok(main.includes("pcm.length > 960_000"), "batch fallback accepts the 60-second turn bound");
+ok(
   builder.extraResources.some(
     (entry) => entry.to === "voice/transcribe_server.py" &&
       entry.from.endsWith("transcribe_server.py"),

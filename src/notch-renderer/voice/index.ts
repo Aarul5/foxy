@@ -15,6 +15,7 @@ export { Tts } from "./tts";
 export { BoundedWebAudioSpeaker } from "./bounded-speaker";
 export { DuplexGovernor } from "./duplex-governor";
 export type { DuplexMode, DuplexMetrics } from "./duplex-governor";
+export { LocalVoiceActivityClassifier } from "./local-vad";
 export { VoiceController } from "./controller";
 export type { VoiceState, VoiceControllerDeps } from "./controller";
 export { toSpeakable } from "./markdown";

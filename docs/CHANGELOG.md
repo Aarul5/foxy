@@ -1,5 +1,41 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 3: VAD and streaming readiness
+
+### Done
+
+- Wired the `neuralVad` rollout flag to a production, content-free local voice
+  activity classifier. It uses an adaptive room-noise floor, speech features,
+  attack/release smoothing, and hangover; disabling it resets classifier state
+  and keeps RMS endpointing as the deterministic fallback.
+- Extended the streaming Whisper cold-start allowance from 30 to 90 seconds for
+  slower CPU/model initialization without blocking capture or the UI.
+- Added bounded streaming warm-up recovery (2s, 5s, then 15s retries). A turn
+  arriving while streaming STT is loading or failed explicitly uses the bounded
+  batch fallback, while recovery continues for the next turn.
+- Reduced growing-window Whisper churn on long speech: early partials run at a
+  one-second interval, then at a three-second interval beyond ten seconds; the
+  endpoint still performs a final full-turn transcription.
+- Removed the stale 240,000-sample main-process rejection so batch and streaming
+  paths now share the 960,000-sample/60-second capture bound.
+
+### Verification
+
+- Local VAD tests cover silence, speech attack, consonant hangover, silence
+  release, reset, and invalid/empty input.
+- Provider tests cover failed streaming warm-up, supervised restart, circuit
+  behavior, framed protocol, bounded recovery wiring, and long-turn limits.
+- Voice regression suite: all 75 harnesses pass.
+- Main, preload, and notch production builds pass; the Python worker parses
+  successfully without producing runtime artifacts.
+
+### Not done, and why
+
+- No microphone audio or transcript content is added to diagnostics; only state,
+  timing, provider, and outcome metadata is audited by design.
+- Physical microphone/noise calibration and a real slow-model cold start remain
+  manual checks because the automated workspace has no audio-device session.
+
 ## 2026-07-16 — Conversation remediation Stage 2: user-owned turns
 
 ### Done

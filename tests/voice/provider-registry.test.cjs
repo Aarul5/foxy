@@ -220,5 +220,29 @@ function input() {
     disposedError = error;
   }
   ok(disposedError.message.includes("disposed"), "disposed registry rejects new access");
+
+  let recoveryRestarts = 0;
+  const recoveryRegistry = new VoiceProviderRegistry();
+  recoveryRegistry.register({
+    ...stt,
+    capabilities: { ...stt.capabilities, id: "recovering-streaming-stt", streaming: true },
+    runtime: "installed",
+    async warmup() {
+      this.runtime = "failed";
+      throw new Error("cold start failed");
+    },
+    async restart() {
+      recoveryRestarts++;
+      this.runtime = "warm";
+    },
+  });
+  await recoveryRegistry.warmup("recovering-streaming-stt").catch(() => {});
+  await recoveryRegistry.whenIdle();
+  const recovered = recoveryRegistry.getSnapshot("recovering-streaming-stt");
+  eq(recoveryRestarts, 1, "failed warm-up receives one supervised restart");
+  eq(recovered.runtimeState, "warm", "successful restart restores warm runtime state");
+  eq(recovered.consecutiveFailures, 1, "restart preserves one failure until a real operation succeeds");
+  eq(recovered.circuitState, "closed", "successful restart closes the circuit");
+  recoveryRegistry.dispose();
   report("provider-registry");
 })();

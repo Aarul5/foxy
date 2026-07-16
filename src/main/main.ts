@@ -1024,6 +1024,52 @@ app.whenReady().then(() => {
       const flags = settingsManager.get("voiceFeatureFlags");
       return flags.audioWorkletCapture === true && flags.streamingStt === true;
     };
+    let streamingWarmRecovery: Promise<void> | null = null;
+    let streamingWarmRetry: ReturnType<typeof setTimeout> | null = null;
+    const ensureStreamingSttWarm = (
+      reason: string,
+      attempt = 0,
+    ): Promise<void> => {
+      if (!streamingSttEnabled()) return Promise.resolve();
+      if (streamingWarmRecovery) return streamingWarmRecovery;
+      const startedAtMs = Date.now();
+      const recovery = providerRegistry
+        .warmup(streamingWhisperProviderId)
+        .then(() => {
+          if (streamingWarmRetry) clearTimeout(streamingWarmRetry);
+          streamingWarmRetry = null;
+          audit.voice("stt.streaming_ready", {
+            providerId: streamingWhisperProviderId,
+            reason,
+            attempt,
+            elapsedMs: Date.now() - startedAtMs,
+          });
+        })
+        .catch((error: unknown) => {
+          audit.voice("stt.streaming_unavailable", {
+            providerId: streamingWhisperProviderId,
+            reason,
+            attempt,
+            category: (error as { category?: string }).category ?? "warmup",
+          });
+          if (attempt < 3 && streamingSttEnabled() && !streamingWarmRetry) {
+            const delays = [2_000, 5_000, 15_000];
+            streamingWarmRetry = setTimeout(() => {
+              streamingWarmRetry = null;
+              void ensureStreamingSttWarm("bounded-retry", attempt + 1).catch(
+                () => {},
+              );
+            }, delays[attempt] ?? 15_000);
+            streamingWarmRetry.unref?.();
+          }
+          throw error;
+        })
+        .finally(() => {
+          if (streamingWarmRecovery === recovery) streamingWarmRecovery = null;
+        });
+      streamingWarmRecovery = recovery;
+      return recovery;
+    };
     const cloudSttEligible = () => {
       const flags = settingsManager.get("voiceFeatureFlags");
       const providers = settingsManager.get("voiceProviders");
@@ -1164,8 +1210,9 @@ app.whenReady().then(() => {
         return selectVoiceProvider("stt", context, true).providerId;
       } catch (error) {
         console.warn(
-          `[VOICE:selector] trace=${traceId} leg=stt no eligible streaming provider category=${(error as { code?: string }).code ?? "selection"}`,
+          `[VOICE:selector] trace=${traceId} leg=stt streaming unavailable; bounded batch fallback armed; recovery scheduled category=${(error as { code?: string }).code ?? "selection"}`,
         );
+        void ensureStreamingSttWarm("capture-selection").catch(() => {});
         return null;
       }
     };
@@ -2134,9 +2181,11 @@ app.whenReady().then(() => {
         const warmups: Array<Promise<void>> = [];
         if (useRegistry || useStreamingStt) {
           warmups.push(
-            providerRegistry.warmup(
-              useStreamingStt ? realtimeSttId! : providers.localSttId,
-            ),
+            useStreamingStt && realtimeSttId === streamingWhisperProviderId
+              ? ensureStreamingSttWarm("voice-enabled")
+              : providerRegistry.warmup(
+                  useStreamingStt ? realtimeSttId! : providers.localSttId,
+                ),
           );
         } else {
           void nativeWhisper.warmup().catch(() => {});
@@ -2390,7 +2439,7 @@ app.whenReady().then(() => {
             })
           : null;
       const pcm = toF32(envelope?.pcm ?? data);
-      if (pcm.length > 240_000) {
+      if (pcm.length > 960_000) {
         stopVoiceOutput("capture-too-large");
         return;
       }

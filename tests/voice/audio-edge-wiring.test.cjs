@@ -9,6 +9,8 @@ const wake = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/wake-list
 ok(flags.includes("audioWorkletCapture: false"), "AudioWorklet capture remains default-off");
 ok(notch.includes("s?.voiceFeatureFlags?.audioWorkletCapture === true"), "renderer reads the independent capture flag");
 ok(notch.includes("? new AudioWorkletCapture({"), "feature-on foreground capture uses the bounded worklet facade");
+ok(notch.includes("neuralVadRef.current =") && notch.includes("new LocalVoiceActivityClassifier()"), "neural VAD flag wires a production local classifier");
+ok(notch.includes("localVad.reset()") && notch.includes("return undefined"), "disabled VAD resets state and falls back to RMS endpointing");
 ok(notch.includes(": new Recorder()"), "feature-off foreground capture retains the legacy recorder");
 ok(notch.includes("? new AdaptiveEndpointDetector({"), "feature-on capture uses adaptive endpointing");
 ok(notch.includes(": new EndpointDetector()"), "feature-off capture retains the fixed endpoint kill switch");

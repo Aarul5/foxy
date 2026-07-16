@@ -336,7 +336,7 @@ export interface AudioWorkletCaptureOptions extends BoundedAudioFrameBufferOptio
   edge?: SharedMicrophoneAudioEdge;
   onAudioFrame?: (frame: LogicalCaptureFrame) => void;
   onEvent?: (event: AudioEdgeEvent) => void;
-  neuralVad?: { classify(samples: Float32Array): number };
+  neuralVad?: { classify(samples: Float32Array): number | undefined };
 }
 
 /** Recorder-compatible bounded facade for current batch STT. */

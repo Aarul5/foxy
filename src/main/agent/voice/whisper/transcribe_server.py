@@ -26,7 +26,9 @@ sys.stderr.reconfigure(encoding="utf-8")
 MAX_LINE_BYTES = 4096
 FRAME_SAMPLES = 320
 MAX_FRAMES = 3000
-PARTIAL_INTERVAL_FRAMES = 25
+EARLY_PARTIAL_INTERVAL_FRAMES = 50
+LONG_TURN_PARTIAL_INTERVAL_FRAMES = 150
+LONG_TURN_THRESHOLD_FRAMES = 500
 
 
 @dataclass
@@ -69,6 +71,16 @@ def result_payload(turn: Turn, kind: str, text: str = "") -> dict[str, Any]:
     return payload
 
 
+def partial_interval_frames(turn: Turn) -> int:
+    # Growing-window Whisper reprocesses the accumulated turn. Keep early
+    # partials responsive, then reduce CPU churn once a turn exceeds 10s.
+    return (
+        LONG_TURN_PARTIAL_INTERVAL_FRAMES
+        if len(turn.frames) >= LONG_TURN_THRESHOLD_FRAMES
+        else EARLY_PARTIAL_INTERVAL_FRAMES
+    )
+
+
 def main() -> None:
     model_name = sys.argv[1] if len(sys.argv) > 1 else "base.en"
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
@@ -101,7 +113,7 @@ def main() -> None:
                         and (
                             current.endpoint
                             or len(current.frames) - current.processed_frames
-                            >= PARTIAL_INTERVAL_FRAMES
+                            >= partial_interval_frames(current)
                         )
                     )
                 )
