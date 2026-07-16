@@ -1,5 +1,34 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 1: behavioral audit
+
+### Done
+
+- Added structured, content-free `VOICE` audit records for capture start/end,
+  endpoint reason, renderer/main state transitions, playback lifecycle,
+  provider operation outcomes, cancellation, and latency spans.
+- Added main-process validation and redaction for renderer behavior events.
+  Transcript, prompt, raw audio, paths, URLs, credentials, and arbitrary
+  payload fields cannot enter the durable behavior audit.
+- Added 10 MiB audit-file rotation plus 14-day and 20-file retention bounds so
+  continuous wake/voice diagnostics cannot grow without limit.
+- Preserved the existing daily audit location and human-readable format while
+  adding trace IDs and bounded numeric metadata needed for root-cause analysis.
+
+### Verification
+
+- New audit privacy harness: 5 assertions pass for normalization, rejection,
+  content redaction, and unsafe event names.
+- Focused controller/frame/audit suites: 40 assertions pass.
+- Voice regression suite: all 74 harnesses pass.
+- Main, preload, and notch production builds pass.
+
+### Not done, and why
+
+- Endpoint thresholds, long-turn behavior, barge-in, and runtime latency are
+  intentionally unchanged in this instrumentation checkpoint. The following
+  remediation stages consume these events and change one behavior at a time.
+
 ## 2026-07-16 — Two-toggle capture ownership hotfix
 
 ### Done

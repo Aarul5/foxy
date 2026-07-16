@@ -24,5 +24,8 @@ ok(files.main.includes("conversationManager.beginCapture(frame.traceId)"), "firs
 ok(files.main.includes("stream.accumulator.stats().droppedForCapacity"), "main observes compatibility-buffer pressure");
 ok(files.main.includes("settingsManager.get(\"voiceFeatureFlags\").audioWorkletCapture"), "main gates frame ingestion by the independent feature flag");
 ok(files.main.includes("ipcMain.on(IPC.VOICE_AUDIO"), "legacy full-turn IPC remains available behind flag-off capture");
+ok(files.preload.includes("voiceBehaviorEvent"), "renderer exposes a typed content-free behavior event sender");
+ok(files.controller.includes('this.behavior("endpoint.decided"'), "endpoint decisions emit structured behavior events");
+ok(files.main.includes("sanitizeVoiceBehaviorEvent(value)"), "main validates renderer behavior metadata before audit persistence");
 
 report("audio-frame-ipc-wiring");

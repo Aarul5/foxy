@@ -6,6 +6,7 @@ import {
 import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
 import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration";
 import type { VoiceStopSpeakingPayload } from "../../shared/voice-orchestration";
+import type { VoiceBehaviorEventPayload } from "../../shared/voice-orchestration";
 import type {
   VoiceCaptureAudioFrame,
   VoiceCaptureFramePayload,
@@ -68,6 +69,7 @@ export interface VoiceControllerDeps {
   abort: () => void;
   setState: (state: VoiceState) => void;
   reportPlayback?: (event: VoicePlaybackEventPayload) => void;
+  reportBehavior?: (event: VoiceBehaviorEventPayload) => void;
   createEndpoint?: () => EndpointPolicy;
 }
 
@@ -96,9 +98,14 @@ export class VoiceController {
     return this.state;
   }
   private set(s: VoiceState): void {
-    log("state:", this.state, "→", s);
+    const previous = this.state;
+    log("state:", previous, "→", s);
     this.state = s;
     this.deps.setState(s);
+    this.behavior("state.changed", {
+      from: previous,
+      to: s,
+    });
   }
 
   private newTraceId(): string {
@@ -116,6 +123,7 @@ export class VoiceController {
       log(
         `latency trace=${this.captureTraceId} stage=capture-start elapsedMs=0`,
       );
+      this.behavior("capture.started", { trigger: "toggle" });
       this.set("recording");
       const endpoint: EndpointPolicy =
         this.deps.createEndpoint?.() ?? new EndpointDetector();
@@ -138,11 +146,19 @@ export class VoiceController {
               `latency trace=${this.captureTraceId} stage=endpoint elapsedMs=${this.endpointAtMs - this.captureStartedAtMs}`,
             );
             log("auto-endpoint → send");
+            this.behavior("endpoint.decided", {
+              reason: "automatic",
+              elapsedMs: this.endpointAtMs - this.captureStartedAtMs,
+            });
             this.toggle(); // same path as the second tap
           } else if (verdict === "cancel") {
             // Dead air — nothing was said. Discard quietly instead of
             // shipping silence to the transcriber.
             log("auto-endpoint → cancel (no speech)");
+            this.behavior("endpoint.decided", {
+              reason: "no-speech",
+              elapsedMs: Date.now() - this.captureStartedAtMs,
+            });
             this.deps.recorder.stop({
               returnPcm: !this.deps.sendAudioFrame,
             });
@@ -175,6 +191,10 @@ export class VoiceController {
         log(
           `latency trace=${this.captureTraceId} stage=endpoint elapsedMs=${this.endpointAtMs - this.captureStartedAtMs} mode=manual`,
         );
+        this.behavior("endpoint.decided", {
+          reason: "manual",
+          elapsedMs: this.endpointAtMs - this.captureStartedAtMs,
+        });
       }
       this.set("thinking");
       if (streaming) {
@@ -322,6 +342,20 @@ export class VoiceController {
       ...this.activePlayback,
       followUp: type === "completed" ? followUp : undefined,
       occurredAtMs: Date.now(),
+    });
+    this.behavior(`playback.${type}`, { followUp });
+  }
+
+  private behavior(
+    name: string,
+    attributes?: Record<string, string | number | boolean>,
+  ): void {
+    this.deps.reportBehavior?.({
+      name,
+      occurredAtMs: Date.now(),
+      traceId: this.captureTraceId || this.activePlayback?.segmentId,
+      state: this.state,
+      attributes,
     });
   }
 }

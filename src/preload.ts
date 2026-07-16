@@ -10,6 +10,7 @@ import type {
   VoiceStateSnapshot,
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
+  VoiceBehaviorEventPayload,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -294,4 +295,6 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.invoke(IPC.VOICE_DIAGNOSTICS_MODE, enabled),
   voiceDiagnosticsAudio: (value: unknown) =>
     ipcRenderer.send(IPC.VOICE_DIAGNOSTICS_AUDIO, value),
+  voiceBehaviorEvent: (event: VoiceBehaviorEventPayload) =>
+    ipcRenderer.send(IPC.VOICE_BEHAVIOR_EVENT, event),
 });

@@ -25,8 +25,13 @@ type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
 class AuditLogger {
   private logStream: fs.WriteStream | null = null;
   private logFilePath: string = "";
+  private logDir: string = "";
+  private logDay: string = "";
+  private logIndex = 0;
+  private logBytes = 0;
   private buffer: string[] = [];
   private initialized = false;
+  private readonly maxLogBytes = 10 * 1024 * 1024;
 
   /**
    * Initialize the logger. Must be called after app.whenReady()
@@ -36,20 +41,18 @@ class AuditLogger {
     if (this.initialized) return;
 
     try {
-      const logDir = path.join(app.getPath("userData"), "logs");
-      if (!fs.existsSync(logDir)) {
-        fs.mkdirSync(logDir, { recursive: true });
+      this.logDir = path.join(app.getPath("userData"), "logs");
+      if (!fs.existsSync(this.logDir)) {
+        fs.mkdirSync(this.logDir, { recursive: true });
       }
-
-      const today = new Date().toISOString().split("T")[0];
-      this.logFilePath = path.join(logDir, `audit-${today}.log`);
-
-      this.logStream = fs.createWriteStream(this.logFilePath, { flags: "a" });
+      this.pruneLogs();
+      this.logDay = new Date().toISOString().split("T")[0];
+      this.openLogFile();
       this.initialized = true;
 
       // Flush any buffered messages from before init
       for (const msg of this.buffer) {
-        this.logStream.write(msg);
+        this.writeLine(msg);
       }
       this.buffer = [];
 
@@ -87,7 +90,7 @@ class AuditLogger {
     const line = `[${timestamp}] [${level}] [${category}] ${message}${dataStr}\n`;
 
     if (this.logStream && this.initialized) {
-      this.logStream.write(line);
+      this.writeLine(line);
     } else {
       // Buffer before init
       this.buffer.push(line);
@@ -151,6 +154,10 @@ class AuditLogger {
     this.log("SETTINGS", "INFO", message, data);
   }
 
+  voice(message: string, data?: Record<string, any>): void {
+    this.log("VOICE", "INFO", message, data);
+  }
+
   /**
    * Flush and close the log stream.
    */
@@ -159,6 +166,55 @@ class AuditLogger {
       this.log("APP", "INFO", "Audit logger shutting down");
       this.logStream.end();
       this.logStream = null;
+    }
+  }
+
+  private openLogFile(): void {
+    let candidate = path.join(
+      this.logDir,
+      `audit-${this.logDay}${this.logIndex ? `-${this.logIndex}` : ""}.log`,
+    );
+    while (
+      fs.existsSync(candidate) &&
+      fs.statSync(candidate).size >= this.maxLogBytes
+    ) {
+      this.logIndex++;
+      candidate = path.join(this.logDir, `audit-${this.logDay}-${this.logIndex}.log`);
+    }
+    this.logFilePath = candidate;
+    this.logBytes = fs.existsSync(candidate) ? fs.statSync(candidate).size : 0;
+    this.logStream = fs.createWriteStream(candidate, { flags: "a" });
+  }
+
+  private writeLine(line: string): void {
+    const bytes = Buffer.byteLength(line, "utf8");
+    if (this.logBytes > 0 && this.logBytes + bytes > this.maxLogBytes) {
+      this.logStream?.end();
+      this.logIndex++;
+      this.openLogFile();
+    }
+    this.logStream?.write(line);
+    this.logBytes += bytes;
+  }
+
+  private pruneLogs(): void {
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const files = fs
+      .readdirSync(this.logDir)
+      .filter((name) => /^audit-\d{4}-\d{2}-\d{2}(?:-\d+)?\.log$/.test(name))
+      .map((name) => {
+        const filePath = path.join(this.logDir, name);
+        return { filePath, mtimeMs: fs.statSync(filePath).mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const [index, file] of files.entries()) {
+      if (file.mtimeMs < cutoff || index >= 20) {
+        try {
+          fs.unlinkSync(file.filePath);
+        } catch {
+          // Logging cleanup must never block application startup.
+        }
+      }
     }
   }
 }

@@ -153,3 +153,14 @@ export interface VoiceStopSpeakingPayload {
   preserveCapture?: boolean;
   reason?: string;
 }
+
+export type VoiceBehaviorAttribute = string | number | boolean;
+
+/** Content-free renderer/main behavior event persisted by the voice audit. */
+export interface VoiceBehaviorEventPayload {
+  name: string;
+  occurredAtMs: number;
+  traceId?: string;
+  state?: RendererVoiceState | AuthoritativeVoiceState;
+  attributes?: Record<string, VoiceBehaviorAttribute>;
+}

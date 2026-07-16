@@ -71,6 +71,7 @@ export const IPC = {
   VOICE_PROFILE_TEST: "voice-profile:test",
   VOICE_DIAGNOSTICS_MODE: "voice-diagnostics:mode",
   VOICE_DIAGNOSTICS_AUDIO: "voice-diagnostics:audio",
+  VOICE_BEHAVIOR_EVENT: "voice:behavior-event",
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

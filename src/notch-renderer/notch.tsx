@@ -371,6 +371,7 @@ function MascotApp() {
                 : undefined,
               abort: () => window.foxy.voiceAbort(),
               reportPlayback: (event) => window.foxy.voicePlaybackEvent(event),
+              reportBehavior: (event) => window.foxy.voiceBehaviorEvent(event),
               setState: (s: VoiceState) => {
                 if (orchestrationEnabledRef.current) return;
                 voiceStateRef.current = s;

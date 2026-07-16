@@ -47,7 +47,9 @@ import type {
   VoicePlaybackEventPayload,
   VoiceFeatureFlags,
   VoiceTurnContext,
+  VoiceBehaviorEventPayload,
 } from "../shared/voice-orchestration";
+import { sanitizeVoiceBehaviorEvent } from "./agent/voice/observability/voice-behavior-audit";
 
 const MODEL_DISPLAY: Record<string, string> = {
   opus: "Claude Opus 4.7",
@@ -606,6 +608,17 @@ app.whenReady().then(() => {
 
     const voiceDiagnostics = getVoiceDiagnostics();
     voiceDiagnostics.reset();
+    const voiceBehaviorHandler = (_event: unknown, value: unknown) => {
+      const behavior = sanitizeVoiceBehaviorEvent(value);
+      if (!behavior) return;
+      audit.voice(behavior.name, {
+        occurredAtMs: behavior.occurredAtMs,
+        traceId: behavior.traceId,
+        state: behavior.state,
+        ...behavior.attributes,
+      });
+    };
+    ipcMain.on(IPC.VOICE_BEHAVIOR_EVENT, voiceBehaviorHandler);
     const voiceRollout = new VoiceRolloutController({
       installationId: createHash("sha256")
         .update(app.getPath("userData"))
@@ -699,6 +712,19 @@ app.whenReady().then(() => {
     };
     const recordProviderTelemetry = (event: any) => {
       voiceDiagnostics.recordProviderTelemetry(event);
+      audit.voice("provider.operation", {
+        traceId: event.traceId,
+        turnId: event.turnId,
+        generation: event.generation,
+        providerId: event.providerId,
+        kind: event.kind,
+        operation: event.operation,
+        locality: event.locality,
+        outcome: event.outcome,
+        elapsedMs: event.elapsedMs,
+        firstOutputMs: event.firstOutputMs,
+        errorCategory: event.errorCategory,
+      });
       const key = providerCircuitKey(event);
       if (event.outcome === "success") profileCircuits.recordSuccess(key);
       else if (event.outcome === "error") {
@@ -955,6 +981,14 @@ app.whenReady().then(() => {
       console.log(
         `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
       );
+      audit.voice("latency.stage", {
+        traceId: context.traceId,
+        sessionId: context.sessionId,
+        turnId: context.turnId,
+        generation: context.generation,
+        stage,
+        elapsedMs: Math.max(0, Math.round(elapsedMs)),
+      });
     };
     const stopVoiceOutput = (reason: string) => {
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
@@ -982,6 +1016,7 @@ app.whenReady().then(() => {
       console.log(
         `[VOICE:latency] trace=${traceId} stage=abort reason=${reason} generation=${generation}`,
       );
+      audit.voice("turn.cancelled", { traceId, reason, generation });
     };
     const orchestrationEnabled = () =>
       settingsManager.get("voiceFeatureFlags").eventOrchestration === true;
@@ -1155,6 +1190,13 @@ app.whenReady().then(() => {
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
       onStateChanged: (snapshot: any) => {
         voiceDiagnostics.recordState({
+          traceId: snapshot.traceId,
+          sessionId: snapshot.sessionId,
+          turnId: snapshot.turnId,
+          generation: snapshot.generation,
+          state: snapshot.state,
+        });
+        audit.voice("state.changed", {
           traceId: snapshot.traceId,
           sessionId: snapshot.sessionId,
           turnId: snapshot.turnId,
@@ -2530,6 +2572,13 @@ app.whenReady().then(() => {
         console.log(
           `[VOICE:capture] trace=${end.traceId} frames=${stats.acceptedFrames} missing=${stats.missingFrames} capacityDrops=${stats.droppedForCapacity}`,
         );
+        audit.voice("capture.completed", {
+          traceId: end.traceId,
+          frames: stats.acceptedFrames,
+          missingFrames: stats.missingFrames,
+          capacityDrops: stats.droppedForCapacity,
+          captureMs: Math.max(0, end.endpointAtMs - end.captureStartedAtMs),
+        });
         if (!stats.acceptedFrames) {
           captureStreams.delete(end.traceId);
           stream.cancel("empty-capture-stream");
@@ -2627,6 +2676,7 @@ app.whenReady().then(() => {
         console.log(
           `[VOICE:capture] trace=${cancel.traceId} cancelled reason=${reason}`,
         );
+        audit.voice("capture.cancelled", { traceId: cancel.traceId, reason });
       },
     );
 
@@ -2743,6 +2793,7 @@ app.whenReady().then(() => {
     app.once("before-quit", () => {
       clearInterval(profileProbeTimer);
       ipcMain.removeListener(IPC.VOICE_DIAGNOSTICS_AUDIO, voiceRolloutAudioHandler);
+      ipcMain.removeListener(IPC.VOICE_BEHAVIOR_EVENT, voiceBehaviorHandler);
       unregisterOpenAiValidator();
       providerRegistry.dispose();
       conversationManager.dispose();
