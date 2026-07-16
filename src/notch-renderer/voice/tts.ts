@@ -1,12 +1,26 @@
 import { ChunkQueue, SpeechChunk } from "./chunk-queue";
 import { SystemSpeechTtsAdapter } from "./system-speech-adapter";
+import { BoundedWebAudioSpeaker } from "./bounded-speaker";
+
+export interface TtsOptions {
+  unifiedSpeakerEnabled?: () => boolean;
+  onUnifiedMetric?: (metric: {
+    type: "first-audible" | "complete" | "flush" | "render-reference";
+    value?: unknown;
+  }) => void;
+}
 
 /** Local Windows TTS via the Web Speech API. Strips markdown first; cancel()
  *  is barge-in. Voice selection prefers the OS default voice (callers/Plan-3
  *  tuning can refine to match the reply language). */
 export class Tts {
   private readonly systemSpeech = new SystemSpeechTtsAdapter();
+  private readonly speaker: BoundedWebAudioSpeaker;
   private audio: HTMLAudioElement | null = null;
+
+  constructor(private readonly options: TtsOptions = {}) {
+    this.speaker = new BoundedWebAudioSpeaker();
+  }
 
   speak(text: string, onEnd?: () => void): void {
     this.systemSpeech.speak(text, onEnd);
@@ -21,8 +35,33 @@ export class Tts {
    *  current queue; stale-turn chunks are dropped; a zero-length final marker
    *  completes the turn. onAllDone fires once the final chunk finishes. */
   playChunk(chunk: SpeechChunk, onAllDone?: () => void): void {
+    if (this.options.unifiedSpeakerEnabled?.()) {
+      const result = this.speaker.enqueue(chunk, {
+        onFirstAudible: () => {
+          this.logFirstAudible(chunk);
+          this.options.onUnifiedMetric?.({ type: "first-audible" });
+        },
+        onComplete: () => {
+          this.options.onUnifiedMetric?.({ type: "complete" });
+          onAllDone?.();
+        },
+        onDecodeError: (category) =>
+          console.log(`[VOICE:tts] unified speaker ${category}`),
+        onRenderReference: (value) =>
+          this.options.onUnifiedMetric?.({
+            type: "render-reference",
+            value,
+          }),
+      });
+      if (result === "capacity") {
+        console.log("[VOICE:tts] unified speaker bounded capacity reached");
+        this.speaker.flush();
+        onAllDone?.();
+      }
+      return;
+    }
     const r = this.queue.push(chunk);
-    if (r === "stale") return;
+    if (r === "stale" || r === "duplicate") return;
     if (r === "reset") {
       // New turn: silence whatever was playing, keep the fresh queue.
       this.systemSpeech.cancel();
@@ -68,19 +107,7 @@ export class Tts {
     };
     void audio.play().then(
       () => {
-        const key = `${c.turnId}:${c.generation ?? 0}`;
-        if (this.audibleTurn === key) return;
-        this.audibleTurn = key;
-        const now = Date.now();
-        const queueMs = c.chunkCreatedAtMs
-          ? Math.max(0, now - c.chunkCreatedAtMs)
-          : undefined;
-        const totalMs = c.turnStartedAtMs
-          ? Math.max(0, now - c.turnStartedAtMs)
-          : undefined;
-        console.log(
-          `[VOICE:latency] trace=${c.traceId ?? "legacy"} turn=${c.turnId} generation=${c.generation ?? 0} stage=first-audible queueMs=${queueMs ?? "-"} totalMs=${totalMs ?? "-"}`,
-        );
+        this.logFirstAudible(c);
       },
       (e) => {
         console.log("[VOICE:tts] play() rejected:", e?.message);
@@ -105,5 +132,27 @@ export class Tts {
     this.onQueueDone = null;
     this.audibleTurn = "";
     this.stopAudioElement();
+    const metrics = this.speaker.flush();
+    this.options.onUnifiedMetric?.({ type: "flush", value: metrics });
+  }
+
+  unifiedMetrics() {
+    return this.speaker.metrics();
+  }
+
+  private logFirstAudible(c: SpeechChunk): void {
+    const key = `${c.turnId}:${c.generation ?? 0}`;
+    if (this.audibleTurn === key) return;
+    this.audibleTurn = key;
+    const now = Date.now();
+    const queueMs = c.chunkCreatedAtMs
+      ? Math.max(0, now - c.chunkCreatedAtMs)
+      : undefined;
+    const totalMs = c.turnStartedAtMs
+      ? Math.max(0, now - c.turnStartedAtMs)
+      : undefined;
+    console.log(
+      `[VOICE:latency] trace=${c.traceId ?? "legacy"} turn=${c.turnId} generation=${c.generation ?? 0} stage=first-audible queueMs=${queueMs ?? "-"} totalMs=${totalMs ?? "-"}`,
+    );
   }
 }

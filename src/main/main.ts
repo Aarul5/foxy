@@ -421,6 +421,8 @@ app.whenReady().then(() => {
       LocalWhisperStreamingAdapter,
       ManagedVoiceSession,
       resolveStreamingSttWithBatchFallback,
+      readWavMetadata,
+      startUnifiedSpeechTurn,
       VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
@@ -699,6 +701,7 @@ app.whenReady().then(() => {
     let activeVoiceContext: VoiceTurnContext | undefined;
     let activeProviderSttAbort: AbortController | null = null;
     let activeProviderTtsAbort: AbortController | null = null;
+    let activeUnifiedSpeechAbort: (() => void) | null = null;
     const beginInputTrace = (traceId: string = randomUUID()) => {
       pendingInputTraceId = traceId;
     };
@@ -726,6 +729,8 @@ app.whenReady().then(() => {
       activeProviderSttAbort = null;
       activeProviderTtsAbort?.abort(reason);
       activeProviderTtsAbort = null;
+      activeUnifiedSpeechAbort?.();
+      activeUnifiedSpeechAbort = null;
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
       pendingInputTraceId = undefined;
       const generation = turnTracker.interrupt();
@@ -740,6 +745,8 @@ app.whenReady().then(() => {
       const flags = settingsManager.get("voiceFeatureFlags");
       return flags.audioWorkletCapture === true && flags.streamingStt === true;
     };
+    const unifiedSpeakerEnabled = () =>
+      settingsManager.get("voiceFeatureFlags").unifiedSpeaker === true;
     const conversationManager = new ConversationManager({
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
       onStateChanged: (snapshot: unknown) => {
@@ -1019,11 +1026,95 @@ app.whenReady().then(() => {
       );
     };
 
+    let recentFirstSpeechMs = 1_200;
     const speakStream = (outOfBand = false, followUp = false) => {
       const voice = settingsManager.get("voiceTtsVoice") ?? DEFAULT_VOICE;
       const baseSpeed = settingsManager.get("voiceTtsSpeed") ?? 1.1;
       const context = nextTurnContext();
       let planned = false;
+      if (unifiedSpeakerEnabled()) {
+        const speech = startUnifiedSpeechTurn(
+          {
+            synthesizeSegment: (
+              text: string,
+              segmentId: string,
+              tone: string | undefined,
+              signal: AbortSignal,
+            ) => {
+              const speed = Math.min(
+                1.3,
+                Math.max(0.8, baseSpeed + (tone ? (TONE_DELTA[tone] ?? 0) : 0)),
+              );
+              return providerRegistry.startTts(
+                selectedProviders().localTtsId,
+                {
+                  context,
+                  segmentId,
+                  text,
+                  voiceId: voice,
+                  speed,
+                },
+                signal,
+              );
+            },
+            send: (payload: unknown) => {
+              if (!planned) {
+                planned = true;
+                if (orchestrationEnabled()) {
+                  void conversationManager.markSpeechPlanned(
+                    `unified-stream-${context.turnId}`,
+                  );
+                }
+              }
+              lastSpeechAt = Date.now();
+              notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, payload);
+            },
+            ackFrame: () => {
+              if (!ackWavs.length) return null;
+              const wav = ackWavs[ackIdx++ % ackWavs.length];
+              const metadata = readWavMetadata(wav);
+              return {
+                bytes: new Uint8Array(wav),
+                mime: "audio/wav",
+                encoding: "wav" as const,
+                sampleRate: metadata.sampleRate,
+                channels: metadata.channels,
+                durationMs: metadata.durationMs,
+                timestampMs: Date.now(),
+                segmentId: `ack-${context.turnId}`,
+                segmentSequence: 0,
+                segmentFinal: true,
+              };
+            },
+            // Ack only when recent meaningful audio latency predicts it will
+            // finish before the real first frame; never play merely on a timer.
+            shouldPlayAck: () => recentFirstSpeechMs >= 900,
+            onFirstFrame: (elapsedMs: number) => {
+              recentFirstSpeechMs = Math.round(
+                recentFirstSpeechMs * 0.7 + elapsedMs * 0.3,
+              );
+              logVoiceLatency(context, "first-speech-chunk", elapsedMs);
+            },
+          },
+          { context, outOfBand, micAfter: followUp },
+        );
+        const abort = () => speech.abort();
+        activeUnifiedSpeechAbort?.();
+        activeUnifiedSpeechAbort = abort;
+        return {
+          feed: (text: string, msgIndex: number) => speech.feed(text, msgIndex),
+          finish: () =>
+            speech.finish().finally(() => {
+              if (activeUnifiedSpeechAbort === abort)
+                activeUnifiedSpeechAbort = null;
+            }),
+          abort: () => {
+            abort();
+            if (activeUnifiedSpeechAbort === abort)
+              activeUnifiedSpeechAbort = null;
+          },
+        };
+      }
       const speech = startSpeechTurn(
         {
           createSynth: (
@@ -1136,9 +1227,18 @@ app.whenReady().then(() => {
             "first-speech-chunk",
             lastSpeechAt - context.turnStartedAtMs,
           );
+          const metadata = readWavMetadata(r.audio);
           notchWindow.safeSend(IPC.VOICE_PLAY_AUDIO, {
             bytes: r.audio,
             mime: r.mime,
+            encoding: "wav",
+            sampleRate: metadata.sampleRate,
+            channels: metadata.channels,
+            durationMs: metadata.durationMs,
+            timestampMs: lastSpeechAt,
+            segmentId: `one-shot-${context.turnId}`,
+            segmentSequence: 0,
+            segmentFinal: true,
             turnId: context.turnId,
             traceId: context.traceId,
             sessionId: context.sessionId,
@@ -1284,15 +1384,16 @@ app.whenReady().then(() => {
         const providers = selectedProviders();
         const useRegistry = orchestrationEnabled();
         const useStreamingStt = streamingSttEnabled();
+        const useUnifiedTts = unifiedSpeakerEnabled();
         const mode = `${useRegistry ? "registry" : "legacy"}:${
           useStreamingStt ? streamingWhisperProviderId : providers.localSttId
-        }:${providers.localTtsId}`;
+        }:${useUnifiedTts ? "unified" : "legacy-speaker"}:${providers.localTtsId}`;
         if (mode === warmedVoiceMode) return;
         warmedVoiceMode = mode;
         // Pre-warm the whole voice stack so the first turn is instant-ish:
         // STT model, TTS model, then the ack phrases (needs TTS warm).
+        const warmups: Array<Promise<void>> = [];
         if (useRegistry || useStreamingStt) {
-          const warmups: Array<Promise<void>> = [];
           warmups.push(
             providerRegistry.warmup(
               useStreamingStt
@@ -1300,16 +1401,16 @@ app.whenReady().then(() => {
                 : providers.localSttId,
             ),
           );
-          if (useRegistry)
-            warmups.push(providerRegistry.warmup(providers.localTtsId));
-          else warmupLocalTts();
-          void Promise.all(warmups).catch((error: unknown) =>
-            console.log("[VOICE:provider] warm-up failed:", String(error)),
-          );
         } else {
           void nativeWhisper.warmup().catch(() => {});
-          warmupLocalTts();
         }
+        if (useRegistry || useUnifiedTts)
+          warmups.push(providerRegistry.warmup(providers.localTtsId));
+        else
+          warmupLocalTts();
+        void Promise.all(warmups).catch((error: unknown) =>
+          console.log("[VOICE:provider] warm-up failed:", String(error)),
+        );
         refreshAckCache();
       }
     };

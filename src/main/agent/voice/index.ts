@@ -4,6 +4,8 @@ export type { VoiceSessionDeps } from "./voice-session";
 export { VoiceBrain, buildVoiceArgs } from "./brain";
 export type { VoiceReply, VoiceBrainOpts, VoiceArgsOpts } from "./brain";
 export { routeUtterance } from "./router";
+export * from "./response-segmenter";
+export * from "./unified-speech-pipeline";
 export type { RouterCtx, RouterDecision } from "./router";
 export { ConversationManager, ManagedVoiceSession } from "./orchestration";
 export * from "./providers/stt/local-whisper-batch";

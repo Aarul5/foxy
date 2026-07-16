@@ -220,6 +220,14 @@ contextBridge.exposeInMainWorld("foxy", {
       generation?: number;
       turnStartedAtMs?: number;
       chunkCreatedAtMs?: number;
+      encoding?: "pcm_s16le" | "pcm_f32le" | "wav" | "opus";
+      sampleRate?: number;
+      channels?: number;
+      durationMs?: number;
+      timestampMs?: number;
+      segmentId?: string;
+      segmentSequence?: number;
+      segmentFinal?: boolean;
     }) => void,
   ) => {
     const handler = (_e: any, data: any) => fn(data);

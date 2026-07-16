@@ -86,4 +86,17 @@ const c = (turnId, seq, final, size = 4) => ({
   );
 }
 
+// 7. Duplicate segments and unseen out-of-order frames cannot repeat speech.
+{
+  const q = new ChunkQueue();
+  const first = { ...c(9, 2, false), segmentId: "seg-a", segmentSequence: 0 };
+  q.push(first);
+  eq(q.push(first), "duplicate", "duplicate normalized segment is suppressed");
+  eq(
+    q.push({ ...c(9, 1, false), segmentId: "seg-b", segmentSequence: 0 }),
+    "stale",
+    "out-of-order unseen frame is suppressed",
+  );
+}
+
 report("chunk-queue");

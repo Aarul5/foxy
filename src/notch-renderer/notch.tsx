@@ -153,6 +153,7 @@ function MascotApp() {
   const voiceStateRef = useRef<VoiceState>("idle");
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
+  const unifiedSpeakerRef = useRef(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -193,6 +194,8 @@ function MascotApp() {
         s?.voiceFeatureFlags?.eventOrchestration === true;
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
+      unifiedSpeakerRef.current =
+        s?.voiceFeatureFlags?.unifiedSpeaker === true;
     });
     const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
@@ -201,6 +204,8 @@ function MascotApp() {
         s?.voiceFeatureFlags?.eventOrchestration === true;
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
+      unifiedSpeakerRef.current =
+        s?.voiceFeatureFlags?.unifiedSpeaker === true;
     });
 
     window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));
@@ -277,7 +282,11 @@ function MascotApp() {
             Tts,
             VoiceController,
           }) => {
-            voiceTts = new Tts();
+            voiceTts = new Tts({
+              unifiedSpeakerEnabled: () => unifiedSpeakerRef.current,
+              onUnifiedMetric: (metric) =>
+                console.log(`[VOICE:speaker] event=${metric.type}`),
+            });
             const recorder = audioWorkletCaptureRef.current
               ? new AudioWorkletCapture({
                   onEvent: (event) => {
@@ -353,6 +362,19 @@ function MascotApp() {
         final?: boolean;
         outOfBand?: boolean;
         thenRecord?: boolean;
+        traceId?: string;
+        sessionId?: string;
+        generation?: number;
+        turnStartedAtMs?: number;
+        chunkCreatedAtMs?: number;
+        encoding?: "pcm_s16le" | "pcm_f32le" | "wav" | "opus";
+        sampleRate?: number;
+        channels?: number;
+        durationMs?: number;
+        timestampMs?: number;
+        segmentId?: string;
+        segmentSequence?: number;
+        segmentFinal?: boolean;
       }) => {
         void ensureVoice().then((c) =>
           c.onPlayChunk({
@@ -365,6 +387,19 @@ function MascotApp() {
             final: d.final ?? true,
             outOfBand: d.outOfBand,
             thenRecord: d.thenRecord,
+            traceId: d.traceId,
+            sessionId: d.sessionId,
+            generation: d.generation,
+            turnStartedAtMs: d.turnStartedAtMs,
+            chunkCreatedAtMs: d.chunkCreatedAtMs,
+            encoding: d.encoding,
+            sampleRate: d.sampleRate,
+            channels: d.channels,
+            durationMs: d.durationMs,
+            timestampMs: d.timestampMs,
+            segmentId: d.segmentId,
+            segmentSequence: d.segmentSequence,
+            segmentFinal: d.segmentFinal,
           }),
         );
       },

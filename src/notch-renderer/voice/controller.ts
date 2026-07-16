@@ -28,6 +28,14 @@ export interface SpeechChunkPayload {
   generation?: number;
   turnStartedAtMs?: number;
   chunkCreatedAtMs?: number;
+  encoding?: "pcm_s16le" | "pcm_f32le" | "wav" | "opus";
+  sampleRate?: number;
+  channels?: number;
+  durationMs?: number;
+  timestampMs?: number;
+  segmentId?: string;
+  segmentSequence?: number;
+  segmentFinal?: boolean;
   /** When this turn's audio FINISHES, open the mic (wake ack → listen).
    *  Event-driven — a fixed delay raced the clip length and cancelled it. */
   thenRecord?: boolean;

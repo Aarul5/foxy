@@ -49,7 +49,7 @@ type StreamEvent =
   | { type: "done" }
   | { type: "error"; error: unknown };
 
-function wavMetadata(wav: Buffer): {
+export function readWavMetadata(wav: Buffer): {
   sampleRate: number;
   channels: number;
   durationMs: number;
@@ -256,7 +256,7 @@ export class LocalKokoroAdapter implements StreamingTts {
           );
         },
       );
-      const metadata = wavMetadata(result.audio);
+      const metadata = readWavMetadata(result.audio);
       this.runtimeState = "warm";
       const elapsedMs = Math.max(0, now() - startedAtMs);
       this.options.onTelemetry?.({
@@ -419,7 +419,7 @@ export class LocalKokoroAdapter implements StreamingTts {
     sequence: number,
     final: boolean,
   ): AudioFrame {
-    const metadata = wavMetadata(wav);
+    const metadata = readWavMetadata(wav);
     return {
       type: "audio",
       context: input.context,

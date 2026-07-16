@@ -1,5 +1,57 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 6: unified TTS and speaker pipeline
+
+### Done
+
+- Added a provider-neutral response segmenter that owns tone-tag handling,
+  confirmation gating, markdown/speakable filtering, incremental sentence and
+  long-clause release, and bounded final flushing. Confirmation/tool-hidden
+  content never reaches a synthesis provider.
+- Added a unified segment pipeline that sends each speakable segment through
+  the selected registry TTS adapter and emits normalized turn/generation,
+  segment ID/sequence/final, encoding, sample-rate, channel, duration, and
+  timestamp metadata. Segment completion is separate from turn completion.
+- Routed Kokoro through the unified pipeline when `unifiedSpeaker` is enabled;
+  the flag stays default-off and independent. One-shot Kokoro payloads now also
+  carry normalized metadata, while the legacy sentence stream is unchanged
+  when the flag is off.
+- Replaced per-chunk `Audio` elements on the feature-on path with a bounded,
+  scheduled Web Audio speaker. It decodes in order, uses low/high watermarks,
+  short gain crossfades, reports underruns and render-reference timing/energy,
+  suppresses duplicate/out-of-order segments, and acknowledges flush only
+  after scheduled sources are synchronously stopped.
+- Bound unified synthesis to the current generation. Abort before or after the
+  first frame discards late provider output, old-generation audio is stopped on
+  reset, and completion/first-audible callbacks fire at most once.
+- Changed smart acknowledgements from timer-only behavior to a recent measured
+  first-audio prediction gate. Cached local acknowledgements remain available
+  but do not play when meaningful speech is predicted to arrive first.
+
+### Verification
+
+- New Phase 6 suites: 50 assertions pass for tone/confirmation/speakable
+  gating, punctuation and long-clause release, normalized frame order,
+  segment-vs-turn finalization, acknowledgement prediction, abort suppression,
+  decode/capacity faults, watermarks, crossfade, render reference, exact-once
+  completion, and feature wiring.
+- Updated chunk queue: 23 assertions pass including duplicate segment and
+  unseen out-of-order suppression. Legacy speech pipeline: 27 assertions pass.
+- TypeScript: main and full renderer configurations pass with `--noEmit`.
+- Voice regression suite: all 51 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- The automated speaker uses deterministic fake `AudioContext` timing. Actual
+  WASAPI device latency, Bluetooth underruns, output-device changes, and
+  acoustic crossfade quality remain part of the manual hardware matrix.
+- Compressed cloud audio decoding is represented by the normalized contract;
+  only WAV is accepted by the local rollout path. Phase 8 adds an approved
+  cloud format/decoder after provider review.
+- Natural arbitrary-speech barge-in is not enabled by this speaker change.
+  Phase 9 first consumes the render reference and qualifies acoustic sessions.
+
 ## 2026-07-16 — Voice Agent Phase 5: streaming local STT
 
 ### Done

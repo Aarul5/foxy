@@ -14,15 +14,25 @@ export interface SpeechChunk {
   final: boolean;
   bytes: Uint8Array;
   mime: string;
+  encoding?: "pcm_s16le" | "pcm_f32le" | "wav" | "opus";
+  sampleRate?: number;
+  channels?: number;
+  durationMs?: number;
+  timestampMs?: number;
+  segmentId?: string;
+  segmentSequence?: number;
+  segmentFinal?: boolean;
 }
 
-export type PushResult = "reset" | "queued" | "stale";
+export type PushResult = "reset" | "queued" | "stale" | "duplicate";
 
 export class ChunkQueue {
   private turn = -1;
   private generation = 0;
   private q: SpeechChunk[] = [];
   private finalSeen = false;
+  private lastSequence = -1;
+  private seenSegments = new Set<string>();
 
   /** Enqueue a chunk. A newer turnId resets the queue; an older one is dropped. */
   push(c: SpeechChunk): PushResult {
@@ -39,8 +49,15 @@ export class ChunkQueue {
       this.generation = incomingGeneration;
       this.q = [];
       this.finalSeen = false;
+      this.lastSequence = -1;
+      this.seenSegments.clear();
       result = "reset";
     }
+    const identity = `${c.segmentId ?? "turn"}:${c.segmentSequence ?? c.seq}`;
+    if (this.seenSegments.has(identity)) return "duplicate";
+    if (c.seq <= this.lastSequence) return "stale";
+    this.seenSegments.add(identity);
+    this.lastSequence = c.seq;
     if (c.final) this.finalSeen = true;
     if (c.bytes && c.bytes.length > 0) this.q.push(c);
     return result;
