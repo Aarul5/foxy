@@ -95,6 +95,28 @@ function message(sequence, value = 0.25, extra = {}) {
   eq(capture.stop().length, 320, "batch fallback returns the bounded accepted frame");
   eq(captureUnsubscribed, 1, "stopping capture releases its shared-edge subscription");
 
+  let sharedSequenceSubscriber;
+  const rebasedFrames = [];
+  const sharedSequenceCapture = new AudioWorkletCapture({
+    edge: {
+      subscribe: async (subscriber) => {
+        sharedSequenceSubscriber = subscriber;
+        return () => {};
+      },
+    },
+  });
+  await sharedSequenceCapture.start((_rms, _frameMs, _hints, frame) =>
+    rebasedFrames.push([frame.sequence, frame.timestampMs]),
+  );
+  sharedSequenceSubscriber.onFrame(logicalFrame(417, 0.2));
+  sharedSequenceSubscriber.onFrame(logicalFrame(418, 0.2));
+  eq(
+    rebasedFrames,
+    [[0, 0], [1, 20]],
+    "foreground capture rebases a wake-owned shared sequence to a new trace",
+  );
+  sharedSequenceCapture.stop();
+
   let vadSubscriber;
   let vadHints;
   const vadCapture = new AudioWorkletCapture({

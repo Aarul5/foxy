@@ -40,6 +40,7 @@ export class ConversationManager {
   private commandChain: Promise<void> = Promise.resolve();
   private turnSequence = 0;
   private speechPlannedForTurn = false;
+  private capturePrimed = false;
   private disposed = false;
   private readonly now: () => number;
   private readonly traceIdFactory: () => string;
@@ -107,22 +108,21 @@ export class ConversationManager {
 
   beginFinalizedTurn(text: string, options?: LegacyTurnOptions): Promise<void> {
     return this.command(async () => {
-      if (this.state.value !== "idle" && this.state.value !== "interrupted") {
-        await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", {
-          reason: "newer-turn",
-        });
+      if (this.state.value !== "listening" || !this.capturePrimed) {
+        await this.startListeningTurn(undefined, options);
       }
-      this.turnSequence += 1;
-      this.cancellation.setTurn(this.turnSequence);
-      this.factory.setContext(this.turnSequence, this.cancellation.snapshot().generation);
-      this.factory.setTraceId(this.traceIdFactory());
-      this.speechPlannedForTurn = false;
-      await this.dispatch("turn.started", "orchestrator", "metadata", {
-        source: options?.outOfBand ? "out-of-band" : "microphone",
-      });
+      this.capturePrimed = false;
       await this.dispatch("transcript.final", "stt", "content", {
         transcript: text,
       });
+    });
+  }
+
+  /** Starts the authoritative listening state from the first validated frame. */
+  beginCapture(traceId: string): Promise<void> {
+    return this.command(async () => {
+      await this.startListeningTurn(traceId, undefined);
+      this.capturePrimed = true;
     });
   }
 
@@ -187,6 +187,7 @@ export class ConversationManager {
   interrupt(reason = "user-interruption"): Promise<void> {
     return this.command(async () => {
       if (this.state.value === "idle" || this.state.value === "interrupted") return;
+      this.capturePrimed = false;
       await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", { reason });
     });
   }
@@ -194,6 +195,7 @@ export class ConversationManager {
   cancel(reason = "cancelled"): Promise<void> {
     return this.command(async () => {
       if (this.state.value === "idle") return;
+      this.capturePrimed = false;
       await this.dispatch("turn.cancelled", "orchestrator", "metadata", { reason });
     });
   }
@@ -247,6 +249,26 @@ export class ConversationManager {
     await this.dispatch("transcript.final", "orchestrator", "content", {
       transcript: "",
       synthetic: true,
+    });
+  }
+
+  private async startListeningTurn(
+    traceId?: string,
+    options?: LegacyTurnOptions,
+  ): Promise<void> {
+    if (this.state.value !== "idle" && this.state.value !== "interrupted") {
+      await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", {
+        reason: "newer-turn",
+      });
+    }
+    this.turnSequence += 1;
+    this.cancellation.setTurn(this.turnSequence);
+    this.factory.setContext(this.turnSequence, this.cancellation.snapshot().generation);
+    this.factory.setTraceId(traceId ?? this.traceIdFactory());
+    this.speechPlannedForTurn = false;
+    this.capturePrimed = false;
+    await this.dispatch("turn.started", "orchestrator", "metadata", {
+      source: options?.outOfBand ? "out-of-band" : "microphone",
     });
   }
 

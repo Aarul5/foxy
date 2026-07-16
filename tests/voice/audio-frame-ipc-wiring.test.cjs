@@ -18,6 +18,7 @@ ok(files.notch.includes("window.foxy.voiceAudioFrame(payload)"), "feature-on ren
 ok(files.notch.includes("window.foxy.voiceAudioStreamEnd(payload)"), "feature-on renderer closes frame streams explicitly");
 ok(files.controller.includes("returnPcm: !streaming"), "streaming controller avoids the full-turn PCM copy");
 ok(files.main.includes("new CaptureFrameAccumulator(frame.traceId)"), "main accumulates bounded frames for batch fallback");
+ok(files.main.includes("conversationManager.beginCapture(frame.traceId)"), "first validated frame enters authoritative listening");
 ok(files.main.includes("stream.accumulator.stats().droppedForCapacity"), "main observes compatibility-buffer pressure");
 ok(files.main.includes("settingsManager.get(\"voiceFeatureFlags\").audioWorkletCapture"), "main gates frame ingestion by the independent feature flag");
 ok(files.main.includes("ipcMain.on(IPC.VOICE_AUDIO"), "legacy full-turn IPC remains available behind flag-off capture");

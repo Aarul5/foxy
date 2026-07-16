@@ -48,6 +48,21 @@ function createManager() {
   eq(manager.getSnapshot().state, "listening", "playback completion can open authoritative follow-up");
   eq(manager.getSnapshot().rendererState, "recording", "follow-up listening maps to renderer recording");
 
+  const captureFixture = createManager();
+  await captureFixture.manager.beginCapture("capture-trace-0001");
+  eq(captureFixture.manager.getSnapshot().state, "listening", "first validated capture frame enters authoritative listening");
+  eq(captureFixture.manager.getSnapshot().traceId, "capture-trace-0001", "capture and conversation share one trace identity");
+  await captureFixture.manager.runLegacyTurn("captured question", undefined, async () => {
+    eq(captureFixture.manager.getSnapshot().state, "thinking", "captured final transcript advances the existing turn");
+    await captureFixture.manager.markSpeechPlanned("captured-answer");
+  });
+  eq(captureFixture.manager.getSnapshot().turnId, 1, "capture finalization does not create a duplicate turn");
+  eq(captureFixture.violations, [], "valid capture lifecycle has no reducer violations");
+  await captureFixture.manager.markPlaybackCompleted(false);
+  await captureFixture.manager.beginCapture("capture-trace-0002");
+  await captureFixture.manager.cancel("no-speech");
+  eq(captureFixture.manager.getSnapshot().state, "idle", "cancelled capture returns authoritative state to idle");
+
   await manager.runLegacyTurn("replacement question", undefined, async () => {
     await manager.markToolStarted("tool-1");
     eq(manager.getSnapshot().state, "executing_tool", "manager owns executing_tool state");

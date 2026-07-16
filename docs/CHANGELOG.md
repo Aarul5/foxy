@@ -1,5 +1,36 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Shared wake/foreground capture hotfix
+
+### Done
+
+- Rebased the process-wide AudioWorklet frame sequence and timestamp for each
+  foreground recording. Wake listening and natural barge-in can now keep the
+  shared microphone edge alive without causing a new push-to-talk stream to be
+  rejected because its first worklet frame is greater than zero.
+- Started the authoritative `listening` state from the first validated capture
+  frame and reused that turn/trace when the final transcript arrives. The
+  recording indicator now appears during streamed capture instead of waiting
+  until transcription completes.
+- Settled the authoritative state on empty transcripts, invalid/cancelled
+  streams, and transcription failures so capture errors cannot strand the UI.
+- Added regression coverage for foreground recording beginning at shared-edge
+  frame 417, capture-to-transcript turn identity, capture cancellation, and
+  production frame wiring.
+
+### Verification
+
+- Focused capture suites: 85 assertions pass across the AudioWorklet edge,
+  conversation manager, and frame IPC wiring.
+- Voice regression suite: all 72 harnesses pass.
+- TypeScript and production bundles: main, preload, notch, panel, and voice MCP
+  build successfully.
+
+### Not done, and why
+
+- A physical wake-plus-push-to-talk microphone test remains manual because the
+  test workspace has no interactive audio-device session.
+
 ## 2026-07-16 — Voice orchestration rollback hotfix
 
 ### Done

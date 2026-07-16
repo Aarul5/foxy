@@ -2303,6 +2303,8 @@ app.whenReady().then(() => {
       } catch (e) {
         console.log("[VOICE] transcribe/handle failed:", String(e));
         stopVoiceOutput("transcribe-failed");
+        if (orchestrationEnabled())
+          void conversationManager.cancel("transcribe-failed");
       }
     };
 
@@ -2322,6 +2324,8 @@ app.whenReady().then(() => {
       );
       if (!text) {
         stopVoiceOutput("empty-transcript");
+        if (orchestrationEnabled())
+          void conversationManager.cancel("empty-transcript");
         return;
       }
       await voiceSession.handleUtterance(text);
@@ -2372,10 +2376,15 @@ app.whenReady().then(() => {
       try {
         if (!stream) {
           if (frame.sequence !== 0 || captureStreams.size >= 2) {
+            console.warn(
+              `[VOICE:capture] rejected first frame trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"} sequence=${String(frame.sequence)} activeStreams=${captureStreams.size}`,
+            );
             stopVoiceOutput("capture-stream-invalid");
             return;
           }
           const accumulator = new CaptureFrameAccumulator(frame.traceId);
+          if (orchestrationEnabled())
+            void conversationManager.beginCapture(frame.traceId);
           const realtimeProviderId = selectedRealtimeSttProviderId(frame.traceId);
           const fallbackBudget = new ProviderFallbackBudget({
             maxAttempts: 2,
@@ -2476,6 +2485,8 @@ app.whenReady().then(() => {
           `[VOICE:capture] invalid frame trace=${isCaptureTraceId(frame.traceId) ? frame.traceId : "invalid"} category=${(error as { category?: string }).category ?? "invalid"}`,
         );
         stopVoiceOutput("capture-stream-invalid");
+        if (orchestrationEnabled())
+          void conversationManager.cancel("capture-stream-invalid");
       }
     });
     ipcMain.on(
@@ -2510,6 +2521,8 @@ app.whenReady().then(() => {
           captureStreams.delete(end.traceId);
           stream.cancel("empty-capture-stream");
           stopVoiceOutput("empty-capture-stream");
+          if (orchestrationEnabled())
+            void conversationManager.cancel("empty-capture-stream");
           return;
         }
         if (!stream.streamingResult) {
@@ -2593,8 +2606,11 @@ app.whenReady().then(() => {
           cancel.reason === "user-cancel"
             ? cancel.reason
             : "user-cancel";
-        captureStreams.get(cancel.traceId)?.cancel(reason);
+        const stream = captureStreams.get(cancel.traceId);
+        stream?.cancel(reason);
         captureStreams.delete(cancel.traceId);
+        if (stream && orchestrationEnabled())
+          void conversationManager.cancel(`capture-${reason}`);
         console.log(
           `[VOICE:capture] trace=${cancel.traceId} cancelled reason=${reason}`,
         );

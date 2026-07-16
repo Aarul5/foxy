@@ -360,13 +360,23 @@ export class AudioWorkletCapture {
     ) => void,
   ): Promise<void> {
     const generation = ++this.startGeneration;
+    let captureSequence = 0;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.buffer.clear();
     const unsubscribe = await this.edge.subscribe({
       onFrame: (frame) => {
         if (generation !== this.startGeneration) return;
-        if (!this.buffer.push(frame)) {
+        // The shared edge may already be running for wake/barge-in, so its
+        // worklet sequence is process-wide. Each foreground capture is a new
+        // trace and must start at frame zero for main-process validation.
+        const captureFrame: LogicalCaptureFrame = {
+          ...frame,
+          sequence: captureSequence,
+          timestampMs: captureSequence * CAPTURE_FRAME_MS,
+        };
+        captureSequence++;
+        if (!this.buffer.push(captureFrame)) {
           this.options.onEvent?.({
             type: "dropped-frames",
             count: 1,
@@ -374,20 +384,20 @@ export class AudioWorkletCapture {
           });
           return;
         }
-        this.options.onAudioFrame?.(frame);
+        this.options.onAudioFrame?.(captureFrame);
         let neuralSpeechProbability: number | undefined;
         try {
-          neuralSpeechProbability = this.options.neuralVad?.classify(frame.data);
+          neuralSpeechProbability = this.options.neuralVad?.classify(captureFrame.data);
         } catch {
           // Optional classifier failure falls back to adaptive RMS.
         }
         onFrame?.(
-          frame.rms,
-          frame.durationMs,
+          captureFrame.rms,
+          captureFrame.durationMs,
           neuralSpeechProbability === undefined
             ? undefined
             : { neuralSpeechProbability },
-          frame,
+          captureFrame,
         );
       },
       onEvent: (event) => this.options.onEvent?.(event),
