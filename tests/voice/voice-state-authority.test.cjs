@@ -24,6 +24,7 @@ ok(main.includes("IPC.VOICE_STATE_GET"), "main serves current manager state afte
 ok(main.includes("eventOrchestration === true"), "manager path remains behind default-off feature flag");
 ok(renderer.includes("orchestrationEnabledRef.current"), "renderer gates local visual state when manager is authoritative");
 ok(renderer.includes("applyAuthoritativeVoiceState"), "renderer derives compatibility state from manager snapshots");
+ok(renderer.includes('voiceState === "recording" ? "listening" : voiceState'), "recording is presented to the user as listening");
 ok(controller.includes("reportPlayback"), "renderer playback lifecycle reports back to main authority");
 ok(!preload.includes("reduceVoiceEvent"), "renderer cannot invoke or own the authoritative reducer");
 

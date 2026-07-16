@@ -996,7 +996,9 @@ function MascotApp() {
 
       {/* Voice indicator — only while a push-to-talk turn is active */}
       {voiceState !== "idle" && (
-        <div className="voice-indicator">{voiceState}</div>
+        <div className="voice-indicator">
+          {voiceState === "recording" ? "listening" : voiceState}
+        </div>
       )}
 
       {remoteAudioState.active && (
