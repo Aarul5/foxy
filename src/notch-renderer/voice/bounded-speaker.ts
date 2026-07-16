@@ -63,6 +63,7 @@ export interface BoundedSpeakerOptions {
   crossfadeMs?: number;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
+  now?: () => number;
 }
 
 /** Scheduled, bounded Web Audio speaker with deterministic generation flush. */
@@ -78,6 +79,8 @@ export class BoundedWebAudioSpeaker {
   private decoding = false;
   private epoch = 0;
   private active = new Set<SourceLike>();
+  private activeGains = new Map<SourceLike, GainLike>();
+  private ducked = false;
   private callbacks: SpeakerCallbacks = {};
   private audibleTimer: ReturnType<typeof setTimeout> | null = null;
   private firstAudible = false;
@@ -145,6 +148,19 @@ export class BoundedWebAudioSpeaker {
     };
   }
 
+  /** Duck scheduled/playing audio immediately while keeping queue timing. */
+  setDucked(value: boolean): void {
+    if (this.ducked === value) return;
+    this.ducked = value;
+    const context = this.context;
+    if (!context) return;
+    const target = value ? 0.18 : 1;
+    for (const gain of this.activeGains.values()) {
+      gain.gain.setValueAtTime(target, context.currentTime);
+      gain.gain.linearRampToValueAtTime(target, context.currentTime + 0.02);
+    }
+  }
+
   private async pump(): Promise<void> {
     if (this.decoding) return;
     this.decoding = true;
@@ -210,24 +226,29 @@ export class BoundedWebAudioSpeaker {
     );
     const endAt = startAt + decoded.duration;
     const fade = Math.min(this.crossfadeMs / 1_000, decoded.duration / 3);
-    gain.gain.setValueAtTime(fade ? 0 : 1, startAt);
-    if (fade) gain.gain.linearRampToValueAtTime(1, startAt + fade);
+    const targetGain = this.ducked ? 0.18 : 1;
+    gain.gain.setValueAtTime(fade ? 0 : targetGain, startAt);
+    if (fade) gain.gain.linearRampToValueAtTime(targetGain, startAt + fade);
     if (fade) {
-      gain.gain.setValueAtTime(1, Math.max(startAt + fade, endAt - fade));
+      gain.gain.setValueAtTime(targetGain, Math.max(startAt + fade, endAt - fade));
       gain.gain.linearRampToValueAtTime(0, endAt);
     }
     source.onended = () => {
       this.active.delete(source);
+      this.activeGains.delete(source);
       if (epoch !== this.epoch) return;
       void this.pump();
       this.maybeComplete();
     };
     this.active.add(source);
+    this.activeGains.set(source, gain);
     this.scheduledUntil = Math.max(this.scheduledUntil, endAt);
     this.callbacks.onRenderReference?.({
       turnId: chunk.turnId,
       generation: chunk.generation ?? 0,
-      startAtMs: startAt * 1_000,
+      startAtMs:
+        (this.options.now ?? Date.now)() +
+        Math.max(0, (startAt - context.currentTime) * 1_000),
       durationMs: decoded.duration * 1_000,
       rms: audioRms(decoded),
     });
@@ -268,6 +289,7 @@ export class BoundedWebAudioSpeaker {
       }
     }
     this.active.clear();
+    this.activeGains.clear();
   }
 
   private getContext(): AudioContextLike {

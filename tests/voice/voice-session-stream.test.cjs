@@ -185,6 +185,21 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
     eq(asked[0], undefined, "day-scoped: yesterday's thread not resumed");
   }
 
+  // 8. A late result from an interrupted generation is quarantined silently:
+  //    it must not retry through batch or speak an apology into the new turn.
+  {
+    const { s, calls } = mk({});
+    s["deps"].brain.askStream = async () => {
+      const error = new Error("old tool result");
+      error.code = "VOICE_GENERATION_SUPERSEDED";
+      throw error;
+    };
+    await s.handleUtterance("old turn");
+    eq(calls.streamAborted, 1, "superseded stream aborted");
+    eq(calls.batchAsks, [], "superseded result does not retry");
+    eq(calls.spoken, [], "superseded result stays silent");
+  }
+
   report("voice-session-stream");
 
 

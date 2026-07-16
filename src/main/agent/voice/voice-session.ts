@@ -4,6 +4,7 @@ import {
 } from "../../interaction/broker";
 import { routeUtterance } from "./router";
 import { matchYesNo } from "./intents";
+import { isVoiceGenerationSupersededError } from "./orchestration/generation-quarantine";
 
 export interface StreamingSpeech {
   feed(text: string, msgIndex: number): void;
@@ -201,8 +202,12 @@ export class VoiceSession implements InteractionChannel {
         this.pendingConfirm = true;
         this.deps.speak(confirm, this.oobTurn, true);
       }
-    } catch {
+    } catch (error) {
       stream.abort();
+      // A non-cancellable tool/provider may settle after barge-in. Generation
+      // quarantine is intentional cancellation, never a reason to retry or
+      // speak an error into the replacement turn.
+      if (isVoiceGenerationSupersededError(error)) return;
       if (!this.aborting && this.restoredSession) {
         this.restoredSession = false;
         this.sessionId = undefined;
@@ -245,9 +250,9 @@ export class VoiceSession implements InteractionChannel {
       } else {
         this.deps.speak(reply.text, this.oobTurn);
       }
-    } catch {
+    } catch (error) {
       // Aborted (barge-in) → stay silent; a real failure → brief apology.
-      if (!this.aborting) {
+      if (!this.aborting && !isVoiceGenerationSupersededError(error)) {
         this.deps.speak("Sorry, I had trouble with that.", this.oobTurn);
       }
     }

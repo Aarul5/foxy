@@ -245,8 +245,19 @@ contextBridge.exposeInMainWorld("foxy", {
   voiceTextQuery: (text: string, speak: boolean) =>
     ipcRenderer.invoke(IPC.VOICE_TEXT_QUERY, text, speak),
   // Wake word ("hey foxy") + presence
-  voiceWakeAudio: (pcm: Float32Array, during: "idle" | "speaking") =>
-    ipcRenderer.send(IPC.VOICE_WAKE_AUDIO, pcm.buffer, during),
+  voiceWakeAudio: (
+    pcm: Float32Array,
+    during: "idle" | "speaking",
+    duplexMode: "full" | "command" | "half" = "command",
+    preempted = false,
+  ) =>
+    ipcRenderer.send(
+      IPC.VOICE_WAKE_AUDIO,
+      pcm.buffer,
+      during,
+      duplexMode,
+      preempted,
+    ),
   onVoiceWakeState: (fn: (listening: boolean) => void) => {
     const handler = (_e: any, listening: boolean) => fn(listening);
     ipcRenderer.on(IPC.VOICE_WAKE_STATE, handler);

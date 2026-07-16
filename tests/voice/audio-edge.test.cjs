@@ -132,8 +132,10 @@ function message(sequence, value = 0.25, extra = {}) {
   const track = {
     addEventListener: (name, listener) => trackListeners.set(name, listener),
     stop: () => trackStops++,
+    getSettings: () => ({ echoCancellation: true }),
+    label: "USB Headset Microphone",
   };
-  const stream = { getTracks: () => [track] };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const mediaDevices = {
     getUserMedia: async () => { getUserMediaCalls++; return stream; },
     addEventListener: (name, listener) => mediaListeners.set(name, listener),
@@ -181,13 +183,13 @@ function message(sequence, value = 0.25, extra = {}) {
   eq(receivedA, [0, 1], "shared edge rejects duplicate/non-monotonic frame messages");
   eq(receivedB, [0, 1], "shared edge fan-outs one transferred frame to every consumer");
   eq(posted, [{ type: "ack", sequence: 0 }, { type: "ack", sequence: 1 }], "shared edge acknowledges accepted worklet frames");
-  eq(edgeEvents, ["clipping", "dropped-frames"], "worklet clipping and backpressure drops are explicit events");
+  eq(edgeEvents, ["device-profile", "clipping", "dropped-frames"], "applied device profile, clipping, and backpressure are explicit events");
   mediaListeners.get("devicechange")();
   permission.state = "denied";
   permission.onchange();
   trackListeners.get("ended")();
   node.onprocessorerror();
-  eq(edgeEvents, ["clipping", "dropped-frames", "device-change", "permission-revoked", "device-removed", "processor-error"], "device, permission, and processor failures are explicit events");
+  eq(edgeEvents, ["device-profile", "clipping", "dropped-frames", "device-change", "permission-revoked", "device-removed", "processor-error"], "device, permission, and processor failures are explicit events");
   releaseA();
   ok(shared.isRunning(), "one remaining consumer keeps the microphone edge alive");
   releaseB();

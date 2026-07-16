@@ -118,6 +118,20 @@ const chunk = (turnId, seq, final = false, overrides = {}) => ({
   ok(fake.gains.every((gain) => gain.calls.some((call) => call[0] === "ramp")), "crossfade envelopes are scheduled");
   eq(firstAudible, 1, "first audible is reported exactly once");
   eq(references.length, 2, "render reference is emitted per scheduled frame");
+  speaker.setDucked(true);
+  ok(
+    fake.gains.some((gain) =>
+      gain.calls.some((call) => call[0] === "set" && call[1] === 0.18),
+    ),
+    "duplex duck applies an immediate bounded gain target",
+  );
+  speaker.setDucked(false);
+  ok(
+    fake.gains.some((gain) =>
+      gain.calls.some((call) => call[0] === "set" && call[1] === 1),
+    ),
+    "duck release restores scheduled playback gain",
+  );
   fake.sources[0].end();
   fake.sources[1].end();
   eq(completed, 1, "completion waits for final marker and audible drain");

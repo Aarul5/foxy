@@ -4,6 +4,8 @@ import {
   type AudioEdgeEvent,
   type SharedMicrophoneAudioEdge,
 } from "./audio-edge";
+import type { LogicalCaptureFrame } from "./audio-frame";
+import type { DuplexMode } from "./duplex-governor";
 
 const log = (...a: unknown[]) => console.log("[VOICE:wake]", ...a);
 
@@ -24,13 +26,21 @@ export class WakeListener {
 
   constructor(
     private readonly deps: {
-      send: (pcm: Float32Array, during: "idle" | "speaking") => void;
+      send: (
+        pcm: Float32Array,
+        during: "idle" | "speaking",
+        duplexMode: DuplexMode,
+        preempted: boolean,
+      ) => void;
       /** Current voice state — recording/thinking windows are dropped;
        *  speaking windows ship tagged for command-only handling (barge-in). */
       state: () => string;
       useAudioWorklet?: () => boolean;
       edge?: SharedMicrophoneAudioEdge;
       onEvent?: (event: AudioEdgeEvent) => void;
+      observeDuplexFrame?: (frame: Pick<LogicalCaptureFrame, "rms" | "clippedSamples">) => void;
+      duplexMode?: () => DuplexMode;
+      consumeAcceptedBarge?: () => boolean;
     },
   ) {}
 
@@ -54,8 +64,10 @@ export class WakeListener {
         const unsubscribe = await (
           this.deps.edge ?? sharedMicrophoneAudioEdge
         ).subscribe({
-          onFrame: (frame) =>
-            this.handleFrame(frame.data, frame.rms, frame.durationMs),
+          onFrame: (frame) => {
+            this.deps.observeDuplexFrame?.(frame);
+            this.handleFrame(frame.data, frame.rms, frame.durationMs);
+          },
           onEvent: (event) => this.deps.onEvent?.(event),
         });
         if (generation !== this.startGeneration) {
@@ -144,19 +156,23 @@ export class WakeListener {
     if (this.gate.feed(rms, frameMs) !== "snapshot") return;
     const state = this.deps.state();
     if (state === "recording" || state === "thinking") return;
+    const preempted = this.deps.consumeAcceptedBarge?.() === true;
+    const mode = preempted ? "full" : (this.deps.duplexMode?.() ?? "command");
+    const duringSpeaking = state === "speaking" || preempted;
+    if (duringSpeaking && mode === "half") return;
     const out = new Float32Array(this.ringSamples);
     let offset = 0;
     for (const chunk of this.ring) {
       out.set(chunk, offset);
       offset += chunk.length;
     }
-    const during = state === "speaking" ? "speaking" : "idle";
+    const during = duringSpeaking ? "speaking" : "idle";
     log(
       "snapshot →",
       (this.ringSamples / 16_000).toFixed(1),
       "s to main",
       `(${during})`,
     );
-    this.deps.send(out, during);
+    this.deps.send(out, during, mode, preempted);
   }
 }

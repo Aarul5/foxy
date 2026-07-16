@@ -6,7 +6,10 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 
-const ROOT = path.resolve(__dirname, "..", "..");
+const cwdRoot = process.cwd();
+const ROOT = fs.existsSync(path.join(cwdRoot, "package.json"))
+  ? cwdRoot
+  : path.resolve(__dirname, "..", "..");
 
 function loadTs(relPath) {
   const out = path.join(

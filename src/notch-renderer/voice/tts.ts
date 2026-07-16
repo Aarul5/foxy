@@ -140,6 +140,10 @@ export class Tts {
     return this.speaker.metrics();
   }
 
+  setDucked(value: boolean): void {
+    this.speaker.setDucked(value);
+  }
+
   private logFirstAudible(c: SpeechChunk): void {
     const key = `${c.turnId}:${c.generation ?? 0}`;
     if (this.audibleTurn === key) return;

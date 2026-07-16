@@ -34,6 +34,16 @@ eq(
   "Foxy's own speech (echo) ignored",
 );
 eq(routeWakeTranscript("", "speaking"), { kind: "ignore" }, "empty ignored");
+eq(
+  routeWakeTranscript("no, use the next quarter", "speaking", "full"),
+  { kind: "stop-then-ask", text: "no, use the next quarter" },
+  "qualified full duplex accepts arbitrary correction without wake prefix",
+);
+eq(
+  routeWakeTranscript("no, use the next quarter", "speaking", "half"),
+  { kind: "ignore" },
+  "half duplex never accepts arbitrary playback speech",
+);
 
 // speaking: whisper-mishear + lenient stop (playback only)
 eq(
@@ -71,4 +81,3 @@ eq(
 );
 
 report("wake-route");
-

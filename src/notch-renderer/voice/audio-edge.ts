@@ -11,6 +11,11 @@ export type AudioEdgeEvent =
   | { type: "permission-denied" }
   | { type: "permission-revoked" }
   | { type: "device-change" }
+  | {
+      type: "device-profile";
+      echoCancellation: boolean;
+      headset: boolean;
+    }
   | { type: "device-removed" }
   | { type: "processor-error" }
   | { type: "clipping"; clippedSamples: number; sequence: number }
@@ -201,6 +206,15 @@ export class SharedMicrophoneAudioEdge {
           this.publishEvent({ type: "device-removed" }),
         );
       }
+      const audioTrack = this.stream.getAudioTracks?.()[0] ?? this.stream.getTracks()[0];
+      const applied = audioTrack?.getSettings?.() ?? {};
+      this.publishEvent({
+        type: "device-profile",
+        echoCancellation: applied.echoCancellation === true,
+        headset: /headset|headphone|airpods|bluetooth|hands-free/i.test(
+          audioTrack?.label ?? "",
+        ),
+      });
       const permissions = this.deps.permissions ?? navigator.permissions;
       if (permissions?.query) {
         try {

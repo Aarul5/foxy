@@ -157,6 +157,7 @@ function MascotApp() {
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
   const unifiedSpeakerRef = useRef(false);
+  const naturalBargeInRef = useRef(false);
 
   // Show loading video for 5 seconds on cold start only
   useEffect(() => {
@@ -199,6 +200,8 @@ function MascotApp() {
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
+      naturalBargeInRef.current =
+        s?.voiceFeatureFlags?.naturalBargeIn === true;
     });
     const unsubSettings = window.foxy.onSettingsChanged((s: any) => {
       setAutoApprove(s?.autoApproveEnabled ?? false);
@@ -209,6 +212,8 @@ function MascotApp() {
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
+      naturalBargeInRef.current =
+        s?.voiceFeatureFlags?.naturalBargeIn === true;
     });
 
     window.foxy.getMascotState().then((s: MascotState) => setMascotState(s));
@@ -273,6 +278,7 @@ function MascotApp() {
     // Built lazily on first use so the frequent window recreates stay cheap. ──
     let voiceController: VoiceController | null = null;
     let voiceTts: Tts | null = null;
+    let duplexGovernor: import("./voice/duplex-governor").DuplexGovernor | null = null;
     let voiceLoading: Promise<VoiceController> | null = null;
     const ensureVoice = (): Promise<VoiceController> => {
       if (!voiceLoading) {
@@ -280,15 +286,35 @@ function MascotApp() {
           ({
             AdaptiveEndpointDetector,
             AudioWorkletCapture,
+            DuplexGovernor,
             EndpointDetector,
             Recorder,
             Tts,
             VoiceController,
           }) => {
+            duplexGovernor = new DuplexGovernor({
+              naturalBargeInEnabled: () =>
+                naturalBargeInRef.current && audioWorkletCaptureRef.current,
+              onModeChange: (mode, reason) =>
+                console.log(`[VOICE:duplex] mode=${mode} reason=${reason}`),
+              onDuck: (ducked) => voiceTts?.setDucked(ducked),
+              onAccept: () => {
+                // Acoustic acceptance mutes locally first; main invalidates the
+                // generation and aborts providers in parallel. Wake capture is
+                // shared/local and continues collecting the replacement turn.
+                voiceTts?.cancel();
+                window.foxy.voiceAbort();
+              },
+            });
             voiceTts = new Tts({
               unifiedSpeakerEnabled: () => unifiedSpeakerRef.current,
-              onUnifiedMetric: (metric) =>
-                console.log(`[VOICE:speaker] event=${metric.type}`),
+              onUnifiedMetric: (metric) => {
+                console.log(`[VOICE:speaker] event=${metric.type}`);
+                if (metric.type === "render-reference" && metric.value)
+                  duplexGovernor?.observeRenderReference(metric.value as never);
+                if (metric.type === "complete" || metric.type === "flush")
+                  duplexGovernor?.reset(metric.type);
+              },
             });
             const recorder = audioWorkletCaptureRef.current
               ? new AudioWorkletCapture({
@@ -446,12 +472,33 @@ function MascotApp() {
         if (listening && !wakeListener) {
           const { WakeListener } = await import("./voice/wake-listener");
           wakeListener = new WakeListener({
-            send: (pcm: Float32Array, during: "idle" | "speaking") =>
-              window.foxy.voiceWakeAudio(pcm, during),
+            send: (pcm, during, duplexMode, preempted) =>
+              window.foxy.voiceWakeAudio(
+                pcm,
+                during,
+                duplexMode,
+                preempted,
+              ),
             state: () => voiceStateRef.current,
             useAudioWorklet: () => audioWorkletCaptureRef.current,
             onEvent: (event) => {
               console.log(`[VOICE:wake] edge-event=${event.type}`);
+              if (event.type === "device-profile") {
+                duplexGovernor?.observeDevice({
+                  echoCancellation: event.echoCancellation,
+                  headset: event.headset,
+                });
+              } else if (event.type === "device-change") {
+                duplexGovernor?.observeDevice({ changed: true });
+              } else if (
+                event.type === "device-removed" ||
+                event.type === "permission-revoked"
+              ) {
+                duplexGovernor?.observeDevice({
+                  changed: true,
+                  echoCancellation: false,
+                });
+              }
               if (
                 event.type === "permission-revoked" ||
                 event.type === "device-removed" ||
@@ -461,6 +508,13 @@ function MascotApp() {
                 setWakeListening(false);
               }
             },
+            observeDuplexFrame: (frame) => {
+              if (voiceStateRef.current === "speaking")
+                duplexGovernor?.observeMicFrame(frame);
+            },
+            duplexMode: () => duplexGovernor?.modeForPlayback() ?? "command",
+            consumeAcceptedBarge: () =>
+              duplexGovernor?.consumeAcceptedBarge() ?? false,
           });
         }
         if (listening) {

@@ -36,6 +36,7 @@ import { randomUUID } from "crypto";
 import { agentConnectorService } from "./agent/connector-service";
 import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
 import { VoiceTurnTracker } from "./agent/voice/turn-context";
+import { GenerationQuarantine } from "./agent/voice/orchestration/generation-quarantine";
 import { resolveWhisperWorkerPath } from "./agent/voice/whisper/worker-path";
 import type {
   VoiceCaptureFramePayload,
@@ -786,6 +787,13 @@ app.whenReady().then(() => {
     // Monotonic turn id shared by streamed turns AND one-shot speech, so the
     // renderer queue can always tell "newer turn" from "stale chunk".
     const turnTracker = new VoiceTurnTracker();
+    const generationQuarantine = new GenerationQuarantine({
+      currentGeneration: () => turnTracker.currentGeneration(),
+      onQuarantine: ({ capturedGeneration, currentGeneration, source }) =>
+        console.warn(
+          `[VOICE:quarantine] source=${source} capturedGeneration=${capturedGeneration} currentGeneration=${currentGeneration}`,
+        ),
+    });
     const captureStreams = new Map<string, any>();
     let pendingInputTraceId: string | undefined;
     let activeVoiceContext: VoiceTurnContext | undefined;
@@ -815,6 +823,11 @@ app.whenReady().then(() => {
         `[VOICE:latency] trace=${context.traceId} session=${context.sessionId} turn=${context.turnId} generation=${context.generation} stage=${stage} elapsedMs=${Math.max(0, Math.round(elapsedMs))}`,
       );
     const stopVoiceOutput = (reason: string) => {
+      const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
+      // Mute/flush crosses IPC before provider cleanup. Generation is then
+      // invalidated synchronously so late async output cannot become audible.
+      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
+      const generation = turnTracker.interrupt();
       for (const stream of captureStreams.values()) stream.cancel();
       captureStreams.clear();
       activeProviderSttAbort?.abort(reason);
@@ -825,13 +838,10 @@ app.whenReady().then(() => {
       activeUnifiedTtsProviderId = null;
       activeUnifiedSpeechAbort?.();
       activeUnifiedSpeechAbort = null;
-      const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
       pendingInputTraceId = undefined;
-      const generation = turnTracker.interrupt();
       console.log(
         `[VOICE:latency] trace=${traceId} stage=abort reason=${reason} generation=${generation}`,
       );
-      notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, null);
     };
     const orchestrationEnabled = () =>
       settingsManager.get("voiceFeatureFlags").eventOrchestration === true;
@@ -896,6 +906,15 @@ app.whenReady().then(() => {
         generation: turnTracker.currentGeneration(),
         turnStartedAtMs: Date.now(),
       };
+    };
+    const interruptActiveVoice = (reason: string) => {
+      stopVoiceOutput(reason);
+      if (orchestrationEnabled()) {
+        void conversationManager
+          .interrupt(reason)
+          .then(() => conversationManager.cancel(reason));
+      }
+      voiceBrain.abort();
     };
     const maintenanceContext = (): VoiceTurnContext => ({
       traceId: randomUUID(),
@@ -1520,6 +1539,7 @@ app.whenReady().then(() => {
           allowWrites?: boolean,
         ) => {
           ensureVoiceConfig();
+          const generation = generationQuarantine.capture();
           console.log(
             `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${!!allowWrites}):`,
             JSON.stringify(text),
@@ -1527,6 +1547,7 @@ app.whenReady().then(() => {
           const t0 = Date.now();
           return voiceBrain.ask(text, sid, model, allowWrites).then(
             (r: { text?: string; sessionId?: string }) => {
+              generationQuarantine.assertCurrent(generation, "brain-result");
               console.log(
                 `[VOICE] brain reply in ${Math.round((Date.now() - t0) / 1000)}s:`,
                 JSON.stringify((r.text ?? "").slice(0, 100)),
@@ -1547,6 +1568,7 @@ app.whenReady().then(() => {
           onDelta: (t: string, m: number) => void,
         ) => {
           ensureVoiceConfig();
+          const generation = generationQuarantine.capture();
           const context = activeVoiceContext;
           console.log(
             `[VOICE] brain askStream (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${allowWrites}):`,
@@ -1561,6 +1583,10 @@ app.whenReady().then(() => {
               model,
               allowWrites,
               (t: string, m: number) => {
+                generationQuarantine.assertCurrent(
+                  generation,
+                  "brain-stream-delta",
+                );
                 if (!first) {
                   first = Date.now();
                   if (context)
@@ -1572,6 +1598,10 @@ app.whenReady().then(() => {
             )
             .then(
               (r: { text?: string; sessionId?: string }) => {
+                generationQuarantine.assertCurrent(
+                  generation,
+                  "brain-stream-result",
+                );
                 console.log(
                   `[VOICE] stream turn done in ${Math.round((Date.now() - t0) / 1000)}s (first delta ${first ? first - t0 : "-"}ms):`,
                   JSON.stringify((r.text ?? "").slice(0, 100)),
@@ -2102,7 +2132,13 @@ app.whenReady().then(() => {
     let wakeInFlight = false;
     ipcMain.on(
       IPC.VOICE_WAKE_AUDIO,
-      async (_e: unknown, data: unknown, duringRaw?: unknown) => {
+      async (
+        _e: unknown,
+        data: unknown,
+        duringRaw?: unknown,
+        duplexModeRaw?: unknown,
+        preemptedRaw?: unknown,
+      ) => {
         if (wakeInFlight) return;
         wakeInFlight = true;
         try {
@@ -2111,7 +2147,16 @@ app.whenReady().then(() => {
             await transcribeProviderPcm(pcm, randomUUID())
           ).trim();
           const during = duringRaw === "speaking" ? "speaking" : "idle";
-          const action = routeWakeTranscript(text, during) as {
+          const duplexMode =
+            during === "speaking" &&
+            duplexModeRaw === "full" &&
+            settingsManager.get("voiceFeatureFlags").naturalBargeIn === true
+              ? "full"
+              : duplexModeRaw === "half"
+                ? "half"
+                : "command";
+          const preempted = preemptedRaw === true && duplexMode === "full";
+          const action = routeWakeTranscript(text, during, duplexMode) as {
             kind: string;
             text?: string;
           };
@@ -2160,14 +2205,15 @@ app.whenReady().then(() => {
               }
               break;
             case "stop":
-              await voiceSession.handleUtterance("stop");
+              if (!preempted) interruptActiveVoice("wake-stop");
               break;
             case "stop-then-mic":
-              await voiceSession.handleUtterance("stop");
+              if (!preempted) interruptActiveVoice("wake-barge-in");
               notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
               break;
             case "stop-then-ask":
-              await voiceSession.handleUtterance("stop");
+              if (!preempted) interruptActiveVoice("wake-barge-in");
+              beginInputTrace();
               void voiceSession.handleUtterance(action.text!, {
                 outOfBand: true,
               });
@@ -2187,13 +2233,7 @@ app.whenReady().then(() => {
     // renderer playback immediately as the parallel safeguard.
     ipcMain.on(IPC.VOICE_ABORT, () => {
       console.log("[VOICE] abort (barge-in)");
-      if (orchestrationEnabled()) {
-        void conversationManager
-          .interrupt("barge-in")
-          .then(() => conversationManager.cancel("barge-in"));
-      }
-      voiceBrain.abort();
-      stopVoiceOutput("barge-in");
+      interruptActiveVoice("barge-in");
     });
     app.once("before-quit", () => {
       unregisterOpenAiValidator();

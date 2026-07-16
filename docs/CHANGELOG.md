@@ -1,5 +1,59 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 9: measured duplex and natural barge-in
+
+### Done
+
+- Added a duplex governor that correlates timestamped speaker render energy
+  with microphone frames and tracks residual echo probability, an ERLE proxy,
+  clipping, applied echo cancellation, headset status, and device changes. It
+  exposes conservative `half`, command-only `command`, and qualified `full`
+  modes; natural barge-in remains independently default-off.
+- Added calibration and promotion/demotion policy. Full duplex requires the
+  feature flag, AudioWorklet edge, applied AEC, and either a headset or clean
+  acoustic samples. Echo leakage, missing AEC, or a device change demotes
+  immediately and blocks rapid re-promotion.
+- Implemented duck-then-accept: probable independent near-end speech ducks the
+  bounded speaker after two frames, but arbitrary interruption is accepted
+  only after sustained speech in full mode. Command mode retains exact
+  stop/wake behavior and half mode suppresses listening during playback.
+- Bound accepted barge-in to one interruption path that flushes the renderer
+  first, advances generation synchronously, then aborts capture, STT, LLM,
+  provider TTS, and unified speech. Replacement audio continues through the
+  shared local edge without waiting for remote shutdown.
+- Added a generation quarantine around streamed deltas and completed brain/tool
+  results. Work that settles after cancellation cannot feed speech, retry via
+  the batch path, or produce a spoken error in the replacement turn. Late
+  provider audio remains rejected by existing generation checks.
+- Added device-profile propagation, speaker gain ramps, playback-time wake
+  metadata, full-mode stop-then-ask routing, and main-process revalidation of
+  the natural-barge-in flag so renderer data alone cannot enable it.
+
+### Verification
+
+- Phase 9 focused suites: 140 assertions pass across acoustic qualification,
+  double-talk, duck/accept timing, echo demotion, device changes, wake routing,
+  speaker gain, audio-edge metadata, cancellation wiring, generation
+  quarantine, and silent superseded-result handling.
+- TypeScript: main, preload, and full renderer configurations pass with
+  `--noEmit` during focused verification.
+- Voice regression suite: all 62 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- The automated acoustic corpus uses deterministic energy/correlation samples;
+  no physical speaker/microphone, Bluetooth, or headset matrix was available.
+  The reported ERLE value is intentionally an envelope-energy proxy, not a
+  calibrated laboratory echo measurement. Hardware qualification remains a
+  rollout gate.
+- Full duplex is not globally enabled. It requires both the default-off flag
+  and per-session acoustic qualification, while command mode remains the safe
+  default and half mode is forced when applied AEC cannot be confirmed.
+- Provider abort timing is bounded by immediate local mute and generation
+  rejection rather than assuming remote cancellation is fast. Phase 11 adds
+  cohort telemetry and automatic rollback before broader enablement.
+
 ## 2026-07-16 — Voice Agent Phase 8: opt-in cloud TTS
 
 ### Done

@@ -36,11 +36,17 @@ function containsStopWord(text: string): boolean {
 export function routeWakeTranscript(
   text: string,
   during: "idle" | "speaking",
+  duplexMode: "full" | "command" | "half" = "command",
 ): WakeAction {
   const remainder = wakeRemainder(text);
   if (during === "speaking") {
     if (matchStop(text) || containsStopWord(text)) return { kind: "stop" };
-    if (remainder === null) return { kind: "ignore" };
+    if (remainder === null) {
+      const natural = text.trim();
+      return duplexMode === "full" && natural
+        ? { kind: "stop-then-ask", text: natural }
+        : { kind: "ignore" };
+    }
     return remainder
       ? { kind: "stop-then-ask", text: remainder }
       : { kind: "stop-then-mic" };
