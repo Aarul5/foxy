@@ -87,6 +87,12 @@ export interface VoiceSttEndpointHint {
   revision: boolean;
 }
 
+export interface VoiceRemoteAudioState {
+  active: boolean;
+  providerId?: string;
+  traceId?: string;
+}
+
 export type AuthoritativeVoiceState =
   | "idle"
   | "listening"

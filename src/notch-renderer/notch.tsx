@@ -7,6 +7,7 @@ import type { Tts, VoiceController, VoiceState } from "./voice";
 import type {
   VoiceStateSnapshot,
   VoiceSttEndpointHint,
+  VoiceRemoteAudioState,
 } from "../shared/voice-orchestration";
 
 declare global {
@@ -150,6 +151,7 @@ function MascotApp() {
   // Push-to-talk voice indicator state (idle hides the badge).
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [wakeListening, setWakeListening] = useState(false);
+  const [remoteAudioActive, setRemoteAudioActive] = useState(false);
   const voiceStateRef = useRef<VoiceState>("idle");
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
@@ -422,6 +424,9 @@ function MascotApp() {
           hint.traceId,
         ),
     );
+    const unsubVRemoteAudio = window.foxy.onVoiceRemoteAudioState(
+      (state: VoiceRemoteAudioState) => setRemoteAudioActive(state.active),
+    );
     void window.foxy
       .voiceStateGet()
       .then((snapshot: VoiceStateSnapshot | null) =>
@@ -490,6 +495,7 @@ function MascotApp() {
       unsubVPlay();
       unsubVState();
       unsubVSttHint();
+      unsubVRemoteAudio();
       unsubWake();
       wakeListener?.stop();
       voiceTts?.cancel();
@@ -894,6 +900,16 @@ function MascotApp() {
       {/* Voice indicator — only while a push-to-talk turn is active */}
       {voiceState !== "idle" && (
         <div className="voice-indicator">{voiceState}</div>
+      )}
+
+      {remoteAudioActive && (
+        <div
+          className="remote-audio-indicator"
+          title="Microphone audio is being transcribed by your selected cloud provider"
+          aria-label="Cloud transcription active"
+        >
+          cloud mic
+        </div>
       )}
 
       {/* Wake-word armed badge — idle only, hidden while a turn is live */}

@@ -1,5 +1,55 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 7: opt-in cloud STT
+
+### Done
+
+- Selected OpenAI Realtime as the first cloud STT implementation and recorded
+  the decision in the orchestration source of truth. The adapter uses an
+  authenticated main-process WebSocket, `gpt-realtime-whisper`, 24 kHz mono
+  PCM, manual endpoint commit, bounded input/backpressure, and normalized
+  partial/stable/revision/final output.
+- Required the independent `cloudStt` flag, explicit microphone-audio consent,
+  a selected OpenAI STT profile, and successful credential validation before
+  any socket can be created. The feature remains default-off and local
+  preference always wins.
+- Started cloud upload only from the first accepted push-to-talk frame. Wake
+  candidate transcription remains local before wake acceptance; no ambient
+  buffer, transcript, provider response body, or authorization value is logged.
+- Added an active cloud-microphone indicator, immediate transport cancellation
+  on barge-in or policy revocation, late-output rejection, typed
+  auth/rate/quota/network/protocol failures, and exact-once bounded local batch
+  replay only when local fallback policy permits it.
+- Added encrypted-profile credential validation through the selected HTTPS
+  gateway origin, public cloud capability reporting, and metadata-only usage
+  telemetry. Added an internal-only, explicit-consent shadow evaluator whose
+  primary result remains authoritative and whose output is numeric only.
+
+### Verification
+
+- Phase 7 focused suites: 50 assertions pass across adapter protocol,
+  resampling, consent denial/no-network proof, validated-profile gating,
+  malformed response, rate limiting, cancellation, credential validation,
+  wiring/privacy, and shadow comparison.
+- TypeScript: main, preload, and full renderer configurations pass with
+  `--noEmit`.
+- Voice regression suite: all 54 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- A live OpenAI call is intentionally excluded from default offline CI and was
+  not run because no user credential is read from environment variables. The
+  fake transport contract covers deterministic protocol behavior; account
+  region, retention terms, live quota/pricing, language quality, and physical
+  microphone latency remain rollout gates for an explicitly configured cohort.
+- `npm install` reported pre-existing/transitive audit findings (2 low, 3
+  moderate, 14 high, 2 critical). No broad dependency upgrade or automatic
+  audit fix was performed because that could introduce unrelated breaking
+  changes; dependency remediation remains separate security work.
+- Cloud TTS is still disabled and unimplemented in this phase. Phase 8 adds it
+  independently so STT consent can never imply assistant-text transmission.
+
 ## 2026-07-16 — Voice Agent Phase 6: unified TTS and speaker pipeline
 
 ### Done

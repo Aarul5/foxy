@@ -16,4 +16,6 @@ export * from "./audio/live-frame-stream";
 export * from "./audio/streaming-stt-fallback";
 export * from "./providers/stt/local-whisper-streaming";
 export * from "./providers/stt/transcript-stability";
+export * from "./providers/stt/cloud/openai-realtime-stt";
+export * from "./providers/stt/shadow-stt-evaluator";
 export * from "./whisper/framed-worker";

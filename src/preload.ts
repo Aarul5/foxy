@@ -8,6 +8,7 @@ import type {
   VoicePlaybackEventPayload,
   VoiceStateSnapshot,
   VoiceSttEndpointHint,
+  VoiceRemoteAudioState,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -178,6 +179,12 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.VOICE_STT_ENDPOINT_HINT, handler);
     return () =>
       ipcRenderer.removeListener(IPC.VOICE_STT_ENDPOINT_HINT, handler);
+  },
+  onVoiceRemoteAudioState: (fn: (state: VoiceRemoteAudioState) => void) => {
+    const handler = (_e: unknown, state: VoiceRemoteAudioState) => fn(state);
+    ipcRenderer.on(IPC.VOICE_REMOTE_AUDIO_STATE, handler);
+    return () =>
+      ipcRenderer.removeListener(IPC.VOICE_REMOTE_AUDIO_STATE, handler);
   },
   voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
   voicePlaybackEvent: (event: VoicePlaybackEventPayload) =>

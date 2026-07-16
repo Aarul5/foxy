@@ -420,9 +420,12 @@ app.whenReady().then(() => {
       LocalWhisperBatchAdapter,
       LocalWhisperStreamingAdapter,
       ManagedVoiceSession,
+      OpenAiRealtimeSttAdapter,
+      OPENAI_REALTIME_STT_PROVIDER_ID,
       resolveStreamingSttWithBatchFallback,
       readWavMetadata,
       startUnifiedSpeechTurn,
+      validateOpenAiRealtimeCredential,
       VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
@@ -626,6 +629,47 @@ app.whenReady().then(() => {
           `[VOICE:provider] id=${event.providerId} operation=stt outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
         ),
     });
+    const { getVoiceProviderService } = require("./agent/voice/voice-provider-runtime");
+    const voiceProviderService = getVoiceProviderService();
+    const resolveOpenAiProfile = () => {
+      const profileId = settingsManager.get("voiceProviders").cloudSttProfileId;
+      if (!profileId) return null;
+      const profile = voiceProviderService
+        .listProfiles()
+        .find(
+          (candidate: { profileId: string; providerId: string; kinds: string[] }) =>
+            candidate.profileId === profileId &&
+            candidate.providerId === "openai" &&
+            candidate.kinds.includes("stt"),
+        );
+      if (!profile) return null;
+      return {
+        profileId,
+        apiKey: voiceProviderService.resolveCredential(profileId),
+        validationStatus: profile.validationStatus,
+        endpoint: profile.endpoint,
+      };
+    };
+    const openAiRealtimeSttProvider = new OpenAiRealtimeSttAdapter({
+      resolveProfile: resolveOpenAiProfile,
+      hasMicrophoneConsent: () =>
+        settingsManager.get("voiceFeatureFlags").cloudStt === true &&
+        settingsManager.get("voiceProviders").allowCloudMicrophoneAudio === true,
+      onTelemetry: (event: {
+        providerId: string;
+        outcome: string;
+        elapsedMs: number;
+        firstOutputMs?: number;
+        usage?: { audioInputMs?: number; bytesSent?: number; bytesReceived?: number };
+      }) =>
+        console.log(
+          `[VOICE:provider] id=${event.providerId} operation=stt locality=cloud outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"} audioMs=${event.usage?.audioInputMs ?? 0} bytesSent=${event.usage?.bytesSent ?? 0} bytesReceived=${event.usage?.bytesReceived ?? 0}`,
+        ),
+    });
+    const unregisterOpenAiValidator = voiceProviderService.registerValidator(
+      "openai",
+      validateOpenAiRealtimeCredential,
+    );
     const localKokoroProvider = new LocalKokoroAdapter(
       {
         synthesizeLocal,
@@ -666,6 +710,7 @@ app.whenReady().then(() => {
     );
     providerRegistry.register(localWhisperProvider);
     providerRegistry.register(localStreamingWhisperProvider);
+    providerRegistry.register(openAiRealtimeSttProvider);
     providerRegistry.register(localKokoroProvider);
 
     // Per-turn model tier: cheap lookups → haiku, synthesis/cross-checking → sonnet.
@@ -700,6 +745,7 @@ app.whenReady().then(() => {
     let pendingInputTraceId: string | undefined;
     let activeVoiceContext: VoiceTurnContext | undefined;
     let activeProviderSttAbort: AbortController | null = null;
+    let activeProviderSttId: string | null = null;
     let activeProviderTtsAbort: AbortController | null = null;
     let activeUnifiedSpeechAbort: (() => void) | null = null;
     const beginInputTrace = (traceId: string = randomUUID()) => {
@@ -727,6 +773,7 @@ app.whenReady().then(() => {
       captureStreams.clear();
       activeProviderSttAbort?.abort(reason);
       activeProviderSttAbort = null;
+      activeProviderSttId = null;
       activeProviderTtsAbort?.abort(reason);
       activeProviderTtsAbort = null;
       activeUnifiedSpeechAbort?.();
@@ -745,6 +792,24 @@ app.whenReady().then(() => {
       const flags = settingsManager.get("voiceFeatureFlags");
       return flags.audioWorkletCapture === true && flags.streamingStt === true;
     };
+    const cloudSttEligible = () => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const providers = settingsManager.get("voiceProviders");
+      return (
+        flags.audioWorkletCapture === true &&
+        flags.cloudStt === true &&
+        providers.sttPreference !== "local" &&
+        providers.allowCloudMicrophoneAudio === true &&
+        !!providers.cloudSttProfileId &&
+        resolveOpenAiProfile()?.validationStatus === "valid"
+      );
+    };
+    const selectedRealtimeSttProviderId = (): string | null =>
+      cloudSttEligible()
+        ? OPENAI_REALTIME_STT_PROVIDER_ID
+        : streamingSttEnabled()
+          ? streamingWhisperProviderId
+          : null;
     const unifiedSpeakerEnabled = () =>
       settingsManager.get("voiceFeatureFlags").unifiedSpeaker === true;
     const conversationManager = new ConversationManager({
@@ -838,6 +903,7 @@ app.whenReady().then(() => {
       activeProviderSttAbort?.abort("superseded");
       const controller = new AbortController();
       activeProviderSttAbort = controller;
+      activeProviderSttId = selectedProviders().localSttId;
       const context = providerContext(traceId);
       const bytes = new Uint8Array(
         pcm.buffer,
@@ -872,6 +938,7 @@ app.whenReady().then(() => {
       } finally {
         if (activeProviderSttAbort === controller)
           activeProviderSttAbort = null;
+        if (activeProviderSttAbort === null) activeProviderSttId = null;
       }
     };
     const streamingWhisperProviderId =
@@ -880,15 +947,25 @@ app.whenReady().then(() => {
       traceId: string,
       frames: InstanceType<typeof LiveVoiceFrameStream>,
       controller: AbortController,
+      providerId: string,
     ): Promise<string> => {
       activeProviderSttAbort?.abort("superseded");
       activeProviderSttAbort = controller;
+      activeProviderSttId = providerId;
       const context = providerContext(traceId);
       let finalTranscript: string | undefined;
       let firstPartialAtMs = 0;
+      const remote = providerId === OPENAI_REALTIME_STT_PROVIDER_ID;
+      if (remote) {
+        notchWindow.safeSend(IPC.VOICE_REMOTE_AUDIO_STATE, {
+          active: true,
+          providerId,
+          traceId,
+        });
+      }
       try {
         for await (const event of providerRegistry.startStt(
-          streamingWhisperProviderId,
+          providerId,
           {
             context,
             language: selectedProviders().preferredLanguage,
@@ -926,8 +1003,16 @@ app.whenReady().then(() => {
           throw new Error("streaming Whisper completed without final");
         return finalTranscript;
       } finally {
+        if (remote) {
+          notchWindow.safeSend(IPC.VOICE_REMOTE_AUDIO_STATE, {
+            active: false,
+            providerId,
+            traceId,
+          });
+        }
         if (activeProviderSttAbort === controller)
           activeProviderSttAbort = null;
+        if (activeProviderSttAbort === null) activeProviderSttId = null;
       }
     };
     const startupHealthContext = maintenanceContext();
@@ -944,6 +1029,11 @@ app.whenReady().then(() => {
       ),
       providerRegistry.checkHealth(
         streamingWhisperProviderId,
+        startupHealthContext,
+        new AbortController().signal,
+      ),
+      providerRegistry.checkHealth(
+        OPENAI_REALTIME_STT_PROVIDER_ID,
         startupHealthContext,
         new AbortController().signal,
       ),
@@ -1383,10 +1473,11 @@ app.whenReady().then(() => {
       if (enabled) {
         const providers = selectedProviders();
         const useRegistry = orchestrationEnabled();
-        const useStreamingStt = streamingSttEnabled();
+        const realtimeSttId = selectedRealtimeSttProviderId();
+        const useStreamingStt = realtimeSttId !== null;
         const useUnifiedTts = unifiedSpeakerEnabled();
         const mode = `${useRegistry ? "registry" : "legacy"}:${
-          useStreamingStt ? streamingWhisperProviderId : providers.localSttId
+          useStreamingStt ? realtimeSttId : providers.localSttId
         }:${useUnifiedTts ? "unified" : "legacy-speaker"}:${providers.localTtsId}`;
         if (mode === warmedVoiceMode) return;
         warmedVoiceMode = mode;
@@ -1396,9 +1487,7 @@ app.whenReady().then(() => {
         if (useRegistry || useStreamingStt) {
           warmups.push(
             providerRegistry.warmup(
-              useStreamingStt
-                ? streamingWhisperProviderId
-                : providers.localSttId,
+              useStreamingStt ? realtimeSttId! : providers.localSttId,
             ),
           );
         } else {
@@ -1423,6 +1512,12 @@ app.whenReady().then(() => {
     settingsManager.onChange(() => {
       if (!orchestrationEnabled()) {
         void conversationManager.cancel("orchestration-flag-disabled");
+      }
+      if (
+        activeProviderSttId === OPENAI_REALTIME_STT_PROVIDER_ID &&
+        !cloudSttEligible()
+      ) {
+        activeProviderSttAbort?.abort("cloud-stt-policy-revoked");
       }
     });
     // Voice change → re-synthesize the ack phrases in the new voice.
@@ -1666,7 +1761,8 @@ app.whenReady().then(() => {
             return;
           }
           const accumulator = new CaptureFrameAccumulator(frame.traceId);
-          const liveFrames = streamingSttEnabled()
+          const realtimeProviderId = selectedRealtimeSttProviderId();
+          const liveFrames = realtimeProviderId
             ? new LiveVoiceFrameStream({ maxFrames: 100, maxBytes: 131_072 })
             : null;
           const controller = liveFrames ? new AbortController() : null;
@@ -1676,6 +1772,7 @@ app.whenReady().then(() => {
                   frame.traceId,
                   liveFrames,
                   controller,
+                  realtimeProviderId!,
                 )
               : null;
           // The endpoint handler awaits this promise. Attach a rejection
@@ -1685,6 +1782,7 @@ app.whenReady().then(() => {
             accumulator,
             liveFrames,
             controller,
+            providerId: realtimeProviderId,
             streamingResult,
             streamingUnavailable: false,
             ended: false,
@@ -1793,6 +1891,12 @@ app.whenReady().then(() => {
             streaming: stream.streamingResult,
             batchFallback: async (streamingError: unknown) => {
               if (stream.cancelled) throw streamingError;
+              if (
+                stream.providerId === OPENAI_REALTIME_STT_PROVIDER_ID &&
+                !selectedProviders().allowAutomaticLocalFallback
+              ) {
+                throw streamingError;
+              }
               console.warn(
                 `[VOICE:stt] trace=${end.traceId} streaming failed category=${
                   (streamingError as { category?: string })?.category ?? "provider"
@@ -1949,6 +2053,7 @@ app.whenReady().then(() => {
       stopVoiceOutput("barge-in");
     });
     app.once("before-quit", () => {
+      unregisterOpenAiValidator();
       providerRegistry.dispose();
       conversationManager.dispose();
     });

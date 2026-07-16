@@ -525,7 +525,8 @@ Add one approved cloud streaming STT provider without weakening local defaults o
 
 ### Preconditions
 
-- Provider selected through an explicit architecture decision.
+- OpenAI Realtime (`gpt-realtime-whisper`) selected through the architecture
+  decision in §6.12 of the orchestration design.
 - Data retention, account terms, regions, pricing/quota, streaming protocol, cancellation, and supported languages reviewed.
 - Credential profile and cloud-microphone consent UI approved.
 

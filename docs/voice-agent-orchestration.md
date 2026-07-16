@@ -363,6 +363,22 @@ Dashboards compare local and cloud providers by warm/cold latency, accuracy prox
 
 Alert on credential exposure, cloud use without matching consent, repeated output after cancellation, cross-provider transcript disagreement above threshold during shadow tests, fallback loops, circuit flapping, quota exhaustion, and material provider cost/latency regression.
 
+### 6.12 Approved first cloud provider decision
+
+The first cloud speech provider is OpenAI, selected for the ChatGPT-like voice
+target and implemented behind the provider-neutral contracts above. Cloud STT
+uses the Realtime transcription WebSocket with `gpt-realtime-whisper`, 24 kHz
+mono PCM input, Foxy-owned endpoint commit, and delta/completed normalization.
+The adapter follows the current [Realtime transcription guide](https://developers.openai.com/api/docs/guides/realtime-transcription).
+
+This is an implementation choice, not a new default: local Whisper remains the
+default, the `cloudStt` flag is off, a validated encrypted credential profile
+and microphone-audio consent are both mandatory, and wake audio remains local
+until wake acceptance. Rate-limit, authentication, quota, disconnect, malformed
+protocol, bounded replay, and cancellation behavior stay provider-neutral.
+Deployment region/account retention and live pricing are operator/account
+properties that must be reviewed before enabling a production cohort.
+
 ## 7. End-to-end flow
 
 ### 7.1 Microphone and capture
@@ -1025,7 +1041,8 @@ Migration mapping:
 5. Supported minimum CPU/RAM and whether neural VAD, STT, and Kokoro may run concurrently on that floor.
 6. Whether multilingual input is in the first production scope or follows English `base.en` stabilization.
 7. Retention defaults for finalized transcripts and compacted conversation summaries.
-8. First cloud STT provider, region, retention, pricing, and cancellation guarantees.
+8. Cloud STT provider is resolved to OpenAI Realtime; deployment region,
+   account retention/terms, and current pricing/quota remain rollout inputs.
 9. First cloud TTS provider, voice rights, retention, pricing, and streaming format.
 
 These decisions do not block Phases 0–1 because the provider and policy seams are explicit.

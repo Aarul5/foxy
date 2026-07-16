@@ -45,7 +45,7 @@ export interface VoiceProfileTestResult {
   error?: string;
 }
 
-const LOCAL_CAPABILITIES: VoiceProviderCapabilities[] = [
+const INSTALLED_CAPABILITIES: VoiceProviderCapabilities[] = [
   {
     id: LOCAL_WHISPER_BATCH_PROVIDER_ID,
     kind: "stt",
@@ -70,6 +70,19 @@ const LOCAL_CAPABILITIES: VoiceProviderCapabilities[] = [
     encodings: ["wav"],
     supportsResume: false,
   },
+  {
+    id: "openai-realtime-stt",
+    kind: "stt",
+    locality: "cloud",
+    streaming: true,
+    cancellable: true,
+    languages: ["en", "en-US", "multilingual"],
+    sampleRates: [16_000],
+    encodings: ["pcm_f32le"],
+    partialTranscripts: true,
+    wordTimestamps: false,
+    supportsResume: false,
+  },
 ];
 
 export class VoiceProviderService {
@@ -89,13 +102,16 @@ export class VoiceProviderService {
       settings,
       profiles,
       encryptionAvailable: this.credentialStore.isEncryptionAvailable(),
-      capabilities: LOCAL_CAPABILITIES.map((capability) => ({ ...capability })),
-      health: LOCAL_CAPABILITIES.map((capability) => ({
+      capabilities: INSTALLED_CAPABILITIES.map((capability) => ({ ...capability })),
+      health: INSTALLED_CAPABILITIES.map((capability) => ({
         providerId: capability.id,
         kind: capability.kind,
         state: "degraded" as const,
         checkedAtMs: this.now(),
-        reason: "legacy runtime; provider adapter health arrives in Phase 3",
+        reason:
+          capability.locality === "cloud"
+            ? "runtime health is available after selecting and validating a profile"
+            : "runtime health is reported by the local provider registry",
       })),
       active: this.activeStatus(settings, profiles),
     };
