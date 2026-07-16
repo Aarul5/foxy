@@ -49,8 +49,8 @@ export class CaptureFrameAccumulator {
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{7,127}$/.test(traceId)) {
       throw new CaptureFrameError("invalid-frame", "capture trace ID is invalid");
     }
-    this.maxFrames = Math.max(1, options.maxFrames ?? 750);
-    this.maxBytes = Math.max(1280, options.maxBytes ?? 1_048_576);
+    this.maxFrames = Math.max(1, options.maxFrames ?? 3_000);
+    this.maxBytes = Math.max(1280, options.maxBytes ?? 4_194_304);
   }
 
   push(frame: VoiceCaptureFramePayload): boolean {

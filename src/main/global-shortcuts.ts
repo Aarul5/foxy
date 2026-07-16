@@ -75,7 +75,7 @@ function applyVoiceShortcut(): void {
   if (enabled && accelerator && !voiceShortcutRegistered) {
     try {
       globalShortcut.register(accelerator, () =>
-        notchWindow.safeSend(IPC.VOICE_TOGGLE, null),
+        notchWindow.safeSend(IPC.VOICE_TOGGLE, { trigger: "manual" }),
       );
       voiceShortcutRegistered = true;
       currentVoiceAccelerator = accelerator;

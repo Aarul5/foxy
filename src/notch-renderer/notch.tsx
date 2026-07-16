@@ -9,6 +9,7 @@ import type {
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
   VoiceStopSpeakingPayload,
+  VoiceTogglePayload,
 } from "../shared/voice-orchestration";
 
 declare global {
@@ -287,8 +288,10 @@ function MascotApp() {
           ({
             AdaptiveEndpointDetector,
             AudioWorkletCapture,
+            DEFAULT_ADAPTIVE_ENDPOINT,
             DuplexGovernor,
             EndpointDetector,
+            ManualEndpointDetector,
             Recorder,
             Tts,
             VoiceController,
@@ -344,10 +347,15 @@ function MascotApp() {
               : new Recorder();
             voiceController = new VoiceController({
               recorder,
-              createEndpoint: () =>
-                audioWorkletCaptureRef.current
-                  ? new AdaptiveEndpointDetector()
-                  : new EndpointDetector(),
+              createEndpoint: (trigger) =>
+                trigger === "manual"
+                  ? new ManualEndpointDetector()
+                  : audioWorkletCaptureRef.current
+                    ? new AdaptiveEndpointDetector({
+                        ...DEFAULT_ADAPTIVE_ENDPOINT,
+                        mode: "wake",
+                      })
+                    : new EndpointDetector(),
               tts: {
                 speak: (t: string) =>
                   voiceTts!.speak(t, () => voiceController?.onSpeakDone()),
@@ -384,8 +392,8 @@ function MascotApp() {
       }
       return voiceLoading;
     };
-    const unsubVToggle = window.foxy.onVoiceToggle(() => {
-      void ensureVoice().then((c) => c.toggle());
+    const unsubVToggle = window.foxy.onVoiceToggle((payload: VoiceTogglePayload) => {
+      void ensureVoice().then((c) => c.toggle(payload.trigger ?? "manual"));
     });
     const unsubVSpeak = window.foxy.onVoiceSpeak(
       (d: { text: string; outOfBand?: boolean }) => {

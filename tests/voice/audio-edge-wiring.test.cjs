@@ -10,7 +10,7 @@ ok(flags.includes("audioWorkletCapture: false"), "AudioWorklet capture remains d
 ok(notch.includes("s?.voiceFeatureFlags?.audioWorkletCapture === true"), "renderer reads the independent capture flag");
 ok(notch.includes("? new AudioWorkletCapture({"), "feature-on foreground capture uses the bounded worklet facade");
 ok(notch.includes(": new Recorder()"), "feature-off foreground capture retains the legacy recorder");
-ok(notch.includes("? new AdaptiveEndpointDetector()"), "feature-on capture uses adaptive endpointing");
+ok(notch.includes("? new AdaptiveEndpointDetector({"), "feature-on capture uses adaptive endpointing");
 ok(notch.includes(": new EndpointDetector()"), "feature-off capture retains the fixed endpoint kill switch");
 ok(notch.includes("useAudioWorklet: () => audioWorkletCaptureRef.current"), "wake receives the same capture flag");
 ok(wake.includes("sharedMicrophoneAudioEdge"), "wake can subscribe to the shared microphone edge");

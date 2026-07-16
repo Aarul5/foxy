@@ -1,5 +1,38 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 2: user-owned turns
+
+### Done
+
+- Split capture intent into `manual` and `hands-free` triggers across the
+  shortcut, wake router, IPC contract, preload, renderer, and controller.
+- Made `Ctrl+Shift+V` true push-to-talk: silence never submits the turn; the
+  second hotkey owns submission. A 60-second hard safety bound and 15-second
+  no-speech cancellation prevent abandoned capture from running forever.
+- Replaced the 900 ms/15-second fallback limits with a 3.2-second pause margin,
+  15-second dead-air cancellation, and 60-second maximum turn.
+- Added adaptive hands-free margins for missing semantic hints, incomplete
+  phrases, unstable partial transcripts, and wake-initiated capture. Incremental
+  VAD hints no longer erase the conservative no-semantic pause margin.
+- Expanded renderer, main, local streaming worker, and cloud STT frame bounds
+  from 15 seconds to 60 seconds so policy and transport enforce the same limit.
+
+### Verification
+
+- Endpoint, adaptive endpoint, controller, capture wiring, and streaming wiring
+  harnesses cover long speech, 3–4 second pauses, dead air, manual submission,
+  hint preservation, and the 60-second safety cap.
+- Voice regression suite: all 74 harnesses pass.
+- Main, preload, and notch production builds pass.
+
+### Not done, and why
+
+- The VAD probability supplied to the adaptive policy is still the existing
+  optional hook, not a production classifier. Stage 3 wires and validates a
+  local classifier and hardens streaming-STT readiness separately.
+- Live microphone timing remains a manual smoke because the automated test
+  workspace has no interactive audio-device session.
+
 ## 2026-07-16 — Conversation remediation Stage 1: behavioral audit
 
 ### Done

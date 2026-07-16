@@ -19,9 +19,18 @@ export interface EndpointConfig {
 export const DEFAULT_ENDPOINT: EndpointConfig = {
   speechRms: 0.015,
   minSpeechMs: 600,
-  silenceMs: 900,
-  maxTurnMs: 15000,
-  noSpeechCancelMs: 5000,
+  silenceMs: 3_200,
+  maxTurnMs: 60_000,
+  noSpeechCancelMs: 15_000,
+};
+
+export const MANUAL_ENDPOINT: EndpointConfig = {
+  ...DEFAULT_ENDPOINT,
+  // A push-to-talk turn belongs to the user until the second hotkey. These are
+  // safety bounds only; silence never submits a manual turn.
+  silenceMs: Number.POSITIVE_INFINITY,
+  maxTurnMs: 60_000,
+  noSpeechCancelMs: 15_000,
 };
 
 export type EndpointVerdict = "continue" | "send" | "cancel";
@@ -60,6 +69,12 @@ export class EndpointDetector {
   }
 }
 
+export class ManualEndpointDetector extends EndpointDetector {
+  constructor(config: EndpointConfig = MANUAL_ENDPOINT) {
+    super(config);
+  }
+}
+
 export interface AdaptiveEndpointHints {
   neuralSpeechProbability?: number;
   sttStability?: number;
@@ -75,19 +90,23 @@ export interface AdaptiveEndpointConfig extends EndpointConfig {
   unstableMarginMs: number;
   incompletePhraseMarginMs: number;
   wakeMarginMs: number;
+  noSemanticMarginMs: number;
   mode: "foreground" | "wake";
 }
 
 export const DEFAULT_ADAPTIVE_ENDPOINT: AdaptiveEndpointConfig = {
   ...DEFAULT_ENDPOINT,
+  silenceMs: 1_200,
+  maxTurnMs: 60_000,
   initialNoiseFloor: 0.003,
   noiseFloorAlpha: 0.96,
   noiseMultiplier: 3,
   neuralSpeechThreshold: 0.65,
   neuralSilenceThreshold: 0.35,
-  unstableMarginMs: 200,
-  incompletePhraseMarginMs: 350,
-  wakeMarginMs: 150,
+  unstableMarginMs: 600,
+  incompletePhraseMarginMs: 2_200,
+  wakeMarginMs: 300,
+  noSemanticMarginMs: 2_000,
   mode: "foreground",
 };
 
@@ -111,10 +130,15 @@ export class AdaptiveEndpointDetector implements EndpointPolicy {
   updateHints(hints: AdaptiveEndpointHints): void {
     this.hints = {
       neuralSpeechProbability: boundedProbability(
-        hints.neuralSpeechProbability,
+        hints.neuralSpeechProbability ?? this.hints.neuralSpeechProbability,
       ),
-      sttStability: boundedProbability(hints.sttStability),
-      incompletePhrase: hints.incompletePhrase === true,
+      sttStability: boundedProbability(
+        hints.sttStability ?? this.hints.sttStability,
+      ),
+      incompletePhrase:
+        typeof hints.incompletePhrase === "boolean"
+          ? hints.incompletePhrase
+          : this.hints.incompletePhrase,
     };
   }
 
@@ -148,6 +172,12 @@ export class AdaptiveEndpointDetector implements EndpointPolicy {
       return "cancel";
     if (this.totalMs >= this.cfg.maxTurnMs) return "send";
     let requiredSilenceMs = this.cfg.silenceMs;
+    if (
+      this.hints.sttStability === undefined &&
+      this.hints.incompletePhrase === undefined
+    ) {
+      requiredSilenceMs += this.cfg.noSemanticMarginMs;
+    }
     if (
       this.hints.sttStability !== undefined &&
       this.hints.sttStability < 0.8

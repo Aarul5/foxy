@@ -1,5 +1,6 @@
 import {
   EndpointDetector,
+  ManualEndpointDetector,
   type AdaptiveEndpointHints,
   type EndpointPolicy,
 } from "./endpoint";
@@ -7,6 +8,7 @@ import type { VoiceCapturePayload } from "../../shared/voice-orchestration";
 import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration";
 import type { VoiceStopSpeakingPayload } from "../../shared/voice-orchestration";
 import type { VoiceBehaviorEventPayload } from "../../shared/voice-orchestration";
+import type { VoiceCaptureTrigger } from "../../shared/voice-orchestration";
 import type {
   VoiceCaptureAudioFrame,
   VoiceCaptureFramePayload,
@@ -70,7 +72,7 @@ export interface VoiceControllerDeps {
   setState: (state: VoiceState) => void;
   reportPlayback?: (event: VoicePlaybackEventPayload) => void;
   reportBehavior?: (event: VoiceBehaviorEventPayload) => void;
-  createEndpoint?: () => EndpointPolicy;
+  createEndpoint?: (trigger: VoiceCaptureTrigger) => EndpointPolicy;
 }
 
 /** Renderer push-to-talk state machine: tap to record, tap to send. The audio
@@ -114,7 +116,7 @@ export class VoiceController {
   }
 
   /** Tap: idle → record; recording → stop + send; otherwise → cancel. */
-  toggle(): void {
+  toggle(trigger: VoiceCaptureTrigger = "manual"): void {
     if (this.state === "idle") {
       this.captureStartedAtMs = Date.now();
       this.endpointAtMs = 0;
@@ -123,10 +125,11 @@ export class VoiceController {
       log(
         `latency trace=${this.captureTraceId} stage=capture-start elapsedMs=0`,
       );
-      this.behavior("capture.started", { trigger: "toggle" });
+      this.behavior("capture.started", { trigger });
       this.set("recording");
       const endpoint: EndpointPolicy =
-        this.deps.createEndpoint?.() ?? new EndpointDetector();
+        this.deps.createEndpoint?.(trigger) ??
+        (trigger === "manual" ? new ManualEndpointDetector() : new EndpointDetector());
       this.activeEndpoint = endpoint;
       void this.deps.recorder
         .start((rms, frameMs, hints, frame) => {
@@ -275,7 +278,7 @@ export class VoiceController {
       this.recordAfterTurn = false;
       log("wake ack done → recording");
       this.set("idle");
-      this.toggle();
+      this.toggle("hands-free");
       return;
     }
     this.set("idle");

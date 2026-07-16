@@ -11,6 +11,7 @@ import type {
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
   VoiceBehaviorEventPayload,
+  VoiceTogglePayload,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -211,8 +212,9 @@ contextBridge.exposeInMainWorld("foxy", {
     ipcRenderer.on(IPC.VOICE_STOP_SPEAKING, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_STOP_SPEAKING, handler);
   },
-  onVoiceToggle: (fn: () => void) => {
-    const handler = () => fn();
+  onVoiceToggle: (fn: (payload: VoiceTogglePayload) => void) => {
+    const handler = (_event: unknown, payload?: VoiceTogglePayload) =>
+      fn(payload ?? {});
     ipcRenderer.on(IPC.VOICE_TOGGLE, handler);
     return () => ipcRenderer.removeListener(IPC.VOICE_TOGGLE, handler);
   },

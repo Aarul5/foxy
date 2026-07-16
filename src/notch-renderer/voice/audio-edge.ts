@@ -61,10 +61,10 @@ export class BoundedAudioFrameBuffer {
   private readonly maxBytes: number;
 
   constructor(options: BoundedAudioFrameBufferOptions = {}) {
-    this.maxFrames = Math.max(1, options.maxFrames ?? 750);
+    this.maxFrames = Math.max(1, options.maxFrames ?? 3_000);
     this.maxBytes = Math.max(
       CAPTURE_FRAME_SAMPLES * Float32Array.BYTES_PER_ELEMENT,
-      options.maxBytes ?? 1_048_576,
+      options.maxBytes ?? 4_194_304,
     );
   }
 

@@ -154,6 +154,12 @@ export interface VoiceStopSpeakingPayload {
   reason?: string;
 }
 
+export type VoiceCaptureTrigger = "manual" | "hands-free";
+
+export interface VoiceTogglePayload {
+  trigger?: VoiceCaptureTrigger;
+}
+
 export type VoiceBehaviorAttribute = string | number | boolean;
 
 /** Content-free renderer/main behavior event persisted by the voice audit. */

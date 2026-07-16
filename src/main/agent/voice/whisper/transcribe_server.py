@@ -25,7 +25,7 @@ sys.stderr.reconfigure(encoding="utf-8")
 
 MAX_LINE_BYTES = 4096
 FRAME_SAMPLES = 320
-MAX_FRAMES = 750
+MAX_FRAMES = 3000
 PARTIAL_INTERVAL_FRAMES = 25
 
 

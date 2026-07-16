@@ -5,7 +5,12 @@ export {
   SharedMicrophoneAudioEdge,
   sharedMicrophoneAudioEdge,
 } from "./audio-edge";
-export { AdaptiveEndpointDetector, EndpointDetector } from "./endpoint";
+export {
+  AdaptiveEndpointDetector,
+  DEFAULT_ADAPTIVE_ENDPOINT,
+  EndpointDetector,
+  ManualEndpointDetector,
+} from "./endpoint";
 export { Tts } from "./tts";
 export { BoundedWebAudioSpeaker } from "./bounded-speaker";
 export { DuplexGovernor } from "./duplex-governor";

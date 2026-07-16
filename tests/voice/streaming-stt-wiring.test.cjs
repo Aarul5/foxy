@@ -55,7 +55,7 @@ ok(
   "primary framed worker consumes in-memory PCM and never writes it to disk",
 );
 ok(
-  python.includes("MAX_FRAMES = 750") && python.includes("MAX_LINE_BYTES = 4096"),
+  python.includes("MAX_FRAMES = 3000") && python.includes("MAX_LINE_BYTES = 4096"),
   "worker bounds turn audio and command lines",
 );
 ok(

@@ -20,7 +20,7 @@ export const OPENAI_REALTIME_STT_MODEL = "gpt-realtime-whisper";
 const DEFAULT_ENDPOINT = "wss://api.openai.com/v1/realtime?intent=transcription";
 const MAX_SERVER_MESSAGE_BYTES = 65_536;
 const MAX_BUFFERED_SEND_BYTES = 524_288;
-const MAX_INPUT_FRAMES = 750;
+const MAX_INPUT_FRAMES = 3000;
 
 export interface OpenAiRealtimeProfile {
   profileId: string;

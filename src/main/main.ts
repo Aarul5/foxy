@@ -2756,7 +2756,7 @@ app.whenReady().then(() => {
                 });
               } else {
                 // No ack cached (TTS still warming) — open the mic directly.
-                notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
+                notchWindow.safeSend(IPC.VOICE_TOGGLE, { trigger: "hands-free" });
               }
               break;
             case "stop":
@@ -2764,7 +2764,7 @@ app.whenReady().then(() => {
               break;
             case "stop-then-mic":
               if (!preempted) interruptActiveVoice("wake-barge-in");
-              notchWindow.safeSend(IPC.VOICE_TOGGLE, null);
+              notchWindow.safeSend(IPC.VOICE_TOGGLE, { trigger: "hands-free" });
               break;
             case "stop-then-ask":
               if (!preempted) interruptActiveVoice("wake-barge-in");
