@@ -144,13 +144,25 @@ function makeChild() {
     "cancel remains legal after endpoint while inference is pending",
   );
 
-  const firstChild = children[0];
+  const pipeTurn = await worker.startTurn({ ...context, turnId: 11 });
+  const failedResult = pipeTurn.events[Symbol.asyncIterator]().next().then(
+    () => null,
+    (error) => error,
+  );
+  const pipeError = Object.assign(new Error("broken pipe"), { code: "EPIPE" });
+  children[0].stdin.emit("error", pipeError);
+  ok((await failedResult) instanceof Error, "worker stdin EPIPE fails the active turn without escaping the supervisor");
+  const recoveredTurn = await worker.startTurn({ ...context, turnId: 12 });
+  eq(children.length, 2, "the turn after EPIPE starts a replacement worker");
+  await recoveredTurn.cancel();
+
+  const firstChild = children[1];
   await worker.restart();
-  eq(children.length, 2, "supervisor restart creates a fresh worker");
+  eq(children.length, 3, "supervisor restart creates a fresh worker");
   firstChild.emit("close", 1);
   ok(worker.isWarm(), "late close from old generation cannot poison replacement");
   worker.dispose();
-  ok(children[1].killed, "dispose terminates persistent worker");
+  ok(children[2].killed, "dispose terminates persistent worker");
 
   report("streaming-whisper-protocol");
 })().catch((error) => {

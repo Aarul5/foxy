@@ -412,6 +412,27 @@ export class FramedWhisperWorker {
         reject(new Error("streaming Whisper worker startup timed out"));
         child.kill();
       }, 30_000);
+      child.stdin?.on("error", (error: Error) => {
+        // ChildProcess does not forward stdin socket errors to child.on(error).
+        // Without this listener an asynchronous EPIPE is process-fatal.
+        clearTimeout(timeout);
+        if (processGeneration !== this.processGeneration) return;
+        const failure = new Error("streaming Whisper worker pipe failed", {
+          cause: error,
+        });
+        if (!started) this.readyReject?.(failure);
+        if (!this.intentionalStop) this.failAll(failure);
+        if (this.child === child) {
+          this.child = null;
+          this.ready = null;
+          this.initialized = false;
+        }
+        try {
+          child.kill();
+        } catch {
+          // The pipe is already gone; process teardown is best effort.
+        }
+      });
       child.stdout?.on("data", (chunk: Buffer) => {
         if (processGeneration !== this.processGeneration) return;
         try {

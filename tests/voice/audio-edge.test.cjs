@@ -90,8 +90,8 @@ function message(sequence, value = 0.25, extra = {}) {
   await capture.start((rms, frameMs) => frameMetrics.push([rms, frameMs]));
   captureSubscriber.onFrame(logicalFrame(0, 0.4));
   captureSubscriber.onFrame(logicalFrame(1, 0.5));
-  eq(frameMetrics, [[0.4, 20]], "recorder compatibility callback receives accepted frame metrics");
-  eq(captureEvents[0], { type: "dropped-frames", count: 1, source: "buffer" }, "recorder reports its bounded drop policy");
+  eq(frameMetrics, [[0.4, 20], [0.5, 20]], "bounded batch capacity does not stop live frame delivery");
+  eq(captureEvents, [{ type: "dropped-frames", count: 1, source: "buffer" }], "recorder reports bounded capacity once without per-frame log flooding");
   eq(capture.stop().length, 320, "batch fallback returns the bounded accepted frame");
   eq(captureUnsubscribed, 1, "stopping capture releases its shared-edge subscription");
 

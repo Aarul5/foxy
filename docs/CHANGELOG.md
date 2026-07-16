@@ -1,5 +1,34 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Streaming Whisper pipe crash hotfix
+
+### Done
+
+- Added persistent error handling for both streaming and batch Whisper child
+  `stdin` sockets. An asynchronous Windows `EPIPE` now fails the active STT
+  operation without becoming an unhandled event that terminates Electron.
+- Reset the framed-worker supervisor after a pipe failure so the next turn
+  starts a fresh local Whisper worker and the current turn can follow its
+  bounded batch-fallback path.
+- Kept live VAD/STT frame delivery running after the renderer's bounded batch
+  compatibility buffer reaches capacity. Capacity is reported once per
+  recording instead of flooding the renderer/audit log every 20 milliseconds.
+- Added a simulated second-turn `EPIPE` recovery regression and long-capture
+  frame-delivery coverage.
+
+### Verification
+
+- Focused crash/capture suites: 70 assertions pass across AudioWorklet capture,
+  framed Whisper supervision, and the streaming STT adapter.
+- Voice regression suite: all 72 harnesses pass.
+- TypeScript and production bundles: main, preload, notch, panel, and voice MCP
+  build successfully.
+
+### Not done, and why
+
+- Live child-process failure injection during a physical microphone turn was
+  not run because this workspace has no interactive audio-device session.
+
 ## 2026-07-16 — Shared wake/foreground capture hotfix
 
 ### Done

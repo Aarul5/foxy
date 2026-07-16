@@ -83,6 +83,16 @@ export class NativeWhisper {
         if (!started) startupStderr += text;
         log("worker stderr:", text.trim().slice(0, 200));
       });
+      child.stdin?.on("error", (error: Error) => {
+        // stdin is a separate socket; its EPIPE is not guaranteed to surface
+        // through ChildProcess#error and would otherwise be process-fatal.
+        log("worker pipe error:", error);
+        const failure = new Error("whisper worker pipe failed", {
+          cause: error,
+        });
+        this.rejectPending(failure);
+        if (!started) reject(failure);
+      });
       child.on("error", (e) => {
         log("spawn error:", e);
         this.rejectPending(new Error("whisper worker error", { cause: e }));

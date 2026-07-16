@@ -361,6 +361,7 @@ export class AudioWorkletCapture {
   ): Promise<void> {
     const generation = ++this.startGeneration;
     let captureSequence = 0;
+    let bufferCapacityReported = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.buffer.clear();
@@ -376,14 +377,16 @@ export class AudioWorkletCapture {
           timestampMs: captureSequence * CAPTURE_FRAME_MS,
         };
         captureSequence++;
-        if (!this.buffer.push(captureFrame)) {
+        if (!this.buffer.push(captureFrame) && !bufferCapacityReported) {
+          bufferCapacityReported = true;
           this.options.onEvent?.({
             type: "dropped-frames",
             count: 1,
             source: "buffer",
           });
-          return;
         }
+        // The bounded buffer is only the compatibility/batch copy. Reaching
+        // its limit must not stop VAD or the live streaming-STT consumer.
         this.options.onAudioFrame?.(captureFrame);
         let neuralSpeechProbability: number | undefined;
         try {
