@@ -202,13 +202,19 @@ export class ConversationManager {
     });
   }
 
-  interrupt(reason = "user-interruption"): Promise<void> {
+  interrupt(
+    reason = "user-interruption",
+    options: { preserveCapture?: boolean } = {},
+  ): Promise<void> {
     return this.command(async () => {
       if (this.state.value === "idle" || this.state.value === "interrupted") return;
       this.capturePrimed = false;
       this.playbackStartedForTurn = false;
       this.clearPlaybackStartTimeout();
-      await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", { reason });
+      await this.dispatch("turn.interrupt_requested", "orchestrator", "metadata", {
+        reason,
+        preserveCapture: options.preserveCapture === true,
+      });
     });
   }
 
@@ -349,7 +355,8 @@ export class ConversationManager {
             : event.kind;
         this.options.onFlushPlayback?.({
           preserveCapture:
-            event.kind === "turn.interrupt_requested" && reason === "newer-turn",
+            event.kind === "turn.interrupt_requested" &&
+            (reason === "newer-turn" || event.payload.preserveCapture === true),
           reason,
         });
         break;

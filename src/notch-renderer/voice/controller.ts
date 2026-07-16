@@ -9,6 +9,7 @@ import type { VoicePlaybackEventPayload } from "../../shared/voice-orchestration
 import type { VoiceStopSpeakingPayload } from "../../shared/voice-orchestration";
 import type { VoiceBehaviorEventPayload } from "../../shared/voice-orchestration";
 import type { VoiceCaptureTrigger } from "../../shared/voice-orchestration";
+import type { VoiceAbortPayload } from "../../shared/voice-orchestration";
 import type {
   VoiceCaptureAudioFrame,
   VoiceCaptureFramePayload,
@@ -68,7 +69,7 @@ export interface VoiceControllerDeps {
   endAudioStream?: (payload: VoiceCaptureStreamEndPayload) => void;
   cancelAudioStream?: (payload: VoiceCaptureStreamCancelPayload) => void;
   /** Tell main to abort an in-flight turn (barge-in during "thinking"). */
-  abort: () => void;
+  abort: (payload?: VoiceAbortPayload) => void;
   setState: (state: VoiceState) => void;
   reportPlayback?: (event: VoicePlaybackEventPayload) => void;
   reportBehavior?: (event: VoiceBehaviorEventPayload) => void;
@@ -216,16 +217,32 @@ export class VoiceController {
         endpointAtMs: this.endpointAtMs,
       });
     } else {
-      // thinking/speaking → cancel
-      log("toggle → cancel (was", this.state + ")");
-      this.recordAfterTurn = false;
-      this.captureTraceId = "";
-      this.activeEndpoint = null;
-      this.deps.tts.cancel();
-      this.reportPlayback("flushed");
-      if (this.state === "thinking") this.deps.abort();
-      this.set("idle");
+      // A hotkey during thought/playback means "that is wrong; listen to my
+      // replacement". It must not require a third press after cancellation.
+      this.interruptAndListen(trigger);
     }
+  }
+
+  /** Cancel the active generation and immediately own one replacement mic turn. */
+  interruptAndListen(trigger: VoiceCaptureTrigger = "manual"): void {
+    if (this.state === "recording") return;
+    if (this.state === "idle") {
+      this.toggle(trigger);
+      return;
+    }
+    const interruptedState = this.state;
+    log("interrupt → listen (was", interruptedState + ")");
+    this.recordAfterTurn = false;
+    this.captureTraceId = "";
+    this.activeEndpoint = null;
+    this.deps.tts.cancel();
+    this.reportPlayback("flushed");
+    this.behavior("turn.replaced", { from: interruptedState, trigger });
+    // IPC is queued before recorder.start(), so main invalidates the old turn
+    // first. Its renderer flush carries preserveCapture for the new stream.
+    this.deps.abort({ preserveCapture: true });
+    this.set("idle");
+    this.toggle(trigger);
   }
 
   /** Main's spoken reply arrived. While idle we normally ignore a reply that

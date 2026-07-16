@@ -1,5 +1,41 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Conversation remediation Stage 4: correction ownership
+
+### Done
+
+- Changed a hotkey press during `thinking` or `speaking` from cancel-to-idle to
+  cancel-and-listen. One press now flushes the old answer, aborts its model/tool/
+  TTS generation, and immediately opens a manual replacement recording; the
+  next press submits that correction.
+- Added a typed abort IPC payload and propagated `preserveCapture` through the
+  preload, main cancellation path, and conversation manager. Duplicate renderer
+  flushes can no longer tear down the just-opened replacement microphone stream.
+- Kept the local mute first and generation invalidation before asynchronous
+  provider cleanup, so stale model or TTS output remains quarantined.
+- Connected renderer audio diagnostics to the in-memory diagnostics snapshot
+  and durable content-free audit. Duplex mode/reason, AEC/headset state, VAD
+  state, and speaker underruns are now traceable; device labels remain redacted
+  and are not written to the durable audit.
+
+### Verification
+
+- Controller tests cover interruption during wake acknowledgement, normal
+  playback, and model thinking; stale completion cannot close replacement
+  capture and the second hotkey submits exactly once.
+- Conversation-manager coverage verifies explicit barge-in preservation through
+  the interruption barrier and final idle settlement.
+- Voice regression suite: all 75 harnesses pass.
+- Main, preload, and notch production builds pass.
+
+### Not done, and why
+
+- Arbitrary hands-free interruption remains guarded by measured full-duplex/AEC
+  qualification to prevent Foxy's own speaker audio from self-triggering. The
+  hotkey and wake phrase remain deterministic fallbacks in command/half mode.
+- Physical echo, headset, speaker, and microphone validation remains a manual
+  test because the automated workspace has no interactive audio-device session.
+
 ## 2026-07-16 — Conversation remediation Stage 3: VAD and streaming readiness
 
 ### Done

@@ -11,6 +11,7 @@ import type {
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
   VoiceBehaviorEventPayload,
+  VoiceAbortPayload,
   VoiceTogglePayload,
 } from "./shared/voice-orchestration";
 
@@ -189,7 +190,8 @@ contextBridge.exposeInMainWorld("foxy", {
     return () =>
       ipcRenderer.removeListener(IPC.VOICE_REMOTE_AUDIO_STATE, handler);
   },
-  voiceAbort: () => ipcRenderer.send(IPC.VOICE_ABORT),
+  voiceAbort: (payload: VoiceAbortPayload = {}) =>
+    ipcRenderer.send(IPC.VOICE_ABORT, payload),
   voicePlaybackEvent: (event: VoicePlaybackEventPayload) =>
     ipcRenderer.send(IPC.VOICE_PLAYBACK_EVENT, event),
   voiceStateGet: () => ipcRenderer.invoke(IPC.VOICE_STATE_GET),

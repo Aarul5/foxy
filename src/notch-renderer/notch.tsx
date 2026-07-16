@@ -391,7 +391,7 @@ function MascotApp() {
               cancelAudioStream: audioWorkletCaptureRef.current
                 ? (payload) => window.foxy.voiceAudioStreamCancel(payload)
                 : undefined,
-              abort: () => window.foxy.voiceAbort(),
+              abort: (payload) => window.foxy.voiceAbort(payload),
               reportPlayback: (event) => window.foxy.voicePlaybackEvent(event),
               reportBehavior: (event) => window.foxy.voiceBehaviorEvent(event),
               setState: (s: VoiceState) => {

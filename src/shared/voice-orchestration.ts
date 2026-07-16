@@ -160,6 +160,12 @@ export interface VoiceTogglePayload {
   trigger?: VoiceCaptureTrigger;
 }
 
+export interface VoiceAbortPayload {
+  /** A renderer capture is being opened as the replacement turn. Flush old
+   * playback without sending a second stop that tears down that capture. */
+  preserveCapture?: boolean;
+}
+
 export type VoiceBehaviorAttribute = string | number | boolean;
 
 /** Content-free renderer/main behavior event persisted by the voice audit. */

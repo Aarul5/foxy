@@ -13,6 +13,9 @@ ok(notch.includes("voiceTts?.setDucked(ducked)"), "near-end candidate ducks spea
 ok(notch.includes("voiceTts?.cancel()") && notch.includes("window.foxy.voiceAbort()"), "accepted full-duplex interruption mutes then aborts main generation");
 ok(main.indexOf("IPC.VOICE_STOP_SPEAKING") < main.indexOf("turnTracker.interrupt()"), "main requests renderer flush before invalidating generation");
 ok(main.includes("interruptActiveVoice"), "wake and manual interruption share parallel cancellation path");
+ok(main.includes('interruptActiveVoice("barge-in", { preserveCapture })'), "renderer replacement capture is preserved through main cancellation");
+ok(notch.includes("abort: (payload) => window.foxy.voiceAbort(payload)"), "typed abort metadata crosses preload IPC");
+ok(main.includes("voiceDiagnostics.recordAudio({") && main.includes('audit.voice("audio.diagnostics"'), "duplex mode and device behavior reach memory diagnostics and durable audit");
 ok(main.includes('settingsManager.get("voiceFeatureFlags").naturalBargeIn === true'), "main independently validates natural barge-in rollout flag");
 ok(main.includes("preemptedRaw === true"), "preempted wake transcript cannot double-abort generation");
 ok(flags.includes("naturalBargeIn: false"), "natural barge-in remains default-off");

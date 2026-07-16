@@ -631,11 +631,45 @@ app.whenReady().then(() => {
     const voiceProviderSelector = new VoiceProviderSelector();
     const profileCircuits = new ProfileProviderCircuitBreaker();
     const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
-      if (
-        value &&
-        typeof value === "object" &&
-        (value as { duplexReason?: unknown }).duplexReason === "echo-self-trigger"
-      ) {
+      if (!value || typeof value !== "object") return;
+      const input = value as Record<string, unknown>;
+      const duplexMode =
+        input.duplexMode === "full" ||
+        input.duplexMode === "command" ||
+        input.duplexMode === "half"
+          ? input.duplexMode
+          : undefined;
+      const duplexReason =
+        typeof input.duplexReason === "string"
+          ? input.duplexReason.slice(0, 80)
+          : undefined;
+      const deviceLabel =
+        typeof input.deviceLabel === "string"
+          ? input.deviceLabel.slice(0, 120)
+          : undefined;
+      const vadState =
+        typeof input.vadState === "string" ? input.vadState.slice(0, 40) : undefined;
+      voiceDiagnostics.recordAudio({
+        duplexMode,
+        duplexReason,
+        deviceLabel,
+        echoCancellation:
+          typeof input.echoCancellation === "boolean"
+            ? input.echoCancellation
+            : undefined,
+        headset: typeof input.headset === "boolean" ? input.headset : undefined,
+        vadState,
+        speakerUnderrun: input.speakerUnderrun === true,
+      });
+      audit.voice("audio.diagnostics", {
+        duplexMode,
+        duplexReason: duplexReason?.replace(/[^a-z0-9_-]/gi, "-") ?? "none",
+        echoCancellation: input.echoCancellation === true,
+        headset: input.headset === true,
+        vadState: vadState?.replace(/[^a-z0-9_-]/gi, "-") ?? "none",
+        speakerUnderrun: input.speakerUnderrun === true,
+      });
+      if (duplexReason === "echo-self-trigger") {
         voiceRollout.record("echo-self-trigger", "duplex echo self-trigger");
       }
     };
@@ -990,7 +1024,7 @@ app.whenReady().then(() => {
         elapsedMs: Math.max(0, Math.round(elapsedMs)),
       });
     };
-    const stopVoiceOutput = (reason: string) => {
+    const stopVoiceOutput = (reason: string, preserveCapture = false) => {
       const traceId = pendingInputTraceId ?? activeVoiceContext?.traceId ?? "none";
       if (activeVoiceContext) {
         voiceDiagnostics.recordCancellation(activeVoiceContext, reason);
@@ -998,7 +1032,7 @@ app.whenReady().then(() => {
       // Mute/flush crosses IPC before provider cleanup. Generation is then
       // invalidated synchronously so late async output cannot become audible.
       notchWindow.safeSend(IPC.VOICE_STOP_SPEAKING, {
-        preserveCapture: false,
+        preserveCapture,
         reason,
       });
       const generation = turnTracker.interrupt();
@@ -1340,12 +1374,16 @@ app.whenReady().then(() => {
         turnStartedAtMs: Date.now(),
       };
     };
-    const interruptActiveVoice = (reason: string) => {
-      stopVoiceOutput(reason);
+    const interruptActiveVoice = (
+      reason: string,
+      options: { preserveCapture?: boolean } = {},
+    ) => {
+      const preserveCapture = options.preserveCapture === true;
+      stopVoiceOutput(reason, preserveCapture);
       voiceToolRouter.invalidateActive(reason);
       if (orchestrationEnabled()) {
         void conversationManager
-          .interrupt(reason)
+          .interrupt(reason, { preserveCapture })
           .then(() => conversationManager.cancel(reason));
       }
       voiceBrain.abort();
@@ -2835,9 +2873,13 @@ app.whenReady().then(() => {
     // No explicit pipeline abort here: killing the brain rejects the in-flight
     // askStream, whose catch aborts its SpeechTurn; STOP_SPEAKING clears
     // renderer playback immediately as the parallel safeguard.
-    ipcMain.on(IPC.VOICE_ABORT, () => {
+    ipcMain.on(IPC.VOICE_ABORT, (_event: unknown, value: unknown) => {
+      const preserveCapture =
+        !!value &&
+        typeof value === "object" &&
+        (value as { preserveCapture?: unknown }).preserveCapture === true;
       console.log("[VOICE] abort (barge-in)");
-      interruptActiveVoice("barge-in");
+      interruptActiveVoice("barge-in", { preserveCapture });
     });
     app.once("before-quit", () => {
       clearInterval(profileProbeTimer);

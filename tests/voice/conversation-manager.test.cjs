@@ -81,6 +81,19 @@ function createManager(overrides = {}) {
     "stale playback flush explicitly preserves the replacement microphone stream",
   );
 
+  const explicitReplacement = createManager();
+  await explicitReplacement.manager.runLegacyTurn("old answer", undefined, async () => {
+    await explicitReplacement.manager.markSpeechPlanned("old-answer-segment");
+  });
+  await explicitReplacement.manager.interrupt("barge-in", { preserveCapture: true });
+  eq(
+    explicitReplacement.flushes.at(-1),
+    { preserveCapture: true, reason: "barge-in" },
+    "explicit barge-in flush preserves the already-opening replacement stream",
+  );
+  await explicitReplacement.manager.cancel("barge-in");
+  eq(explicitReplacement.manager.getSnapshot().state, "idle", "replacement interruption barrier settles idle");
+
   const lostPlayback = createManager({ playbackStartTimeoutMs: 5 });
   await lostPlayback.manager.runLegacyTurn("lost audio IPC", undefined, async () => {
     await lostPlayback.manager.markSpeechPlanned("lost-segment");

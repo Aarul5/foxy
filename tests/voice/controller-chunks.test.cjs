@@ -11,7 +11,7 @@ const chunk = (turnId, seq, final, outOfBand = false, size = 4) => ({
 });
 
 function mk() {
-  const calls = { chunks: [], speak: [], cancel: 0, playback: [] };
+  const calls = { chunks: [], speak: [], cancel: 0, playback: [], abort: [] };
   let allDone = null;
   const c = new VoiceController({
     recorder: { start: async () => {}, stop: () => new Float32Array([0.1]) },
@@ -24,7 +24,7 @@ function mk() {
       cancel: () => calls.cancel++,
     },
     sendAudio: () => {},
-    abort: () => {},
+    abort: (payload) => calls.abort.push(payload),
     reportPlayback: (event) => calls.playback.push(event),
     setState: () => {},
   });
@@ -78,14 +78,16 @@ function mk() {
   eq(c.getState(), "recording", "mic opens when the ack ends");
 }
 
-// 5. Cancel during the ack (tap) → no recording afterwards.
+// 5. A hotkey during the ack cancels that generation and immediately records
+//    the user's replacement instead of requiring a third key press.
 {
   const { c, calls, fireAllDone } = mk();
   c.onPlayChunk({ ...chunk(10, 0, true, true), thenRecord: true });
-  c.toggle(); // barge-in while the ack is speaking
-  eq(c.getState(), "idle", "cancel wins");
+  c.toggle();
+  eq(c.getState(), "recording", "interruption immediately owns the microphone");
+  eq(calls.abort, [{ preserveCapture: true }], "main is told to preserve replacement capture");
   fireAllDone(); // stale onAllDone from the cancelled clip
-  eq(c.getState(), "idle", "no ghost recording after cancel");
+  eq(c.getState(), "recording", "stale playback completion cannot close replacement capture");
   ok(calls.playback.some((event) => event.type === "flushed"), "cancel reports deterministic playback flush");
 }
 
@@ -96,6 +98,20 @@ function mk() {
   c.onStopSpeaking();
   fireAllDone();
   eq(c.getState(), "idle", "stop clears the then-record intent");
+}
+
+// 7. A correction during model thinking follows the same one-press replacement
+//    contract and remains manual push-to-talk until the second press.
+{
+  const { c, calls } = mk();
+  c.toggle();
+  c.toggle();
+  eq(c.getState(), "thinking", "fixture reaches thinking");
+  c.toggle();
+  eq(c.getState(), "recording", "thinking interruption immediately records correction");
+  eq(calls.abort, [{ preserveCapture: true }], "thinking generation is aborted with capture preservation");
+  c.toggle();
+  eq(c.getState(), "thinking", "second press submits the correction turn");
 }
 
 report("controller-chunks");
