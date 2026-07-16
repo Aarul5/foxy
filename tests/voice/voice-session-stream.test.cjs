@@ -8,6 +8,8 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
     finished: 0,
     streamAborted: 0,
     batchAsks: [],
+    streamAsks: [],
+    toolApprovals: 0,
     stops: 0,
   };
   const deps = {
@@ -20,6 +22,33 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
       deferSelected: () => {},
     },
     resolve: () => {},
+    tools: {
+      stageProposal: (raw) =>
+        raw.trim().startsWith("{")
+          ? {
+              requestId: "request-1",
+              preview: "Send the update to Slack?",
+              structured: true,
+              approvalModality: "voice",
+            }
+          : { preview: raw, structured: false },
+      approveActive: () => {
+        calls.toolApprovals++;
+        return {
+          requestId: "request-1",
+          toolName: "mcp__test__send",
+          toolVersion: "1",
+          arguments: { text: "update" },
+          preview: "Send the update to Slack?",
+          invocationHash: "hash",
+          authorizationNonce: "nonce",
+          idempotencyKey: "key",
+          expiresAtMs: Date.now() + 30_000,
+        };
+      },
+      declineActive: () => true,
+      invalidateActive: () => {},
+    },
     speakStream: () => ({
       feed: (t, m) => calls.fed.push([m, t]),
       finish: async () => {
@@ -34,6 +63,7 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
         return { text: "batch reply", sessionId: "s-batch" };
       },
       askStream: async (text, sid, model, allowWrites, onDelta) => {
+        calls.streamAsks.push({ text, authorization: allowWrites });
         if (streamFails) throw new Error("stream boom");
         onDelta(streamReply ?? "[tone:warm] Hi.", 0);
         return { text: streamReply ?? "[tone:warm] Hi.", sessionId: "s-stream" };
@@ -58,11 +88,20 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
 
   // 2. Streamed CONFIRM: proposal spoken one-shot, next yes runs a write turn.
   {
-    const { s, calls } = mk({ streamConfirm: "Send the update to Slack?" });
+    const { s, calls } = mk({
+      streamConfirm:
+        '{"tool":"mcp__test__send","version":"1","arguments":{"text":"update"}}',
+    });
     await s.handleUtterance("send my update");
     eq(calls.spoken, ["Send the update to Slack?"], "proposal spoken");
     await s.handleUtterance("yes");
     ok(calls.finished >= 2, "confirmed turn also streams");
+    eq(calls.toolApprovals, 1, "yes resolves one bound tool approval");
+    eq(
+      calls.streamAsks[1].authorization.toolName,
+      "mcp__test__send",
+      "confirmed turn receives exact authorization object",
+    );
   }
 
   // 3. Stream failure → one batch retry → its reply spoken one-shot.
@@ -198,6 +237,20 @@ function mk({ streamReply, streamConfirm = null, streamFails = false } = {}) {
     eq(calls.streamAborted, 1, "superseded stream aborted");
     eq(calls.batchAsks, [], "superseded result does not retry");
     eq(calls.spoken, [], "superseded result stays silent");
+  }
+
+  // 9. Legacy prose remains a proposal display only. An unbound yes cannot
+  //    re-enable write tools or start a second brain turn.
+  {
+    const { s, calls } = mk({ streamConfirm: "Send this legacy proposal?" });
+    await s.handleUtterance("send this");
+    await s.handleUtterance("yes");
+    eq(calls.toolApprovals, 0, "plain CONFIRM never mints authority");
+    eq(calls.streamAsks.length, 1, "plain yes never starts write turn");
+    ok(
+      calls.spoken.some((text) => text.includes("exact structured request")),
+      "plain yes fails closed with a clear explanation",
+    );
   }
 
   report("voice-session-stream");

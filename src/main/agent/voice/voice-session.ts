@@ -5,6 +5,11 @@ import {
 import { routeUtterance } from "./router";
 import { matchYesNo } from "./intents";
 import { isVoiceGenerationSupersededError } from "./orchestration/generation-quarantine";
+import { parseCompatibilityProposal } from "./tools/compatibility-proposal";
+import type {
+  AuthorizedVoiceToolInvocation,
+  VoiceToolProposalDisplay,
+} from "./tools/types";
 
 export interface StreamingSpeech {
   feed(text: string, msgIndex: number): void;
@@ -39,17 +44,23 @@ export interface VoiceSessionDeps {
       text: string,
       sessionId?: string,
       model?: string,
-      allowWrites?: boolean,
+      authorization?: AuthorizedVoiceToolInvocation,
     ) => Promise<{ text: string; sessionId?: string }>;
     askStream?: (
       text: string,
       sessionId: string | undefined,
       model: string | undefined,
-      allowWrites: boolean,
+      authorization: AuthorizedVoiceToolInvocation | undefined,
       onDelta: (text: string, msgIndex: number) => void,
     ) => Promise<{ text: string; sessionId?: string }>;
     /** Kill an in-flight turn (barge-in). */
     abort?: () => void;
+  };
+  tools?: {
+    stageProposal: (raw: string) => VoiceToolProposalDisplay;
+    approveActive: (requestId: string) => AuthorizedVoiceToolInvocation;
+    declineActive: (requestId?: string) => boolean;
+    invalidateActive: (reason: string) => void;
   };
 }
 
@@ -61,7 +72,7 @@ export class VoiceSession implements InteractionChannel {
   private sessionId: string | undefined;
   private aborting = false;
   // A write the brain proposed and is waiting on a spoken yes/no for.
-  private pendingConfirm = false;
+  private pendingConfirm: VoiceToolProposalDisplay | null = null;
   // Current utterance came from outside the mic flow (wake ride-along) — all
   // speech this turn must bypass the renderer's idle guard.
   private oobTurn = false;
@@ -98,6 +109,10 @@ export class VoiceSession implements InteractionChannel {
     if (this.active?.id === id) this.active = null;
   }
 
+  hasPendingConfirmation(): boolean {
+    return this.pendingConfirm !== null;
+  }
+
   async handleUtterance(
     text: string,
     opts?: { outOfBand?: boolean },
@@ -115,6 +130,7 @@ export class VoiceSession implements InteractionChannel {
     switch (decision.kind) {
       case "stop":
         this.aborting = true;
+        this.deps.tools?.invalidateActive("spoken-stop");
         this.deps.brain.abort?.();
         this.activeStream?.abort();
         this.activeStream = null;
@@ -140,7 +156,7 @@ export class VoiceSession implements InteractionChannel {
       }
       case "converse": {
         this.aborting = false;
-        await this.converse(text, decision.model, false);
+        await this.converse(text, decision.model, undefined);
         return;
       }
     }
@@ -150,24 +166,45 @@ export class VoiceSession implements InteractionChannel {
   private async resolveConfirm(text: string): Promise<void> {
     const answer = matchYesNo(text);
     if (answer === "no") {
-      this.pendingConfirm = false;
+      const pending = this.pendingConfirm;
+      this.pendingConfirm = null;
+      this.deps.tools?.declineActive(pending?.requestId);
       this.deps.speak("Okay, cancelled.", this.oobTurn);
       return;
     }
     if (answer === "yes") {
-      this.pendingConfirm = false;
+      const pending = this.pendingConfirm;
+      this.pendingConfirm = null;
       this.aborting = false;
-      // Confirmed-write turn: resume the session with writes enabled so the
-      // brain actually performs the action it proposed.
-      await this.converse(
-        "The user confirmed. Perform that action now and report the result in one short sentence.",
-        "sonnet",
-        true,
-      );
+      if (
+        !pending?.structured ||
+        !pending.requestId ||
+        !this.deps.tools ||
+        pending.approvalModality !== "voice"
+      ) {
+        this.deps.speak(
+          pending?.approvalModality === "visual"
+            ? "That action needs visual review in Foxy. I didn't run it."
+            : "I can't safely run that action without an exact structured request.",
+          this.oobTurn,
+        );
+        return;
+      }
+      try {
+        const authorization = this.deps.tools.approveActive(pending.requestId);
+        await this.converse("", "sonnet", authorization);
+      } catch {
+        this.deps.speak(
+          "That approval expired or no longer matches. I didn't run it.",
+          this.oobTurn,
+        );
+      }
       return;
     }
     // Neither yes nor no → treat it as a fresh request.
-    this.pendingConfirm = false;
+    const pending = this.pendingConfirm;
+    this.pendingConfirm = null;
+    this.deps.tools?.declineActive(pending?.requestId);
     await this.handleUtterance(text);
   }
 
@@ -176,11 +213,11 @@ export class VoiceSession implements InteractionChannel {
   private async converse(
     text: string,
     model: string | undefined,
-    allowWrites: boolean,
+    authorization: AuthorizedVoiceToolInvocation | undefined,
   ): Promise<void> {
     const canStream = !!(this.deps.speakStream && this.deps.brain.askStream);
     if (!canStream) {
-      await this.converseBatch(text, model, allowWrites);
+      await this.converseBatch(text, model, authorization);
       return;
     }
     const stream = this.deps.speakStream!(this.oobTurn, true);
@@ -190,7 +227,7 @@ export class VoiceSession implements InteractionChannel {
         text,
         this.sessionId,
         model,
-        allowWrites,
+        authorization,
         (t, m) => stream.feed(t, m),
       );
       if (reply.sessionId) {
@@ -199,8 +236,15 @@ export class VoiceSession implements InteractionChannel {
       }
       const { confirm } = await stream.finish();
       if (confirm) {
-        this.pendingConfirm = true;
-        this.deps.speak(confirm, this.oobTurn, true);
+        const display = this.stageProposal(confirm);
+        if (!display.denialReason || !display.structured) {
+          this.pendingConfirm = display;
+        }
+        this.deps.speak(
+          display.preview,
+          this.oobTurn,
+          this.pendingConfirm !== null,
+        );
       }
     } catch (error) {
       stream.abort();
@@ -211,10 +255,18 @@ export class VoiceSession implements InteractionChannel {
       if (!this.aborting && this.restoredSession) {
         this.restoredSession = false;
         this.sessionId = undefined;
-        await this.converse(text, model, allowWrites);
+        await this.converse(text, model, authorization);
         return;
       }
-      if (!this.aborting) await this.converseBatch(text, model, allowWrites);
+      // Never retry an authorized write: the external outcome may be unknown.
+      if (!this.aborting && authorization) {
+        this.deps.speak(
+          "I couldn't verify whether that action finished, so I won't retry it.",
+          this.oobTurn,
+        );
+      } else if (!this.aborting) {
+        await this.converseBatch(text, model, undefined);
+      }
     } finally {
       if (this.activeStream === stream) this.activeStream = null;
     }
@@ -224,14 +276,14 @@ export class VoiceSession implements InteractionChannel {
   private async converseBatch(
     text: string,
     model: string | undefined,
-    allowWrites: boolean,
+    authorization: AuthorizedVoiceToolInvocation | undefined,
   ): Promise<void> {
     try {
       const reply = await this.deps.brain.ask(
         text,
         this.sessionId,
         model,
-        allowWrites,
+        authorization,
       );
       if (reply.sessionId) {
         this.sessionId = reply.sessionId;
@@ -241,20 +293,47 @@ export class VoiceSession implements InteractionChannel {
       // and wait for a spoken yes/no instead of saying it verbatim.
       const proposal = reply.text.match(/^\s*\[CONFIRM\]\s*([\s\S]*)$/);
       if (proposal) {
-        this.pendingConfirm = true;
+        const display = this.stageProposal(proposal[1]);
+        if (!display.denialReason || !display.structured) {
+          this.pendingConfirm = display;
+        }
         this.deps.speak(
-          proposal[1].trim() || "Should I go ahead?",
+          display.preview,
           this.oobTurn,
-          true,
+          this.pendingConfirm !== null,
         );
       } else {
         this.deps.speak(reply.text, this.oobTurn);
       }
     } catch (error) {
       // Aborted (barge-in) → stay silent; a real failure → brief apology.
-      if (!this.aborting && !isVoiceGenerationSupersededError(error)) {
+      if (
+        !this.aborting &&
+        !authorization &&
+        !isVoiceGenerationSupersededError(error)
+      ) {
         this.deps.speak("Sorry, I had trouble with that.", this.oobTurn);
       }
+    }
+  }
+
+  private stageProposal(raw: string): VoiceToolProposalDisplay {
+    if (this.deps.tools) return this.deps.tools.stageProposal(raw);
+    try {
+      const parsed = parseCompatibilityProposal(raw);
+      return parsed.structured
+        ? {
+            preview: "I can't safely run that action without the tool policy router.",
+            structured: true,
+            denialReason: "tool-router-unavailable",
+          }
+        : { preview: parsed.preview, structured: false };
+    } catch {
+      return {
+        preview: "I can't safely understand that action.",
+        structured: true,
+        denialReason: "invalid-proposal",
+      };
     }
   }
 }

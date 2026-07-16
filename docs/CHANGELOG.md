@@ -1,5 +1,71 @@
 # Foxy — Development Changelog
 
+## 2026-07-16 — Voice Agent Phase 10: structured tool policy and permissions
+
+### Done
+
+- Added an application-owned tool registry for Foxy's local read tools, the
+  known Slack/Notion/Azure DevOps read surface, and every known voice write.
+  Registrations carry version, bounded JSON schema, connector/account, risk,
+  sensitivity, semantics, idempotency, timeout, cancellation, redaction, and an
+  application-built human preview.
+- Added canonical JSON normalization with stable SHA-256 invocation/argument/
+  preview hashes, depth/size/property limits, prototype-pollution protection,
+  non-finite rejection, and fail-closed handling for unknown or changed tools.
+- Added a policy evaluator outside the model for local, external, sensitive,
+  reversible-write, destructive, and prohibited classes. The new
+  `structuredTools` migration flag defaults off; a disabled connector/profile
+  or destructive action cannot be broadened by prompt text.
+- Added 30-second, single-use permission records bound to principal, session,
+  proposal turn, cancellation generation, profile revision, tool/version,
+  normalized arguments, application preview, expiry, and nonce. Mutation,
+  decline, timeout, interruption, context change, concurrent prompts, replay,
+  and double approval invalidate or reject authority.
+- Added an authorization/idempotency ledger. It records start before dispatch,
+  prevents duplicate completed writes, permits retry only after a known
+  not-applied outcome for an idempotent registration, requires reconciliation
+  for unknown outcomes, bounds deadlines, quarantines late results, sanitizes
+  output, and emits content-free audit metadata.
+- Replaced boolean `allowWrites` with an internal authorization object. Normal
+  Claude turns expose only registered read tools; an approved turn exposes one
+  exact registered write. A per-launch-token loopback `PreToolUse` hook verifies
+  the actual tool name, version, session, and arguments before the connector can
+  run and reports post-tool success/failure for reconciliation.
+- Kept `[CONFIRM]` only as a migration display envelope. Strict proposal JSON is
+  validated and rendered from registry data; legacy prose can still be spoken,
+  but a subsequent unbound “yes” cannot expose or execute any write. Authorized
+  write failures never use the legacy batch retry.
+
+### Verification
+
+- Phase 10 focused suites: 161 assertions pass for registry metadata, schema
+  rejection, policy classes, mutation, replay, wrong principal/session/turn/
+  generation/profile, expiry, concurrent prompts, double yes, exact hook
+  matching, idempotent retry, unknown-outcome reconciliation, bounded timeout,
+  interruption quarantine, result redaction, injection attempts, and legacy
+  confirmation compatibility.
+- TypeScript: main, preload, and full renderer configurations pass.
+- Voice regression suite: all 66 harnesses pass.
+- Production build: main, preload, notch, panel, and voice MCP bundles pass.
+
+### Not done, and why
+
+- No live write was executed against a real Slack, Notion, or Azure DevOps
+  account. The deterministic hook/router tests prove zero unauthorized or
+  duplicate dispatch under injected faults without causing external side
+  effects; a disposable connector tenant is still required for live E2E.
+- Vendor-managed Claude MCP connectors do not expose their full live schemas to
+  Foxy's process. Their catalog entries therefore enforce bounded JSON plus
+  exact invocation binding; field-level schemas should be tightened when a
+  versioned connector manifest is available. Unknown tool names still fail
+  closed through explicit Claude read/write allowlists.
+- Destructive tools remain denied because Foxy has no registered destructive
+  voice tool or completed visual re-authentication surface. This is deliberate:
+  spoken approval never substitutes for the required visual review.
+- Structured writes remain default-off for rollout. Enabling the flag changes
+  only whether a validated reversible write may reach bound confirmation; it
+  never restores the removed boolean write-authority path.
+
 ## 2026-07-16 — Voice Agent Phase 9: measured duplex and natural barge-in
 
 ### Done

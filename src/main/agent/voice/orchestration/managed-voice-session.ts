@@ -28,6 +28,12 @@ export class ManagedVoiceSession implements InteractionChannel {
       await this.legacy.handleUtterance(text, options);
       return;
     }
+    // A yes/no resolves the permission object bound to the proposal turn. It
+    // must not silently create a new turn identity before validation.
+    if (this.legacy.hasPendingConfirmation?.()) {
+      await this.legacy.handleUtterance(text, options);
+      return;
+    }
     await this.manager.runLegacyTurn(text, options, () =>
       this.legacy.handleUtterance(text, options),
     );

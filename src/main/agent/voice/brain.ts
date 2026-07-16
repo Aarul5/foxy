@@ -1,5 +1,7 @@
 import { spawn } from "child_process";
 import { StreamJsonParser } from "./stream-parser";
+import { buildAuthorizedExecutionPrompt } from "./tools/compatibility-proposal";
+import type { AuthorizedVoiceToolInvocation } from "./tools/types";
 
 // Built-in tools the voice brain must never use (it's a conversational + MCP
 // assistant, not a coding agent). Always blocked, on every turn.
@@ -7,6 +9,7 @@ const BUILTIN_BLOCK = ["Bash", "Write", "Edit", "NotebookEdit", "KillShell"];
 
 export interface VoiceArgsOpts {
   disallowedTools?: string[];
+  allowedTools?: string[];
   mcpConfigPath: string;
   system: string;
   sessionId?: string;
@@ -33,18 +36,18 @@ export function buildVoiceArgs(o: VoiceArgsOpts): string[] {
     args.push("--output-format", "json");
   }
   args.push("--permission-mode", "bypassPermissions");
-  // The owner's global Claude Code hooks must not run inside Foxy's turns:
-  // their verification-gate JSON leaked into spoken replies and a SessionStart
-  // workflow injection overrode the persona ("I don't have calendar access").
-  // User-scope MCP connectors still load — hooks are the only thing disabled.
+  // Foxy supplies an app-owned settings file. It replaces untrusted workflow
+  // hooks with the exact-argument authorization hook while user MCP connector
+  // configuration remains available.
   if (o.settingsPath) args.push("--settings", o.settingsPath);
   if (o.model) args.push("--model", o.model);
   if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
-  // No --tools allowlist: all MCP read tools (foxy, Slack, Notion, ADO) stay
-  // available. We instead DENY: dangerous built-ins always, plus write MCP
-  // tools on normal turns (omitted on a confirmed-write turn).
+  // Dangerous built-ins are always denied. Callers also pass an explicit
+  // read-tool allowlist on normal turns, or one exact write on an authorized
+  // turn, so newly appearing/unknown MCP tools fail closed.
   const disallowed = [...BUILTIN_BLOCK, ...(o.disallowedTools ?? [])];
   args.push("--disallowed-tools", disallowed.join(","));
+  if (o.allowedTools) args.push("--tools", o.allowedTools.join(","));
   args.push("--mcp-config", o.mcpConfigPath);
   if (o.sessionId) args.push("--resume", o.sessionId);
   args.push("--append-system-prompt", o.system);
@@ -64,15 +67,17 @@ export interface VoiceBrainOpts {
   cwd: string; // STABLE per launch — --resume is dir-scoped
   timeoutMs?: number; // default 60_000
   model?: string;
-  /** Write/destructive MCP tools blocked on normal turns; allowed only on a
-   *  confirmed-write turn (allowWrites=true). */
+  /** Write/destructive MCP tools blocked on normal turns. An authorized turn
+   * exposes exactly one tool and a PreToolUse hook enforces exact arguments. */
   writeTools: string[];
+  /** Known read-only Foxy/connector tools allowed on normal turns. */
+  readTools: string[];
   mcpConfigPath: string;
   /** Static prompt, or a per-turn resolver (e.g. base + editable rules file
    *  read fresh each turn so owner edits apply on the next question). */
   system: string | (() => string);
   maxTurns?: number;
-  /** Settings file passed to every turn (hook isolation). */
+  /** Settings file passed to every turn (hook isolation + authorization). */
   settingsPath?: string;
 }
 
@@ -128,12 +133,16 @@ export class VoiceBrain {
     prompt: string,
     sessionId?: string,
     model?: string,
-    allowWrites = false,
+    authorization?: AuthorizedVoiceToolInvocation,
   ): Promise<VoiceReply> {
     const command = this.opts.command ?? "claude";
     const args = buildVoiceArgs({
-      // Writes blocked on normal turns; allowed only after spoken confirmation.
-      disallowedTools: allowWrites ? undefined : this.opts.writeTools,
+      disallowedTools: authorization
+        ? this.opts.writeTools.filter((name) => name !== authorization.toolName)
+        : this.opts.writeTools,
+      allowedTools: authorization
+        ? [authorization.toolName]
+        : this.opts.readTools,
       mcpConfigPath: this.opts.mcpConfigPath,
       system: this.resolveSystem(),
       model: model ?? this.opts.model, // per-turn tier (haiku/sonnet) overrides default
@@ -191,7 +200,15 @@ export class VoiceBrain {
           resolve({ text: stdout });
         }
       });
-      child.stdin.write(prompt);
+      child.stdin.write(
+        authorization
+          ? buildAuthorizedExecutionPrompt(
+              authorization.toolName,
+              authorization.toolVersion,
+              authorization.arguments,
+            )
+          : prompt,
+      );
       child.stdin.end();
     });
   }
@@ -203,12 +220,17 @@ export class VoiceBrain {
     prompt: string,
     sessionId: string | undefined,
     model: string | undefined,
-    allowWrites: boolean,
+    authorization: AuthorizedVoiceToolInvocation | undefined,
     onDelta: (text: string, msgIndex: number) => void,
   ): Promise<VoiceReply> {
     const command = this.opts.command ?? "claude";
     const args = buildVoiceArgs({
-      disallowedTools: allowWrites ? undefined : this.opts.writeTools,
+      disallowedTools: authorization
+        ? this.opts.writeTools.filter((name) => name !== authorization.toolName)
+        : this.opts.writeTools,
+      allowedTools: authorization
+        ? [authorization.toolName]
+        : this.opts.readTools,
       mcpConfigPath: this.opts.mcpConfigPath,
       system: this.resolveSystem(),
       model: model ?? this.opts.model,
@@ -261,7 +283,15 @@ export class VoiceBrain {
           );
         }
       });
-      child.stdin.write(prompt);
+      child.stdin.write(
+        authorization
+          ? buildAuthorizedExecutionPrompt(
+              authorization.toolName,
+              authorization.toolVersion,
+              authorization.arguments,
+            )
+          : prompt,
+      );
       child.stdin.end();
     });
   }

@@ -38,7 +38,7 @@ const base = {
   eq(strip(s), strip(b), "non-format args identical");
 }
 
-// 4. Foxy sessions are hook-free via a settings FILE path — inline JSON gets
+// 4. Foxy sessions load their app-owned authorization hooks via a settings FILE path — inline JSON gets
 // its quotes eaten by cmd.exe under shell:true ("Invalid JSON provided to
 // --settings", live-hit). A bare path survives shell joining.
 {
@@ -50,7 +50,26 @@ const base = {
 }
 {
   const a = buildVoiceArgs({ ...base, settingsPath: "C:/x/s.json", stream: true });
-  ok(a.indexOf("--settings") >= 0, "streaming turns hook-free too");
+  ok(a.indexOf("--settings") >= 0, "streaming turns use the same policy file");
+}
+
+// 5. An authorized turn exposes exactly one registered tool. Normal turns do
+//    not carry an allowlist, and dangerous built-ins remain denied.
+{
+  const a = buildVoiceArgs({
+    ...base,
+    allowedTools: ["mcp__test__write"],
+    disallowedTools: ["mcp__test__other_write"],
+  });
+  const i = a.indexOf("--tools");
+  eq(a[i + 1], "mcp__test__write", "authorized turn allowlists one exact tool");
+  const denied = a[a.indexOf("--disallowed-tools") + 1];
+  ok(denied.includes("mcp__test__other_write"), "other write stays denied");
+  ok(denied.includes("Bash") && denied.includes("Write"), "dangerous built-ins always denied");
+}
+{
+  const a = buildVoiceArgs(base);
+  ok(!a.includes("--tools"), "normal turn has no write allowlist");
 }
 {
   const a = buildVoiceArgs(base);
@@ -58,4 +77,3 @@ const base = {
 }
 
 report("voice-args");
-

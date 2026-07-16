@@ -26,6 +26,14 @@ export interface HookHttpServerEvents {
   }) => void;
 }
 
+export interface VoiceToolAuthorizationRequest {
+  hookEventName: "PreToolUse" | "PostToolUse" | "PostToolUseFailure";
+  toolName: string;
+  toolInput: Record<string, unknown>;
+  toolUseId?: string;
+  sessionId?: string;
+}
+
 class HookHttpServer extends EventEmitter {
   private server: http.Server | null = null;
   private port = MIN_PORT;
@@ -37,6 +45,13 @@ class HookHttpServer extends EventEmitter {
         query: Record<string, string>,
       ) => { status: number; json: any })
     | null = null;
+  private voiceToolAuthorizationHandler:
+    | ((request: VoiceToolAuthorizationRequest) => {
+        allow: boolean;
+        reason: string;
+        updatedInput?: Record<string, unknown>;
+      })
+    | null = null;
 
   setVoiceDataHandler(
     token: string,
@@ -47,6 +62,20 @@ class HookHttpServer extends EventEmitter {
   ): void {
     this.voiceToken = token;
     this.voiceHandler = handler;
+  }
+
+  setVoiceToolAuthorizationHandler(
+    token: string,
+    handler: (request: VoiceToolAuthorizationRequest) => {
+      allow: boolean;
+      reason: string;
+      updatedInput?: Record<string, unknown>;
+    },
+  ): void {
+    if (this.voiceToken && this.voiceToken !== token)
+      throw new Error("Voice authorization token does not match voice data token");
+    this.voiceToken = token;
+    this.voiceToolAuthorizationHandler = handler;
   }
 
   async start(): Promise<number> {
@@ -120,6 +149,11 @@ class HookHttpServer extends EventEmitter {
       this.handleOAuthCallback(req, res);
     } else if (method === "POST" && url === "/hook") {
       this.handleHook(req, res);
+    } else if (
+      method === "POST" &&
+      url === "/agent/voice/tool-authorization"
+    ) {
+      this.handleVoiceToolAuthorization(req, res);
     } else if (method === "POST" && url === "/input") {
       this.handleInput(req, res);
     } else if (method === "POST" && url === "/install") {
@@ -221,6 +255,77 @@ class HookHttpServer extends EventEmitter {
         res.end(JSON.stringify({ error: "internal" }));
       }
     }
+  }
+
+  private handleVoiceToolAuthorization(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): void {
+    const rawToken = req.headers["x-foxy-voice-token"];
+    const token = Array.isArray(rawToken) ? undefined : rawToken;
+    if (
+      !this.voiceToolAuthorizationHandler ||
+      !this.voiceToken ||
+      token !== this.voiceToken
+    ) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    this.readBody(req, res, MAX_BODY_HOOK, (body) => {
+      try {
+        const raw = JSON.parse(body) as Record<string, unknown>;
+        const hookEventName = raw.hook_event_name;
+        if (
+          hookEventName !== "PreToolUse" &&
+          hookEventName !== "PostToolUse" &&
+          hookEventName !== "PostToolUseFailure"
+        ) {
+          throw new Error("Unsupported hook event");
+        }
+        const toolName = raw.tool_name;
+        const toolInput = raw.tool_input;
+        if (
+          typeof toolName !== "string" ||
+          typeof toolInput !== "object" ||
+          toolInput === null ||
+          Array.isArray(toolInput)
+        ) {
+          throw new Error("Invalid tool hook payload");
+        }
+        const decision = this.voiceToolAuthorizationHandler!({
+          hookEventName,
+          toolName,
+          toolInput: toolInput as Record<string, unknown>,
+          toolUseId:
+            typeof raw.tool_use_id === "string" ? raw.tool_use_id : undefined,
+          sessionId:
+            typeof raw.session_id === "string" ? raw.session_id : undefined,
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (hookEventName === "PreToolUse") {
+          res.end(
+            JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: decision.allow ? "allow" : "deny",
+                permissionDecisionReason: decision.reason.slice(0, 300),
+                ...(decision.allow && decision.updatedInput
+                  ? { updatedInput: decision.updatedInput }
+                  : {}),
+              },
+            }),
+          );
+        } else {
+          res.end(JSON.stringify({ status: "recorded" }));
+        }
+      } catch {
+        // Malformed authorization requests fail closed and never enter the
+        // general hook event stream.
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid authorization request" }));
+      }
+    });
   }
 
   private handleHook(

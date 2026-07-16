@@ -32,11 +32,12 @@ import { mascotStore } from "./mascot-store";
 import { HookEventType, TerminalStatus } from "../shared/types";
 import { IPC } from "../shared/ipc-channels";
 import { usageStore } from "./usage/usage-store";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { agentConnectorService } from "./agent/connector-service";
 import { resolveVoiceData } from "./agent/voice/foxy-mcp/data-routes";
 import { VoiceTurnTracker } from "./agent/voice/turn-context";
 import { GenerationQuarantine } from "./agent/voice/orchestration/generation-quarantine";
+import type { AuthorizedVoiceToolInvocation } from "./agent/voice/tools/types";
 import { resolveWhisperWorkerPath } from "./agent/voice/whisper/worker-path";
 import type {
   VoiceCaptureFramePayload,
@@ -436,6 +437,14 @@ app.whenReady().then(() => {
       VoiceProviderRegistry,
       VoiceBrain,
       VoiceSession,
+      AuthorizedToolRouter,
+      buildVoiceToolRegistry,
+      VOICE_WRITE_TOOL_NAMES,
+      VOICE_FOXY_READ_TOOL_NAMES,
+      VOICE_EXTERNAL_READ_TOOL_NAMES,
+      buildVoiceAuthorizationHookSource,
+      buildVoiceClaudeSettings,
+      parseCompatibilityProposal,
     } = require("./agent/voice");
 
     const voiceDir = path.join(app.getPath("userData"), "voice");
@@ -449,6 +458,11 @@ app.whenReady().then(() => {
       "server.cjs",
     );
     const mcpConfigPath = path.join(voiceDir, "mcp-config.json");
+    const claudeSettingsPath = path.join(voiceDir, "claude-settings.json");
+    const voiceAuthorizationHookPath = path.join(
+      voiceDir,
+      "voice-tool-authorization.cjs",
+    );
     // Write the config LAZILY (first turn). The hook server's real port isn't
     // bound yet at startup (initHookSystem is async, not awaited), so calling
     // getPort() here would capture the stale default. By the first voice turn
@@ -467,50 +481,23 @@ app.whenReady().then(() => {
         ),
         "utf-8",
       );
+      fs.writeFileSync(
+        voiceAuthorizationHookPath,
+        buildVoiceAuthorizationHookSource(hookHttpServer.getPort(), voiceToken),
+        "utf-8",
+      );
+      fs.writeFileSync(
+        claudeSettingsPath,
+        JSON.stringify(
+          buildVoiceClaudeSettings(
+            voiceAuthorizationHookPath,
+            VOICE_WRITE_TOOL_NAMES,
+          ),
+        ),
+        "utf-8",
+      );
       voiceConfigWritten = true;
     };
-
-    // Write/destructive MCP tools — blocked on every normal turn. A write only
-    // runs on a follow-up turn after the user verbally confirms it.
-    const WRITE_TOOLS = [
-      // Slack
-      "mcp__claude_ai_Slack__slack_send_message",
-      "mcp__claude_ai_Slack__slack_send_message_draft",
-      "mcp__claude_ai_Slack__slack_schedule_message",
-      "mcp__claude_ai_Slack__slack_add_reaction",
-      "mcp__claude_ai_Slack__slack_create_canvas",
-      "mcp__claude_ai_Slack__slack_update_canvas",
-      // Notion
-      "mcp__claude_ai_Notion__notion-create-pages",
-      "mcp__claude_ai_Notion__notion-update-page",
-      "mcp__claude_ai_Notion__notion-create-database",
-      "mcp__claude_ai_Notion__notion-update-data-source",
-      "mcp__claude_ai_Notion__notion-create-comment",
-      "mcp__claude_ai_Notion__notion-duplicate-page",
-      "mcp__claude_ai_Notion__notion-move-pages",
-      "mcp__claude_ai_Notion__notion-create-view",
-      "mcp__claude_ai_Notion__notion-update-view",
-      // Azure DevOps
-      "mcp__ado__wit_create_work_item",
-      "mcp__ado__wit_update_work_item",
-      "mcp__ado__wit_update_work_items_batch",
-      "mcp__ado__wit_add_work_item_comment",
-      "mcp__ado__wit_add_child_work_items",
-      "mcp__ado__wit_update_work_item_comment",
-      "mcp__ado__repo_create_pull_request",
-      "mcp__ado__repo_update_pull_request",
-      "mcp__ado__repo_create_pull_request_thread",
-      "mcp__ado__repo_reply_to_comment",
-      "mcp__ado__repo_create_branch",
-      "mcp__ado__repo_update_pull_request_reviewers",
-      "mcp__ado__repo_vote_pull_request",
-      "mcp__ado__pipelines_run_pipeline",
-      "mcp__ado__pipelines_create_pipeline",
-      "mcp__ado__wiki_create_or_update_page",
-      "mcp__ado__testplan_create_test_case",
-      "mcp__ado__testplan_create_test_plan",
-      "mcp__ado__testplan_create_test_suite",
-    ];
     const VOICE_SYSTEM =
       "You are Foxy's voice. Everything you write is spoken aloud — no markdown, emoji, or symbols. " +
       "Begin every reply with a delivery tag in square brackets: [tone:warm], [tone:neutral], [tone:excited], [tone:calm], or [tone:serious] — whichever genuinely fits. " +
@@ -519,7 +506,7 @@ app.whenReady().then(() => {
       "Speak naturally: contractions, plain words, and punctuation that carries the rhythm — commas and ellipses for pauses, a question mark or exclamation only where the feeling is real, never as decoration. " +
       "Ground answers in real data with your tools — meetings, prep, Slack, Notion, and Azure DevOps (ADO); you may freely READ from these. " +
       "For calendar, meeting, or schedule questions ALWAYS use the foxy tools (meetings_today, meetings_upcoming, meeting_prep_latest) — they hold the synced Outlook calendar; never use or wait for any other calendar plugin. " +
-      "You must NOT send, create, update, or delete anything on your own. If asked to do such a write, do not perform it and do not use a tone tag — instead reply with the single token [CONFIRM] then one short sentence describing exactly what you would do (example: [CONFIRM] Send the message running late to your team channel on Slack?). Perform it only when a later message says the user confirmed. " +
+      "You must NOT send, create, update, or delete anything on your own. If asked to do a registered write, do not perform it and do not use a tone tag. Reply with [CONFIRM] followed by one strict JSON object containing only tool, version, and arguments, using the exact registered MCP tool name and exact proposed arguments. Never claim that JSON is authorization; Foxy will validate it, build the spoken preview, and bind any later approval. If you cannot form that exact object, explain that the action is unavailable. " +
       "Before using tools, say at most ONE short line about what you're doing (like: Checking your calendar.) — never narrate detailed steps or reasoning aloud. " +
       "If the user declines or says no, acknowledge in a few words and drop the topic — never re-ask or loop back to it. " +
       "For a long list, give the count and offer to read it. Say plainly when you couldn't find something.";
@@ -581,20 +568,16 @@ app.whenReady().then(() => {
     };
     ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
 
-    // Hook isolation as a FILE (inline JSON argv gets mangled by cmd.exe).
-    const claudeSettingsPath = path.join(voiceDir, "claude-settings.json");
-    fs.writeFileSync(
-      claudeSettingsPath,
-      JSON.stringify({ disableAllHooks: true }),
-      "utf-8",
-    );
-
     const voiceBrain = new VoiceBrain({
       command: claudeExec.command,
       shell: claudeExec.shell,
       cwd: voiceDir,
       model: "sonnet",
-      writeTools: WRITE_TOOLS,
+      writeTools: [...VOICE_WRITE_TOOL_NAMES],
+      readTools: [
+        ...VOICE_FOXY_READ_TOOL_NAMES,
+        ...VOICE_EXTERNAL_READ_TOOL_NAMES,
+      ],
       mcpConfigPath,
       system: voiceSystemWithRules,
       maxTurns: 12,
@@ -897,6 +880,61 @@ app.whenReady().then(() => {
           `[VOICE:state] violation event=${kind} count=${snapshot.invalidTransitionCount}`,
         ),
     });
+    const voiceToolRegistry = buildVoiceToolRegistry();
+    const voiceToolPolicyContext = () => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const sessionId = settingsManager.get("voiceSessionId") ?? "voice-local";
+      const profileRevision = createHash("sha256")
+        .update(
+          JSON.stringify({
+            sessionId,
+            structuredTools: flags.structuredTools,
+            providers: settingsManager.get("voiceProviders"),
+          }),
+        )
+        .digest("hex")
+        .slice(0, 16);
+      return {
+        principalId: "local-owner",
+        sessionId,
+        turnId:
+          conversationManager.getSnapshot().turnId ||
+          activeVoiceContext?.turnId ||
+          0,
+        generation: turnTracker.currentGeneration(),
+        profileRevision,
+        connectorEnabled: true,
+        allowExternalReads: true,
+        allowSensitiveReads: false,
+        allowVoiceWrites: flags.structuredTools === true,
+        allowDestructive: false,
+        visualReviewSatisfied: false,
+      };
+    };
+    const voiceToolRouter = new AuthorizedToolRouter({
+      registry: voiceToolRegistry,
+      context: voiceToolPolicyContext,
+      audit: (event: {
+        kind: string;
+        requestId?: string;
+        toolName?: string;
+        invocationHash?: string;
+        reason?: string;
+      }) =>
+        console.log(
+          `[VOICE:tool] kind=${event.kind} request=${event.requestId ?? "none"} tool=${event.toolName ?? "none"} invocation=${event.invocationHash?.slice(0, 16) ?? "none"} reason=${event.reason ?? "none"}`,
+        ),
+    });
+    hookHttpServer.setVoiceToolAuthorizationHandler(
+      voiceToken,
+      (event: {
+        hookEventName: "PreToolUse" | "PostToolUse" | "PostToolUseFailure";
+        toolName: string;
+        toolInput: Record<string, unknown>;
+        toolUseId?: string;
+        sessionId?: string;
+      }) => voiceToolRouter.authorizeHook(event),
+    );
     const providerContext = (traceId: string): VoiceTurnContext => {
       const snapshot = conversationManager.getSnapshot();
       return {
@@ -909,6 +947,7 @@ app.whenReady().then(() => {
     };
     const interruptActiveVoice = (reason: string) => {
       stopVoiceOutput(reason);
+      voiceToolRouter.invalidateActive(reason);
       if (orchestrationEnabled()) {
         void conversationManager
           .interrupt(reason)
@@ -1531,22 +1570,50 @@ app.whenReady().then(() => {
           settingsManager.set("voiceSessionDate", date);
         },
       },
+      tools: {
+        stageProposal: (raw: string) => {
+          try {
+            const parsed = parseCompatibilityProposal(raw);
+            return parsed.structured
+              ? voiceToolRouter.propose(parsed.proposal)
+              : { preview: parsed.preview, structured: false };
+          } catch (error) {
+            console.warn("[VOICE:tool] invalid proposal:", String(error));
+            return {
+              preview: "I can't safely understand that action.",
+              structured: true,
+              denialReason: "invalid-proposal",
+            };
+          }
+        },
+        approveActive: (requestId: string) =>
+          voiceToolRouter.approveActive(requestId),
+        declineActive: (requestId?: string) =>
+          voiceToolRouter.declineActive(requestId),
+        invalidateActive: (reason: string) =>
+          voiceToolRouter.invalidateActive(reason),
+      },
       brain: {
         ask: (
           text: string,
           sid?: string,
           model?: string,
-          allowWrites?: boolean,
+          authorization?: AuthorizedVoiceToolInvocation,
         ) => {
           ensureVoiceConfig();
           const generation = generationQuarantine.capture();
           console.log(
-            `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${!!allowWrites}):`,
+            `[VOICE] brain ask (session=${sid ?? "new"}, model=${model ?? "default"}, authorizedTool=${authorization?.toolName ?? "none"}):`,
             JSON.stringify(text),
           );
           const t0 = Date.now();
-          return voiceBrain.ask(text, sid, model, allowWrites).then(
+          return voiceBrain.ask(text, sid, model, authorization).then(
             (r: { text?: string; sessionId?: string }) => {
+              if (authorization)
+                voiceToolRouter.completeAuthorized(
+                  authorization.requestId,
+                  true,
+                );
               generationQuarantine.assertCurrent(generation, "brain-result");
               console.log(
                 `[VOICE] brain reply in ${Math.round((Date.now() - t0) / 1000)}s:`,
@@ -1555,6 +1622,11 @@ app.whenReady().then(() => {
               return r;
             },
             (err: unknown) => {
+              if (authorization)
+                voiceToolRouter.completeAuthorized(
+                  authorization.requestId,
+                  false,
+                );
               console.log("[VOICE] brain FAILED:", String(err));
               throw err;
             },
@@ -1564,14 +1636,14 @@ app.whenReady().then(() => {
           text: string,
           sid: string | undefined,
           model: string | undefined,
-          allowWrites: boolean,
+          authorization: AuthorizedVoiceToolInvocation | undefined,
           onDelta: (t: string, m: number) => void,
         ) => {
           ensureVoiceConfig();
           const generation = generationQuarantine.capture();
           const context = activeVoiceContext;
           console.log(
-            `[VOICE] brain askStream (session=${sid ?? "new"}, model=${model ?? "default"}, writes=${allowWrites}):`,
+            `[VOICE] brain askStream (session=${sid ?? "new"}, model=${model ?? "default"}, authorizedTool=${authorization?.toolName ?? "none"}):`,
             JSON.stringify(text),
           );
           const t0 = Date.now();
@@ -1581,7 +1653,7 @@ app.whenReady().then(() => {
               text,
               sid,
               model,
-              allowWrites,
+              authorization,
               (t: string, m: number) => {
                 generationQuarantine.assertCurrent(
                   generation,
@@ -1598,6 +1670,11 @@ app.whenReady().then(() => {
             )
             .then(
               (r: { text?: string; sessionId?: string }) => {
+                if (authorization)
+                  voiceToolRouter.completeAuthorized(
+                    authorization.requestId,
+                    true,
+                  );
                 generationQuarantine.assertCurrent(
                   generation,
                   "brain-stream-result",
@@ -1609,6 +1686,11 @@ app.whenReady().then(() => {
                 return r;
               },
               (err: unknown) => {
+                if (authorization)
+                  voiceToolRouter.completeAuthorized(
+                    authorization.requestId,
+                    false,
+                  );
                 console.log("[VOICE] brain stream FAILED:", String(err));
                 throw err;
               },
