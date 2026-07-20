@@ -1,5 +1,48 @@
 # Foxy — Development Changelog
 
+## 2026-07-20 — NVIDIA cloud conversation provider foundation
+
+### Done
+
+- Added an opt-in NVIDIA Build/NIM conversation provider using the official
+  OpenAI-compatible `/v1/chat/completions` API, including SSE streaming,
+  cancellation, categorized errors, token/timing telemetry, and credential
+  validation through `/v1/models`.
+- Added a provider-neutral chat contract and declarative catalog for GLM 5.2,
+  Kimi K2.6, Nemotron 3 Ultra, MiniMax M3, and DiffusionGemma. Per-model
+  defaults and thinking/reasoning extensions are normalized in the adapter.
+- Added deterministic capability/latency routing with per-task overrides and a
+  default exclusion for MiniMax M3's non-commercial/evaluation use policy.
+- Extended OS-encrypted credential profiles with an `llm` kind and added a
+  dedicated validated settings/IPC/UI flow. Claude remains the safe default;
+  cloud prompt/context transmission requires explicit consent and a validated
+  NVIDIA profile.
+- Added a hybrid voice brain. Existing tool/connector and authorized-write
+  turns stay on Claude. NVIDIA failures can fall back to Claude only when
+  enabled and before any streamed cloud output; cancellation never falls back.
+  Provider reasoning is never sent to display or speech.
+- Added content-free route/provider audit metadata and a production design with
+  rollout and manual acceptance guidance.
+
+### Verification
+
+- Added four harnesses for settings privacy/fail-closed migration, catalog and
+  license routing, model-specific payload/SSE/cancellation behavior, and hybrid
+  routing/fallback/no-duplicate behavior.
+- Full voice regression suite: all 86 harnesses pass. Main and preload TypeScript
+  builds and usage-panel production build pass.
+
+### Not done, and why
+
+- No pasted key was copied into code, tests, logs, or settings. Live API tests
+  require a newly rotated key entered by the owner through Foxy's encrypted UI.
+- NVIDIA tool execution remains off because it must first match Foxy's exact
+  schema, risk, approval-token, and idempotency guarantees.
+- Vision/video input is represented by the common contract but not exposed in
+  voice UI until attachment-specific consent and bounded preprocessing exist.
+- Automatic routing remains opt-in pending live latency, quality, quota, and
+  license acceptance across the selected NVIDIA models.
+
 ## 2026-07-20 — Conflict-free Foxy voice shortcut
 
 ### Done

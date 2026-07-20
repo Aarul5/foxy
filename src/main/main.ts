@@ -464,6 +464,12 @@ app.whenReady().then(() => {
       buildVoiceClaudeSettings,
       parseCompatibilityProposal,
     } = require("./agent/voice");
+    const {
+      NvidiaChatAdapter,
+      NvidiaConversationBrain,
+      HybridVoiceBrain,
+      validateNvidiaCredential,
+    } = require("./agent/llm");
 
     const voiceDir = path.join(app.getPath("userData"), "voice");
     if (!fs.existsSync(voiceDir)) fs.mkdirSync(voiceDir, { recursive: true });
@@ -619,7 +625,7 @@ app.whenReady().then(() => {
     };
     ipcMain.handle(IPC.VOICE_RULES_OPEN, () => shell.openPath(rulesPath));
 
-    const voiceBrain = new VoiceBrain({
+    const claudeVoiceBrain = new VoiceBrain({
       command: claudeExec.command,
       shell: claudeExec.shell,
       cwd: voiceDir,
@@ -902,6 +908,74 @@ app.whenReady().then(() => {
       GOOGLE_GEMINI_CREDENTIAL_PROVIDER_ID,
       validateGeminiTtsCredential,
     );
+    const unregisterNvidiaValidator = voiceProviderService.registerValidator(
+      "nvidia",
+      validateNvidiaCredential,
+    );
+    const resolveNvidiaProfile = () => {
+      const profileId = settingsManager.get("llmProviders").nvidiaProfileId;
+      if (!profileId) return null;
+      const profile = voiceProviderService.listProfiles().find(
+        (candidate: { profileId: string; providerId: string; kinds: string[] }) =>
+          candidate.profileId === profileId && candidate.providerId === "nvidia" &&
+          candidate.kinds.includes("llm"),
+      );
+      if (!profile) return null;
+      return {
+        apiKey: voiceProviderService.resolveCredential(profileId),
+        endpoint: profile.endpoint,
+      };
+    };
+    const nvidiaAdapter = new NvidiaChatAdapter({
+      resolveProfile: resolveNvidiaProfile,
+      defaultModel: () => settingsManager.get("llmProviders").defaultNvidiaModel,
+      onTelemetry: (event: {
+        model: string;
+        operation: string;
+        outcome: string;
+        elapsedMs: number;
+        firstOutputMs?: number;
+        errorCategory?: string;
+        usage?: { inputTokens?: number; outputTokens?: number };
+      }) => {
+        console.log(
+          `[VOICE:llm] provider=nvidia model=${event.model} operation=${event.operation} outcome=${event.outcome} elapsedMs=${event.elapsedMs} firstOutputMs=${event.firstOutputMs ?? "-"}`,
+        );
+        audit.voice("llm.provider", {
+          providerId: "nvidia",
+          model: event.model,
+          operation: event.operation,
+          outcome: event.outcome,
+          elapsedMs: event.elapsedMs,
+          firstOutputMs: event.firstOutputMs,
+          errorCategory: event.errorCategory,
+          inputTokens: event.usage?.inputTokens,
+          outputTokens: event.usage?.outputTokens,
+        });
+      },
+    });
+    const nvidiaVoiceBrain = new NvidiaConversationBrain({
+      provider: nvidiaAdapter,
+      getSettings: () => settingsManager.get("llmProviders"),
+      system: voiceSystemWithRules,
+    });
+    const voiceBrain = new HybridVoiceBrain({
+      claude: claudeVoiceBrain,
+      nvidia: nvidiaVoiceBrain,
+      getSettings: () => settingsManager.get("llmProviders"),
+      nvidiaReady: () => {
+        const profileId = settingsManager.get("llmProviders").nvidiaProfileId;
+        return !!profileId && voiceProviderService.listProfiles().some(
+          (profile: { profileId: string; providerId: string; kinds: string[]; validationStatus: string }) =>
+            profile.profileId === profileId && profile.providerId === "nvidia" &&
+            profile.kinds.includes("llm") && profile.validationStatus === "valid",
+        );
+      },
+      onRoute: (event: { provider: string; reason: string; outcome?: string; errorCategory?: string }) => {
+        console.log(`[VOICE:llm-route] provider=${event.provider} outcome=${event.outcome ?? "selected"} reason=${event.reason}`);
+        audit.voice("llm.route", event);
+      },
+    });
     const resolveOpenAiTtsProfile = () => {
       const profileId = settingsManager.get("voiceProviders").cloudTtsProfileId;
       if (!profileId) return null;
@@ -3184,6 +3258,7 @@ app.whenReady().then(() => {
       ipcMain.removeListener(IPC.VOICE_BEHAVIOR_EVENT, voiceBehaviorHandler);
       unregisterOpenAiValidator();
       unregisterGeminiValidator();
+      unregisterNvidiaValidator();
       voiceBrain.dispose();
       providerRegistry.dispose();
       conversationManager.dispose();

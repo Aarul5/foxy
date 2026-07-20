@@ -21,6 +21,11 @@ import {
 } from "../shared/voice-provider-settings";
 import { validateRendererSettingWrite } from "./settings-write-policy";
 import { migrateVoiceHotkey } from "../shared/voice-hotkey";
+import {
+  cloneLlmProviderSettings,
+  migrateLlmProviderSettings,
+  validateLlmProviderSettings,
+} from "../shared/llm-provider-settings";
 
 const SETTINGS_FILE = "foxy-settings.json";
 
@@ -55,6 +60,7 @@ class SettingsManager {
       voiceProviders: defaultVoiceProviderSettings(
         DEFAULT_SETTINGS.voiceTtsVoice,
       ),
+      llmProviders: cloneLlmProviderSettings(DEFAULT_SETTINGS.llmProviders),
     };
   }
 
@@ -116,6 +122,11 @@ class SettingsManager {
       migrated = true;
     }
     settings.voiceProviders = migratedVoiceProviders;
+
+    const migratedLlmProviders = migrateLlmProviderSettings(raw.llmProviders);
+    if (JSON.stringify(raw.llmProviders) !== JSON.stringify(migratedLlmProviders))
+      migrated = true;
+    settings.llmProviders = migratedLlmProviders;
 
     // Migrate old flat claudeIntegration / hookInstalled fields
     if ("claudeIntegration" in raw || "hookInstalled" in raw) {
@@ -180,6 +191,7 @@ class SettingsManager {
       ...this.settings,
       voiceFeatureFlags: { ...this.settings.voiceFeatureFlags },
       voiceProviders: cloneVoiceProviderSettings(this.settings.voiceProviders),
+      llmProviders: cloneLlmProviderSettings(this.settings.llmProviders),
     };
   }
 
@@ -187,6 +199,9 @@ class SettingsManager {
     const next = { ...partial };
     if (next.voiceProviders !== undefined) {
       next.voiceProviders = validateVoiceProviderSettings(next.voiceProviders);
+    }
+    if (next.llmProviders !== undefined) {
+      next.llmProviders = validateLlmProviderSettings(next.llmProviders);
     }
     Object.assign(this.settings, next);
     if (typeof next.voiceTtsVoice === "string") {

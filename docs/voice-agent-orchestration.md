@@ -37,7 +37,7 @@ This design is grounded in the current `foxy-connector` implementation.
 | Wake listening | Shared local wake gate supports “Hey Foxy” and “Foxy” without stealing foreground stream ownership | Measure false wakes/misses and speaker-echo behavior on representative devices |
 | STT | Supervised local streaming Whisper, stable partial hints, 60 s frame bounds, 90 s cold allowance, bounded batch fallback and warm retries; opt-in OpenAI Realtime adapter | Live slow-CPU and network-loss timing matrix |
 | Conversation | Main-process `ConversationManager`, reducer, typed event bus, turn generation, quarantine, and compatibility `VoiceSession` facade | Continue removing compatibility-only distributed UI state after rollout |
-| LLM | Streamed Claude CLI; reusable read-only Haiku `stream-json` lane; one-shot Sonnet/write lanes; device-local time/date/day intents | First non-local cold turn and provider/network latency remain real; run live subscription smoke |
+| LLM | Hybrid Claude CLI/NVIDIA brain; normalized streaming contract, five-model capability catalog, explicit cloud consent, deterministic routing, cancellation, safe fallback, and device-local time/date/day intents | Live NVIDIA key/model latency-quality acceptance; cloud tool and multimodal lanes remain gated |
 | Tools | Application-owned registry, schemas, risk policy, invocation-bound tokens, authorization hook, idempotency, and exact-argument router behind `structuredTools` | Owner acceptance of write catalogs and destructive review UX |
 | TTS | Normalized local Kokoro plus opt-in OpenAI and Google Gemini streaming adapters, safe segment fallback, cancellation, catalog cache, and unified speech pipeline | Physical voice quality, live Gemini preview stability, and cloud region/terms acceptance |
 | Speaker | Bounded sequenced playback, stale-generation rejection, immediate flush, underrun/duplex diagnostics | Acoustic render-reference/ERLE validation across speaker layouts |
@@ -579,6 +579,14 @@ Production preferences:
 - Separate display text from speakable text; do not infer tool permissions from spoken prose.
 - Do not speak hidden reasoning, nested tool output, JSON, or untrusted connector instructions.
 - Allow one short progress sentence before a slow tool, then remain quiet unless the tool exceeds a configurable threshold.
+
+The implemented NVIDIA path is detailed in
+[`cloud-llm-provider-orchestration.md`](cloud-llm-provider-orchestration.md).
+Claude remains the default and retains all connector/tool turns. NVIDIA is
+eligible only with an explicitly selected, validated encrypted profile and
+cloud-prompt consent. Model differences are data in a capability catalog;
+reasoning deltas remain separate from speakable text, cancellation never
+falls back, and fallback after partial streamed output is forbidden.
 
 ### 7.7 Tool router
 
@@ -1147,7 +1155,7 @@ Current compatibility mapping:
 
 1. Resolved for this release: supervised local faster-whisper streaming with bounded batch fallback; a different engine requires contract/latency evidence.
 2. Whether to ship an explicit AEC model/native module or rely on Chromium AEC plus measured duplex demotion for the first release.
-3. Resolved for native Claude installations: CLI `stream-json` input/output process reuse for compatible read-only Haiku turns; shell shims, Sonnet, and writes remain one-shot.
+3. Resolved for native Claude installations: CLI `stream-json` input/output process reuse for compatible read-only Haiku turns; shell shims, Sonnet, and writes remain one-shot. NVIDIA Build/NIM is the first opt-in cloud LLM provider behind the shared contract; tool execution stays on Claude pending permission-parity evidence.
 4. Whether sensitive-read consent is per connector, per session, or per data category.
 5. Supported minimum CPU/RAM and whether neural VAD, STT, and Kokoro may run concurrently on that floor.
 6. Whether multilingual input is in the first production scope or follows English `base.en` stabilization.

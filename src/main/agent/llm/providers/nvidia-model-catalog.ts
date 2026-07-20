@@ -1,0 +1,70 @@
+import type { LlmModelProfile } from "./types";
+
+export const NVIDIA_MODEL_CATALOG: readonly LlmModelProfile[] = [
+  {
+    id: "z-ai/glm-5.2",
+    label: "GLM 5.2",
+    providerId: "nvidia",
+    capabilities: ["text", "reasoning", "tool-calling", "multilingual", "structured-output"],
+    strengths: ["conversation", "text", "reasoning", "tool-calling", "structured-output"],
+    contextTokens: 1_000_000,
+    defaultMaxTokens: 16_384,
+    latencyClass: "balanced",
+    licenseUse: "commercial-ok",
+    defaults: { temperature: 1, topP: 1, seed: 42 },
+  },
+  {
+    id: "moonshotai/kimi-k2.6",
+    label: "Kimi K2.6",
+    providerId: "nvidia",
+    capabilities: ["text", "reasoning", "tool-calling", "vision", "video", "multilingual", "structured-output"],
+    strengths: ["tool-calling", "vision", "video", "reasoning", "text"],
+    contextTokens: 262_144,
+    defaultMaxTokens: 16_384,
+    latencyClass: "deliberate",
+    licenseUse: "commercial-ok",
+    defaults: { temperature: 1, topP: 1, seed: 0 },
+  },
+  {
+    id: "nvidia/nemotron-3-ultra-550b-a55b",
+    label: "Nemotron 3 Ultra 550B",
+    providerId: "nvidia",
+    capabilities: ["text", "reasoning", "tool-calling", "multilingual", "structured-output"],
+    strengths: ["reasoning", "tool-calling", "multilingual", "structured-output"],
+    contextTokens: 1_000_000,
+    defaultMaxTokens: 16_384,
+    latencyClass: "deliberate",
+    licenseUse: "commercial-ok",
+    defaults: { temperature: 1, topP: 0.95 },
+    extensions: { enableThinking: true, reasoningBudget: 16_384 },
+  },
+  {
+    id: "minimaxai/minimax-m3",
+    label: "MiniMax M3 Preview",
+    providerId: "nvidia",
+    capabilities: ["text", "reasoning", "tool-calling", "vision", "video", "structured-output"],
+    strengths: ["vision", "video", "tool-calling", "text"],
+    contextTokens: 1_000_000,
+    defaultMaxTokens: 8_192,
+    latencyClass: "balanced",
+    licenseUse: "non-commercial-evaluation",
+    defaults: { temperature: 1, topP: 0.95 },
+  },
+  {
+    id: "google/diffusiongemma-26b-a4b-it",
+    label: "DiffusionGemma 26B A4B IT",
+    providerId: "nvidia",
+    capabilities: ["text", "reasoning", "tool-calling", "vision", "video", "multilingual", "structured-output"],
+    strengths: ["vision", "multilingual", "structured-output", "conversation", "text"],
+    contextTokens: 262_144,
+    defaultMaxTokens: 4_096,
+    latencyClass: "fast",
+    licenseUse: "commercial-ok",
+    defaults: { temperature: 1, topP: 0.95 },
+    extensions: { enableThinking: true },
+  },
+] as const;
+
+export function getNvidiaModelProfile(modelId: string): LlmModelProfile | undefined {
+  return NVIDIA_MODEL_CATALOG.find((model) => model.id === modelId);
+}

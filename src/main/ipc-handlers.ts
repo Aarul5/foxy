@@ -13,6 +13,11 @@ import { agentConnectorService } from "./agent/connector-service";
 import { interactionBroker } from "./interaction";
 import { getVoiceProviderService } from "./agent/voice/voice-provider-runtime";
 import { getVoiceDiagnostics } from "./agent/voice/observability";
+import {
+  LlmProviderSettingsValidationError,
+  validateLlmProviderSettings,
+} from "../shared/llm-provider-settings";
+import { NVIDIA_MODEL_CATALOG } from "./agent/llm/providers/nvidia-model-catalog";
 
 async function safeVoiceProviderIpc<T>(operation: () => T | Promise<T>) {
   try {
@@ -20,7 +25,8 @@ async function safeVoiceProviderIpc<T>(operation: () => T | Promise<T>) {
   } catch (error) {
     const known = error instanceof Error &&
       (error.name === "VoiceCredentialStoreError" ||
-        error.name === "VoiceProviderSettingsValidationError");
+        error.name === "VoiceProviderSettingsValidationError" ||
+        error.name === "LlmProviderSettingsValidationError");
     return {
       ok: false,
       error: known ? error.message : "Voice provider operation failed",
@@ -68,6 +74,45 @@ export function registerIpcHandlers(): void {
       diagnostics: getVoiceDiagnostics().snapshot(),
     })),
   );
+  const llmStatus = () => {
+    const settings = settingsManager.get("llmProviders");
+    const profiles = getVoiceProviderService().listProfiles()
+      .filter((profile) => profile.kinds.includes("llm"));
+    const selected = profiles.find((profile) => profile.profileId === settings.nvidiaProfileId);
+    const nvidiaActive = settings.preference === "nvidia" &&
+      settings.allowCloudPromptData && selected?.providerId === "nvidia" &&
+      selected.validationStatus === "valid";
+    return {
+      settings,
+      profiles,
+      models: NVIDIA_MODEL_CATALOG.map((model) => ({ ...model })),
+      active: nvidiaActive
+        ? { providerId: "nvidia", model: settings.defaultNvidiaModel, degraded: false }
+        : { providerId: "claude-cli", model: "sonnet", degraded: settings.preference === "nvidia" },
+    };
+  };
+  ipcMain.handle(IPC.LLM_PROVIDER_STATUS, () => safeVoiceProviderIpc(llmStatus));
+  ipcMain.handle(IPC.LLM_PROVIDER_SETTINGS_UPDATE, (_e, value: unknown) =>
+    safeVoiceProviderIpc(() => {
+      const validated = validateLlmProviderSettings(value);
+      if (validated.nvidiaProfileId) {
+        const profile = getVoiceProviderService().listProfiles().find(
+          (candidate) => candidate.profileId === validated.nvidiaProfileId &&
+            candidate.providerId === "nvidia" && candidate.kinds.includes("llm"),
+        );
+        if (!profile) throw new LlmProviderSettingsValidationError(
+          "nvidiaProfileId", "must reference an NVIDIA LLM profile",
+        );
+      }
+      if (validated.preference === "nvidia" &&
+          (!validated.nvidiaProfileId || !validated.allowCloudPromptData))
+        throw new LlmProviderSettingsValidationError(
+          "preference", "NVIDIA requires a profile and cloud prompt consent",
+        );
+      settingsManager.set("llmProviders", validated);
+      return llmStatus();
+    }),
+  );
   ipcMain.handle(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, (_e, value: unknown) =>
     safeVoiceProviderIpc(() => getVoiceProviderService().updateSettings(value)),
   );
@@ -111,9 +156,19 @@ export function registerIpcHandlers(): void {
       ),
   );
   ipcMain.handle(IPC.VOICE_PROFILE_DELETE, (_e, profileId: unknown) =>
-    safeVoiceProviderIpc(() =>
-      getVoiceProviderService().deleteProfile(profileId as string),
-    ),
+    safeVoiceProviderIpc(() => {
+      const deleted = getVoiceProviderService().deleteProfile(profileId as string);
+      const settings = settingsManager.get("llmProviders");
+      if (settings.nvidiaProfileId === profileId) {
+        settingsManager.set("llmProviders", {
+          ...settings,
+          preference: "claude-cli",
+          nvidiaProfileId: undefined,
+          allowCloudPromptData: false,
+        });
+      }
+      return deleted;
+    }),
   );
   ipcMain.handle(IPC.VOICE_PROFILE_TEST, (_e, profileId: unknown) =>
     safeVoiceProviderIpc(() =>

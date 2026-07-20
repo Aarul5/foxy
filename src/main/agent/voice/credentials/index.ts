@@ -8,4 +8,5 @@ export type {
   VoiceCredentialValidationResult,
   VoiceCredentialValidationStatus,
   VoiceCredentialValidator,
+  CredentialProviderKind,
 } from "./profile-types";

@@ -73,6 +73,8 @@ export const IPC = {
   VOICE_DIAGNOSTICS_MODE: "voice-diagnostics:mode",
   VOICE_DIAGNOSTICS_AUDIO: "voice-diagnostics:audio",
   VOICE_BEHAVIOR_EVENT: "voice:behavior-event",
+  LLM_PROVIDER_STATUS: "llm-provider:status",
+  LLM_PROVIDER_SETTINGS_UPDATE: "llm-provider:settings-update",
 
   // Window size info
   WINDOW_SIZE_INFO: "window:size-info",

@@ -1,4 +1,5 @@
 import type { VoiceProviderKind } from "../providers/types";
+export type CredentialProviderKind = VoiceProviderKind | "llm";
 
 export type VoiceCredentialValidationStatus =
   | "untested"
@@ -14,7 +15,7 @@ export type VoiceCredentialValidationReason =
 export interface VoiceCredentialProfileMetadata {
   profileId: string;
   providerId: string;
-  kinds: VoiceProviderKind[];
+  kinds: CredentialProviderKind[];
   label: string;
   endpoint?: string;
   region?: string;
@@ -29,7 +30,7 @@ export interface VoiceCredentialProfileMetadata {
 
 export interface CreateVoiceCredentialProfileInput {
   providerId: string;
-  kinds: VoiceProviderKind[];
+  kinds: CredentialProviderKind[];
   label: string;
   endpoint?: string;
   region?: string;
@@ -37,7 +38,7 @@ export interface CreateVoiceCredentialProfileInput {
 }
 
 export interface UpdateVoiceCredentialProfileInput {
-  kinds?: VoiceProviderKind[];
+  kinds?: CredentialProviderKind[];
   label?: string;
   endpoint?: string | null;
   region?: string | null;

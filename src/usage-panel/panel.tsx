@@ -598,7 +598,7 @@ interface VoiceProviderSettingsView {
 interface VoiceProfileView {
   profileId: string;
   providerId: string;
-  kinds: Array<"stt" | "tts">;
+  kinds: Array<"stt" | "tts" | "llm">;
   label: string;
   endpoint?: string;
   region?: string;
@@ -606,6 +606,31 @@ interface VoiceProfileView {
   credentialRevision: number;
   validationStatus: "untested" | "valid" | "invalid";
   validationReason?: string;
+}
+
+interface LlmProviderSettingsView {
+  preference: "claude-cli" | "nvidia";
+  nvidiaProfileId?: string;
+  allowCloudPromptData: boolean;
+  allowAutomaticClaudeFallback: boolean;
+  autoModelRouting: boolean;
+  allowNonCommercialModels: boolean;
+  defaultNvidiaModel: string;
+  modelByTask: Record<string, string>;
+}
+
+interface LlmProviderStatusView {
+  settings: LlmProviderSettingsView;
+  profiles: VoiceProfileView[];
+  models: Array<{
+    id: string;
+    label: string;
+    capabilities: string[];
+    strengths: string[];
+    latencyClass: string;
+    licenseUse: string;
+  }>;
+  active: { providerId: string; model: string; degraded: boolean };
 }
 
 interface VoiceProviderStatusView {
@@ -688,6 +713,7 @@ function VoiceTab() {
   const [autoStart, setAutoStart] = useState(false);
   const [providerStatus, setProviderStatus] =
     useState<VoiceProviderStatusView | null>(null);
+  const [llmStatus, setLlmStatus] = useState<LlmProviderStatusView | null>(null);
   const [providerBusy, setProviderBusy] = useState<string | null>(null);
   const [providerMessage, setProviderMessage] = useState<string | null>(null);
   const [profileProviderId, setProfileProviderId] = useState("");
@@ -695,7 +721,7 @@ function VoiceTab() {
   const [profileCredential, setProfileCredential] = useState("");
   const [profileEndpoint, setProfileEndpoint] = useState("");
   const [profileRegion, setProfileRegion] = useState("");
-  const [profileKinds, setProfileKinds] = useState<Array<"stt" | "tts">>([
+  const [profileKinds, setProfileKinds] = useState<Array<"stt" | "tts" | "llm">>([
     "stt",
     "tts",
   ]);
@@ -703,13 +729,19 @@ function VoiceTab() {
   const [rotatedCredential, setRotatedCredential] = useState("");
 
   const loadProviderStatus = useCallback(async () => {
-    const result: ProviderIpcResult<VoiceProviderStatusView> =
-      await window.foxy.voiceProviderStatus();
+    const [result, llmResult]: [
+      ProviderIpcResult<VoiceProviderStatusView>,
+      ProviderIpcResult<LlmProviderStatusView>,
+    ] = await Promise.all([
+      window.foxy.voiceProviderStatus(),
+      window.foxy.llmProviderStatus(),
+    ]);
     if (result.ok && result.value) {
       setProviderStatus(result.value);
     } else {
       setProviderMessage(result.error || "Unable to load voice provider status");
     }
+    if (llmResult.ok && llmResult.value) setLlmStatus(llmResult.value);
   }, []);
 
   useEffect(() => {
@@ -757,6 +789,27 @@ function VoiceTab() {
   ) => {
     if (!providerStatus) return;
     void saveProviderSettings({ ...providerStatus.settings, [field]: value });
+  };
+
+  const saveLlmSettings = async (next: LlmProviderSettingsView) => {
+    setProviderBusy("llm-settings");
+    setProviderMessage(null);
+    const result: ProviderIpcResult<LlmProviderStatusView> =
+      await window.foxy.llmProviderUpdateSettings(next);
+    setProviderBusy(null);
+    if (!result.ok) {
+      setProviderMessage(result.error || "Conversation provider settings were rejected");
+      return;
+    }
+    setLlmStatus(result.value ?? null);
+    setProviderMessage("Conversation provider policy saved.");
+  };
+
+  const setLlmField = <K extends keyof LlmProviderSettingsView>(
+    field: K,
+    value: LlmProviderSettingsView[K],
+  ) => {
+    if (llmStatus) void saveLlmSettings({ ...llmStatus.settings, [field]: value });
   };
 
   const createProfile = async () => {
@@ -1245,6 +1298,109 @@ function VoiceTab() {
       </div>
 
       <div className="card">
+        <div className="card-title">Conversation brain</div>
+        {!llmStatus ? (
+          <div className="card-hint">Loading conversation providers…</div>
+        ) : (
+          <>
+            <div className="provider-status">
+              <strong>{llmStatus.active.providerId === "nvidia" ? "NVIDIA Build / NIM" : "Claude CLI"}</strong>
+              <span>{llmStatus.active.model}</span>
+              <span className={`conn-pill ${llmStatus.active.degraded ? "off" : "ok"}`}>
+                {llmStatus.active.degraded ? "fallback active" : "active"}
+              </span>
+            </div>
+            <label className="setting-row">
+              Provider
+              <select
+                value={llmStatus.settings.preference}
+                disabled={providerBusy === "llm-settings"}
+                onChange={(e) => setLlmField(
+                  "preference", e.target.value as "claude-cli" | "nvidia",
+                )}
+              >
+                <option value="claude-cli">Claude CLI (local headless)</option>
+                <option value="nvidia">NVIDIA Build API</option>
+              </select>
+            </label>
+            <label className="setting-row">
+              NVIDIA profile
+              <select
+                value={llmStatus.settings.nvidiaProfileId || ""}
+                onChange={(e) => setLlmField("nvidiaProfileId", e.target.value || undefined)}
+              >
+                <option value="">None</option>
+                {llmStatus.profiles.map((profile) => (
+                  <option key={profile.profileId} value={profile.profileId}>
+                    {profile.label} · {profile.validationStatus}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="setting-row">
+              Default NVIDIA model
+              <select
+                value={llmStatus.settings.defaultNvidiaModel}
+                onChange={(e) => setLlmField("defaultNvidiaModel", e.target.value)}
+              >
+                {llmStatus.models
+                  .filter((model) => llmStatus.settings.allowNonCommercialModels || model.licenseUse === "commercial-ok")
+                  .map((model) => (
+                    <option key={model.id} value={model.id}>{model.label}</option>
+                  ))}
+              </select>
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={llmStatus.settings.allowCloudPromptData}
+                onChange={(e) => setLlmField("allowCloudPromptData", e.target.checked)}
+              />
+              Allow conversation prompts and recent context to NVIDIA
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={llmStatus.settings.autoModelRouting}
+                onChange={(e) => setLlmField("autoModelRouting", e.target.checked)}
+              />
+              Route by task capability and latency
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={llmStatus.settings.allowAutomaticClaudeFallback}
+                onChange={(e) => setLlmField("allowAutomaticClaudeFallback", e.target.checked)}
+              />
+              Fall back to Claude when NVIDIA fails
+            </label>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={llmStatus.settings.allowNonCommercialModels}
+                onChange={(e) => setLlmField("allowNonCommercialModels", e.target.checked)}
+              />
+              Show non-commercial/evaluation models (MiniMax M3)
+            </label>
+            <div className="card-hint">
+              Tool and connector actions remain on Claude’s permission-controlled lane. NVIDIA reasoning
+              is never spoken. Provider logs contain only route, model, timing, outcome, and token counts.
+            </div>
+            {llmStatus.settings.autoModelRouting && (
+              <div className="provider-diagnostics">
+                {llmStatus.models.map((model) => (
+                  <div className="provider-diagnostic-row" key={model.id}>
+                    <span>{model.label}</span>
+                    <span>{model.strengths.join(" · ")} · {model.latencyClass}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <div className="card">
         <div className="card-title">Encrypted cloud profiles</div>
         <div className="card-hint">
           Secrets use Windows OS encryption and are never readable from this UI.
@@ -1267,6 +1423,22 @@ function VoiceTab() {
           }}
         >
           Set up Google Gemini TTS
+        </button>
+        <button
+          className="btn-secondary"
+          disabled={!providerStatus?.encryptionAvailable}
+          onClick={() => {
+            setProfileProviderId("nvidia");
+            setProfileLabel("NVIDIA Build LLM");
+            setProfileKinds(["llm"]);
+            setProfileEndpoint("https://integrate.api.nvidia.com/v1");
+            setProfileRegion("");
+            setProviderMessage(
+              "NVIDIA preset ready. Paste the API key, create the encrypted profile, then Test it.",
+            );
+          }}
+        >
+          Set up NVIDIA Build LLM
         </button>
         {providerStatus?.profiles.map((profile) => (
           <div className="provider-profile" key={profile.profileId}>
@@ -1306,6 +1478,7 @@ function VoiceTab() {
           <datalist id="voice-provider-identifiers">
             <option value="google-gemini">Google Gemini</option>
             <option value="openai">OpenAI</option>
+            <option value="nvidia">NVIDIA Build / NIM</option>
           </datalist>
           <input
             className="text-input"
@@ -1334,7 +1507,7 @@ function VoiceTab() {
             onChange={(e) => setProfileRegion(e.target.value)}
           />
           <div className="setting-row">
-            {(["stt", "tts"] as const).map((kind) => (
+            {(["stt", "tts", "llm"] as const).map((kind) => (
               <label key={kind}>
                 <input
                   type="checkbox"

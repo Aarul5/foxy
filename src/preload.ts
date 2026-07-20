@@ -280,6 +280,9 @@ contextBridge.exposeInMainWorld("foxy", {
   // privileged calls return redacted metadata only; no credential read API is
   // exposed to the renderer.
   voiceProviderStatus: () => ipcRenderer.invoke(IPC.VOICE_PROVIDER_STATUS),
+  llmProviderStatus: () => ipcRenderer.invoke(IPC.LLM_PROVIDER_STATUS),
+  llmProviderUpdateSettings: (settings: unknown) =>
+    ipcRenderer.invoke(IPC.LLM_PROVIDER_SETTINGS_UPDATE, settings),
   voiceProviderUpdateSettings: (settings: unknown) =>
     ipcRenderer.invoke(IPC.VOICE_PROVIDER_SETTINGS_UPDATE, settings),
   voiceProviderResetSettings: () =>

@@ -1,6 +1,6 @@
 # Foxy Voice Agent Implementation Plan
 
-**Status:** Phases 0–11 implemented behind rollout gates; automated release gate passed; physical/canary validation pending<br>
+**Status:** Phases 0–11 and cloud-LLM foundation implemented behind rollout gates; automated release gate passed; physical/live-provider validation pending<br>
 **Date:** 2026-07-16<br>
 **Source design:** [`voice-agent-orchestration.md`](voice-agent-orchestration.md)<br>
 **Constraint:** This document and the source design are the implementation source of truth. Cloud transmission, structured writes, natural full duplex, and automatic provider selection remain independently gated until their acceptance criteria are met
@@ -49,7 +49,7 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 82 deterministic voice harnesses. Main, preload,
+The implementation has 86 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -936,6 +936,10 @@ tests/voice/
   permission-binding.test.cjs
   voice-redaction.test.cjs
   packaged-voice-smoke.cjs
+  llm-provider-settings.test.cjs
+  nvidia-model-router.test.cjs
+  nvidia-chat-adapter.test.cjs
+  hybrid-voice-brain.test.cjs
 ```
 
 Live provider tests are opt-in and skipped without secure CI credentials. Unit/contract tests use fake servers and never require network access.
@@ -977,7 +981,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 82 voice harnesses passing and every production build
+It must report all 86 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 
@@ -1018,6 +1022,12 @@ Networked live tests must identify provider/profile by non-secret label, record 
 | Correction while thinking/speaking | One hotkey cancels old work and immediately shows recording; speak correction; second hotkey submits |
 | Exact “What is the time?” | Local answer is spoken without model startup; follow-up listening resumes |
 | Repeated ordinary questions | First non-local turn may be cold; compatible following Haiku turns log `model.lane` reuse |
+| NVIDIA ordinary question | Explicit consent + validated profile routes streaming text to the selected/catalog-routed model |
+| NVIDIA reasoning response | Reasoning deltas are neither displayed nor spoken; only final text reaches TTS |
+| NVIDIA interruption | HTTP/SSE request aborts and no late cloud text reaches speech |
+| NVIDIA failure before output | Claude fallback occurs only when enabled |
+| NVIDIA failure after output | No fallback and no duplicated answer |
+| NVIDIA tool/connector request | Route stays on Claude's exact permission-controlled lane |
 | Permission request then “yes” | Only exact bound invocation runs once |
 | Permission request then interruption | Approval invalid; old action does not run |
 | Window recreation | State/provider indicator/active interaction rehydrate |

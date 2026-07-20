@@ -3,6 +3,8 @@ import { DEFAULT_VOICE_FEATURE_FLAGS } from "./voice-orchestration";
 import type { VoiceProviderSettings } from "./voice-provider-settings";
 import { defaultVoiceProviderSettings } from "./voice-provider-settings";
 import { DEFAULT_VOICE_HOTKEY } from "./voice-hotkey";
+import type { LlmProviderSettings } from "./llm-provider-settings";
+import { DEFAULT_LLM_PROVIDER_SETTINGS } from "./llm-provider-settings";
 
 export enum CliProvider {
   ClaudeCode = "claude-code",
@@ -285,6 +287,8 @@ export interface AppSettings {
   voiceFeatureFlags: VoiceFeatureFlags;
   /** Local-first STT/TTS selection and cloud data-flow consent policy. */
   voiceProviders: VoiceProviderSettings;
+  /** Claude CLI or explicitly consented cloud LLM selection and routing policy. */
+  llmProviders: LlmProviderSettings;
   /** Local Kokoro voice id (e.g. "af_bella", "am_michael", "bf_emma"). */
   voiceTtsVoice?: string;
   /** Local Kokoro speaking speed (0.8–1.3, default 1.1). */
@@ -342,6 +346,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceHotkey: DEFAULT_VOICE_HOTKEY,
   voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
   voiceProviders: defaultVoiceProviderSettings("af_bella"),
+  llmProviders: { ...DEFAULT_LLM_PROVIDER_SETTINGS, modelByTask: {} },
   voiceTtsVoice: "af_bella",
   voiceTtsSpeed: 1.1,
   voiceWakeEnabled: false,

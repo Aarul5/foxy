@@ -7,8 +7,8 @@ import {
   validateProviderIdentifier,
   validateProviderRegion,
 } from "../../../../shared/voice-provider-settings";
-import type { VoiceProviderKind } from "../providers/types";
 import type {
+  CredentialProviderKind,
   CreateVoiceCredentialProfileInput,
   UpdateVoiceCredentialProfileInput,
   VoiceCredentialProfileMetadata,
@@ -373,15 +373,18 @@ function objectRecord(value: unknown, field: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function validateKinds(value: unknown): VoiceProviderKind[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 2) {
-    throw new VoiceCredentialStoreError("invalid-input", "Profile kinds must contain STT or TTS");
+function validateKinds(value: unknown): CredentialProviderKind[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 3) {
+    throw new VoiceCredentialStoreError("invalid-input", "Profile kinds must contain STT, TTS, or LLM");
   }
   const unique = [...new Set(value)];
-  if (unique.length !== value.length || unique.some((kind) => kind !== "stt" && kind !== "tts")) {
+  if (
+    unique.length !== value.length ||
+    unique.some((kind) => kind !== "stt" && kind !== "tts" && kind !== "llm")
+  ) {
     throw new VoiceCredentialStoreError("invalid-input", "Profile kinds contain an unsupported value");
   }
-  return unique as VoiceProviderKind[];
+  return unique as CredentialProviderKind[];
 }
 
 function validateLabel(value: unknown): string {
