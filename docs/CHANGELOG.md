@@ -1,5 +1,28 @@
 # Foxy — Development Changelog
 
+## 2026-07-20 — Conflict-free Foxy voice shortcut
+
+### Done
+
+- Changed the Foxy push-to-talk shortcut from `Ctrl+Shift+V`, which conflicts
+  with Markdown Preview, to `Ctrl+Alt+F`.
+- Added a persisted-settings migration so existing installations move off the
+  old default on their next launch; non-default owner customizations remain
+  unchanged.
+- Made the Voice settings hint render the active shortcut from settings instead
+  of hard-coding a label.
+
+### Verification
+
+- Added positive migration, customization-preservation, and display tests.
+- Full voice regression suite: all 82 harnesses pass; affected main and usage
+  panel production builds pass.
+
+### Not done
+
+- A full shortcut editor is not added in this change. Foxy continues to honor
+  an existing non-default `voiceHotkey` value.
+
 ## 2026-07-16 — Cloud voice recovery and fallback visibility
 
 ### Done

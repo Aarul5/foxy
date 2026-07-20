@@ -49,7 +49,7 @@ No phase may make cloud transmission an implicit consequence of enabling voice.
 | 10 — Structured tools | Registry/schema/policy, exact expiring one-use authorization, hook enforcement, idempotent router | Owner approval of enabled write-tool catalog |
 | 11 — Selection/rollout | Provider scoring, per-leg circuits/fallback budgets, diagnostics, content-free audit, automatic gate rollback | Canary cohorts and two stable release cycles |
 
-The implementation has 81 deterministic voice harnesses. Main, preload,
+The implementation has 82 deterministic voice harnesses. Main, preload,
 notch, usage-panel, and voice-MCP production builds pass. Source defaults for
 all orchestration gates remain false; the local release-candidate test profile
 enables event orchestration, AudioWorklet capture, neural VAD, streaming STT,
@@ -254,7 +254,7 @@ Plan independent flags for event orchestration, audio worklet, neural VAD, strea
 
 ### Tests
 
-- Existing 81 voice harnesses.
+- Existing 82 voice harnesses.
 - New identifier propagation/stale-output tests.
 - Packaged-resource path unit tests.
 - Manual clean-machine portable smoke.
@@ -977,7 +977,7 @@ npm run build:panel
 npm run build:voice-mcp
 ```
 
-It must report all 81 voice harnesses passing and every production build
+It must report all 82 voice harnesses passing and every production build
 completing. Packaging is a separate release/manual gate because it fetches and
 bundles runtime models:
 
@@ -1013,7 +1013,7 @@ Networked live tests must identify provider/profile by non-secret label, record 
 | Stop while thinking | LLM/providers abort; no later speech |
 | Stop while speaking | Speaker mutes within target; late cloud/local frames dropped |
 | Correction during speech | Old generation cancelled; replacement transcript controls next reply |
-| Manual long-form turn | First `Ctrl+Shift+V` starts recording; 3–4 second pauses do not submit; second hotkey submits exactly once |
+| Manual long-form turn | First `Ctrl+Alt+F` starts recording; 3–4 second pauses do not submit; second hotkey submits exactly once |
 | Hands-free thinking pause | A 2–3 second pause remains listening; a completed utterance ends only after the adaptive margin |
 | Correction while thinking/speaking | One hotkey cancels old work and immediately shows recording; speak correction; second hotkey submits |
 | Exact “What is the time?” | Local answer is spoken without model startup; follow-up listening resumes |

@@ -8,6 +8,7 @@ const preload = fs.readFileSync(path.join(ROOT, "src/preload.ts"), "utf8");
 const panel = fs.readFileSync(path.join(ROOT, "src/usage-panel/panel.tsx"), "utf8");
 const flags = fs.readFileSync(path.join(ROOT, "src/shared/voice-orchestration.ts"), "utf8");
 const brain = fs.readFileSync(path.join(ROOT, "src/main/agent/voice/brain.ts"), "utf8");
+const settings = fs.readFileSync(path.join(ROOT, "src/main/settings-manager.ts"), "utf8");
 
 ok(main.includes("new VoiceProviderSelector"), "production voice composition owns the hybrid selector");
 ok(main.includes("profileCircuits.snapshot"), "selection consults a profile/provider/leg circuit");
@@ -39,5 +40,6 @@ ok(main.includes("voiceBrain.dispose()"), "application shutdown tears down the r
 ok(brain.includes("!authorization") && brain.includes('(model ?? this.opts.model) === "haiku"'), "only normal Haiku turns can enter the reusable model lane");
 ok(brain.includes("disallowedTools: this.opts.writeTools") && brain.includes("allowedTools: this.opts.readTools"), "the reusable lane remains read-only");
 ok(main.includes('audit.voice("model.lane"'), "model lane lifecycle and failure events reach the behavior audit");
+ok(settings.includes("migrateVoiceHotkey(raw.voiceHotkey)"), "existing installs migrate away from the Markdown-conflicting voice shortcut");
 
 report("voice-production-wiring");

@@ -20,6 +20,7 @@ import {
   withLocalKokoroVoice,
 } from "../shared/voice-provider-settings";
 import { validateRendererSettingWrite } from "./settings-write-policy";
+import { migrateVoiceHotkey } from "../shared/voice-hotkey";
 
 const SETTINGS_FILE = "foxy-settings.json";
 
@@ -97,6 +98,10 @@ class SettingsManager {
       migrated = true;
     }
     settings.voiceFeatureFlags = normalizedVoiceFlags;
+
+    const migratedVoiceHotkey = migrateVoiceHotkey(raw.voiceHotkey);
+    if (raw.voiceHotkey !== migratedVoiceHotkey) migrated = true;
+    settings.voiceHotkey = migratedVoiceHotkey;
 
     const migratedVoiceProviders = migrateVoiceProviderSettings(
       raw.voiceProviders,

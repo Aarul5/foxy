@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import "./panel.css";
+import {
+  DEFAULT_VOICE_HOTKEY,
+  displayVoiceHotkey,
+} from "../shared/voice-hotkey";
 
 declare global {
   interface Window {
@@ -676,6 +680,7 @@ interface ProviderIpcResult<T> {
 
 function VoiceTab() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceHotkey, setVoiceHotkey] = useState(DEFAULT_VOICE_HOTKEY);
   const [ttsVoice, setTtsVoice] = useState("af_bella");
   const [ttsSpeed, setTtsSpeed] = useState(1.1);
   const [wakeEnabled, setWakeEnabled] = useState(false);
@@ -710,6 +715,7 @@ function VoiceTab() {
   useEffect(() => {
     window.foxy?.getSettings().then((s: any) => {
       setVoiceEnabled(s?.voiceEnabled ?? false);
+      setVoiceHotkey(s?.voiceHotkey ?? DEFAULT_VOICE_HOTKEY);
       setTtsVoice(s?.voiceTtsVoice ?? "af_bella");
       setTtsSpeed(s?.voiceTtsSpeed ?? 1.1);
       setWakeEnabled(s?.voiceWakeEnabled ?? false);
@@ -850,7 +856,7 @@ function VoiceTab() {
           Enable voice (push-to-talk)
         </label>
         <div className="card-hint">
-          When on, press <strong>Ctrl+Shift+V</strong> to talk to Foxy. Replies
+          When on, press <strong>{displayVoiceHotkey(voiceHotkey)}</strong> to talk to Foxy. Replies
           are spoken. First use loads the speech model once.
         </div>
       </div>

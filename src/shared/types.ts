@@ -2,6 +2,7 @@ import type { VoiceFeatureFlags } from "./voice-orchestration";
 import { DEFAULT_VOICE_FEATURE_FLAGS } from "./voice-orchestration";
 import type { VoiceProviderSettings } from "./voice-provider-settings";
 import { defaultVoiceProviderSettings } from "./voice-provider-settings";
+import { DEFAULT_VOICE_HOTKEY } from "./voice-hotkey";
 
 export enum CliProvider {
   ClaudeCode = "claude-code",
@@ -338,7 +339,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   integrations: { ...DEFAULT_INTEGRATIONS },
   globalHotkey: "`",
   voiceEnabled: false,
-  voiceHotkey: "Shift+V",
+  voiceHotkey: DEFAULT_VOICE_HOTKEY,
   voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
   voiceProviders: defaultVoiceProviderSettings("af_bella"),
   voiceTtsVoice: "af_bella",
