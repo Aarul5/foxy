@@ -1,0 +1,145 @@
+import type { FloorOwner, PrivacyMode } from "./commands";
+
+export const SESSION_PROJECTOR_VERSION = "v3.0.0";
+
+export type SessionLifecycle =
+  | "new"
+  | "open"
+  | "closing"
+  | "closed"
+  | "recovering"
+  | "faulted";
+export type CaptureState = "stopped" | "live" | "faulted";
+export type TurnPhase =
+  | "none"
+  | "listening"
+  | "committed"
+  | "responding"
+  | "completed"
+  | "canceled";
+export type GenerationStatus =
+  | "idle"
+  | "active"
+  | "cancel_requested"
+  | "completed"
+  | "failed";
+export type PlaybackStatus = "idle" | "playing" | "stopped";
+
+export interface ActiveSpeechCandidate {
+  candidateId: string;
+  deviceEpoch: number;
+  sourceSample: number;
+  overlap: boolean;
+}
+
+export interface ActiveEndpointCandidate {
+  candidateId: string;
+  transcriptRevisionId?: string;
+}
+
+export interface PlaybackProjection {
+  status: PlaybackStatus;
+  utteranceId: string | null;
+  generationId: number | null;
+  deviceEpoch: number | null;
+  startedAtSample: number | null;
+  highestAcknowledgedSample: number;
+}
+
+export interface HeardUtteranceProjection {
+  generationId: number;
+  deviceEpoch: number;
+  highestContiguousSample: number;
+  stopped: boolean;
+}
+
+export interface SessionProjection {
+  projectorVersion: typeof SESSION_PROJECTOR_VERSION;
+  sessionId: string;
+  lastOffset: number;
+  lastMonotonicMs: number;
+  traceId: string | null;
+  policyVersion: string | null;
+  lifecycle: SessionLifecycle;
+  privacyMode: PrivacyMode;
+  capture: CaptureState;
+  floor: FloorOwner;
+  turn: {
+    activeTurnId: string | null;
+    phase: TurnPhase;
+    transcriptRevisionId: string | null;
+    contentRef: string | null;
+  };
+  generation: {
+    currentId: number;
+    status: GenerationStatus;
+    activeTurnId: string | null;
+    lastCanceledId: number | null;
+  };
+  speechCandidate: ActiveSpeechCandidate | null;
+  endpointCandidate: ActiveEndpointCandidate | null;
+  playback: PlaybackProjection;
+  plannedUtterances: Readonly<
+    Record<
+      string,
+      {
+        turnId: string;
+        generationId: number;
+        textRef: string;
+        textHash: string;
+        totalSamples: number | null;
+      }
+    >
+  >;
+  heardByUtterance: Readonly<Record<string, HeardUtteranceProjection>>;
+  lastInterruption:
+    | null
+    | {
+        candidateId: string;
+        classification: "backchannel" | "interruption" | "noise";
+        generationId: number;
+      };
+  invariantViolationCount: number;
+}
+
+export function initialSessionProjection(sessionId: string): SessionProjection {
+  if (!sessionId) throw new Error("V3 session projection requires sessionId");
+  return {
+    projectorVersion: SESSION_PROJECTOR_VERSION,
+    sessionId,
+    lastOffset: 0,
+    lastMonotonicMs: 0,
+    traceId: null,
+    policyVersion: null,
+    lifecycle: "new",
+    privacyMode: "muted",
+    capture: "stopped",
+    floor: "none",
+    turn: {
+      activeTurnId: null,
+      phase: "none",
+      transcriptRevisionId: null,
+      contentRef: null,
+    },
+    generation: {
+      currentId: 0,
+      status: "idle",
+      activeTurnId: null,
+      lastCanceledId: null,
+    },
+    speechCandidate: null,
+    endpointCandidate: null,
+    playback: {
+      status: "idle",
+      utteranceId: null,
+      generationId: null,
+      deviceEpoch: null,
+      startedAtSample: null,
+      highestAcknowledgedSample: 0,
+    },
+    plannedUtterances: {},
+    heardByUtterance: {},
+    lastInterruption: null,
+    invariantViolationCount: 0,
+  };
+}

@@ -1,0 +1,620 @@
+import {
+  validateSessionCommand,
+  type SessionCommand,
+} from "./commands";
+import type { SessionEventProposal } from "./events";
+import type { SessionProjection } from "./state";
+
+export type SessionEffectProposal =
+  | { kind: "device.start_capture" }
+  | { kind: "device.stop_capture"; reason: string }
+  | { kind: "speaker.resume"; generationId: number }
+  | { kind: "speaker.flush"; generationId: number; reason: string }
+  | { kind: "generation.abort"; generationId: number; reason: string }
+  | { kind: "model.start"; turnId: string; generationId: number };
+
+export interface SessionDecision {
+  accepted: boolean;
+  reason?: string;
+  events: SessionEventProposal[];
+  effects: SessionEffectProposal[];
+}
+
+export function decideSessionCommand(
+  state: SessionProjection,
+  command: SessionCommand,
+): SessionDecision {
+  validateSessionCommand(command);
+  if (command.sessionId !== state.sessionId) {
+    return reject("session_mismatch");
+  }
+  if (
+    command.expectedOffset !== undefined &&
+    command.expectedOffset !== state.lastOffset
+  ) {
+    return reject("stale_offset");
+  }
+  if (
+    command.observedGenerationId !== undefined &&
+    command.observedGenerationId !== state.generation.currentId
+  ) {
+    return reject("stale_generation");
+  }
+
+  const common = {
+    causationId: command.commandId,
+    correlationId: command.traceId,
+  };
+  const event = (
+    proposal: Omit<SessionEventProposal, "causationId" | "correlationId">,
+  ): SessionEventProposal => ({ ...proposal, ...common });
+
+  switch (command.kind) {
+    case "session.open":
+      if (state.lifecycle !== "new" && state.lifecycle !== "closed") {
+        return reject("session_already_open");
+      }
+      return accept(
+        [
+          event({
+            kind: "session.opened",
+            actor: "session",
+            privacyClass: "metadata",
+            payload: {
+              privacyMode: command.payload.privacyMode,
+              listeningMode: "continuous",
+              ...(command.payload.policySnapshotId
+                ? { policySnapshotId: command.payload.policySnapshotId }
+                : {}),
+            },
+          }),
+        ],
+        command.payload.privacyMode === "engaged"
+          ? [{ kind: "device.start_capture" }]
+          : [],
+      );
+
+    case "session.close":
+      if (state.lifecycle !== "open" && state.lifecycle !== "recovering") {
+        return reject("session_not_open");
+      }
+      return accept(
+        [
+          event({
+            kind: "session.close_requested",
+            actor: "session",
+            privacyClass: "metadata",
+            payload: { reason: command.payload.reason },
+          }),
+        ],
+        [
+          ...(state.playback.status === "playing"
+            ? ([
+                {
+                  kind: "speaker.flush",
+                  generationId: state.generation.currentId,
+                  reason: "session_close",
+                },
+              ] as SessionEffectProposal[])
+            : []),
+          { kind: "device.stop_capture", reason: "session_close" },
+        ],
+      );
+
+    case "privacy.set":
+      if (state.lifecycle !== "open") return reject("session_not_open");
+      if (command.payload.mode === state.privacyMode) return accept([], []);
+      return accept(
+        [
+          event({
+            kind: "privacy.mode_changed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: {
+              mode: command.payload.mode,
+              previousMode: state.privacyMode,
+              reason: command.payload.reason,
+            },
+          }),
+        ],
+        command.payload.mode === "muted"
+          ? [{ kind: "device.stop_capture", reason: "privacy_muted" }]
+          : state.capture === "stopped"
+            ? [{ kind: "device.start_capture" }]
+            : [],
+      );
+
+    case "capture.started":
+      if (state.lifecycle !== "open") return reject("session_not_open");
+      if (state.privacyMode === "muted") return reject("privacy_muted");
+      if (state.capture === "live") return accept([], []);
+      return accept(
+        [
+          event({
+            kind: "media.capture_started",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+
+    case "capture.stopped":
+      if (state.capture === "stopped") return accept([], []);
+      return accept(
+        [
+          event({
+            kind: "media.capture_stopped",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+
+    case "speech.candidate.start":
+      if (state.lifecycle !== "open" || state.capture !== "live") {
+        return reject("capture_not_live");
+      }
+      if (command.payload.echoRisk === "high") {
+        return accept(
+          [
+            event({
+              kind: "interruption.false_positive",
+              actor: "turn_detector",
+              privacyClass: "metadata",
+              payload: {
+                candidateId: command.payload.candidateId,
+                reason: "high_echo_risk",
+              },
+            }),
+          ],
+          [],
+        );
+      }
+      return accept(
+        [
+          event({
+            kind: "speech.candidate_started",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
+          ...(state.playback.status === "playing"
+            ? [
+                event({
+                  kind: "interruption.candidate",
+                  actor: "turn_detector",
+                  privacyClass: "metadata",
+                  generationId: state.generation.currentId,
+                  payload: {
+                    candidateId: command.payload.candidateId,
+                    reversible: true,
+                  },
+                }),
+              ]
+            : []),
+        ],
+        [],
+      );
+
+    case "endpoint.candidate":
+      if (!state.speechCandidate) return reject("no_speech_candidate");
+      return accept(
+        [
+          event({
+            kind: "endpoint.candidate",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+
+    case "endpoint.revoke":
+      if (
+        !state.endpointCandidate ||
+        state.endpointCandidate.candidateId !== command.payload.candidateId
+      ) {
+        return reject("endpoint_candidate_mismatch");
+      }
+      return accept(
+        [
+          event({
+            kind: "endpoint.revoked",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+
+    case "endpoint.commit":
+      if (
+        state.endpointCandidate &&
+        state.endpointCandidate.candidateId !== command.payload.candidateId
+      ) {
+        return reject("endpoint_candidate_mismatch");
+      }
+      if (
+        state.turn.activeTurnId &&
+        state.turn.phase !== "completed" &&
+        state.turn.phase !== "canceled"
+      ) {
+        return reject("turn_already_active");
+      }
+      return accept(
+        [
+          event({
+            kind: "endpoint.committed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: {
+              candidateId: command.payload.candidateId,
+              transcriptRevisionId: command.payload.transcriptRevisionId,
+            },
+          }),
+          event({
+            kind: "turn.opened",
+            actor: "session",
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            payload: {
+              sourceCandidateId: command.payload.candidateId,
+            },
+          }),
+          event({
+            kind: "turn.user_committed",
+            actor: "session",
+            privacyClass: "content_ref",
+            turnId: command.payload.turnId,
+            payload: {
+              transcriptRevisionId: command.payload.transcriptRevisionId,
+              contentRef: command.payload.contentRef,
+            },
+          }),
+        ],
+        [],
+      );
+
+    case "overlap.classify": {
+      if (
+        !state.speechCandidate ||
+        state.speechCandidate.candidateId !== command.payload.candidateId
+      ) {
+        return reject("speech_candidate_mismatch");
+      }
+      if (command.payload.classification === "backchannel") {
+        return accept(
+          [
+            event({
+              kind: "interruption.backchannel",
+              actor: command.actor,
+              privacyClass: "metadata",
+              generationId: state.generation.currentId,
+              payload: {
+                candidateId: command.payload.candidateId,
+                reason: command.payload.reason,
+              },
+            }),
+          ],
+          state.playback.status === "playing"
+            ? [
+                {
+                  kind: "speaker.resume",
+                  generationId: state.generation.currentId,
+                },
+              ]
+            : [],
+        );
+      }
+      if (command.payload.classification === "noise") {
+        return accept(
+          [
+            event({
+              kind: "interruption.false_positive",
+              actor: command.actor,
+              privacyClass: "metadata",
+              generationId: state.generation.currentId,
+              payload: {
+                candidateId: command.payload.candidateId,
+                reason: command.payload.reason,
+              },
+            }),
+          ],
+          state.playback.status === "playing"
+            ? [
+                {
+                  kind: "speaker.resume",
+                  generationId: state.generation.currentId,
+                },
+              ]
+            : [],
+        );
+      }
+      if (
+        state.playback.status !== "playing" ||
+        state.generation.status !== "active"
+      ) {
+        return reject("no_interruptible_generation");
+      }
+      const canceledGenerationId = state.generation.currentId;
+      return accept(
+        [
+          event({
+            kind: "interruption.confirmed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            generationId: canceledGenerationId,
+            payload: {
+              candidateId: command.payload.candidateId,
+              reason: command.payload.reason,
+            },
+          }),
+          event({
+            kind: "generation.cancel_requested",
+            actor: "session",
+            privacyClass: "metadata",
+            generationId: canceledGenerationId,
+            payload: {
+              reason: "confirmed_interruption",
+              nextGenerationId: canceledGenerationId + 1,
+            },
+          }),
+          ...(state.turn.activeTurnId
+            ? [
+                event({
+                  kind: "turn.canceled",
+                  actor: "session",
+                  privacyClass: "metadata",
+                  turnId: state.turn.activeTurnId,
+                  payload: { reason: "confirmed_interruption" },
+                }),
+              ]
+            : []),
+        ],
+        [
+          {
+            kind: "speaker.flush",
+            generationId: canceledGenerationId,
+            reason: "confirmed_interruption",
+          },
+          {
+            kind: "generation.abort",
+            generationId: canceledGenerationId,
+            reason: "confirmed_interruption",
+          },
+        ],
+      );
+    }
+
+    case "generation.start": {
+      if (
+        state.turn.activeTurnId !== command.payload.turnId ||
+        state.turn.phase !== "committed"
+      ) {
+        return reject("turn_not_committed");
+      }
+      if (state.generation.status === "active") {
+        return reject("generation_already_active");
+      }
+      const reservedAfterCancel =
+        state.generation.status === "idle" &&
+        state.generation.lastCanceledId === state.generation.currentId - 1;
+      const generationId = reservedAfterCancel
+        ? state.generation.currentId
+        : state.lastOffset === 0
+          ? 0
+          : state.generation.currentId +
+            (state.generation.status === "idle" &&
+            state.generation.lastCanceledId === null
+              ? 0
+              : 1);
+      return accept(
+        [
+          event({
+            kind: "generation.started",
+            actor: "session",
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            generationId,
+            payload: {},
+          }),
+        ],
+        [
+          {
+            kind: "model.start",
+            turnId: command.payload.turnId,
+            generationId,
+          },
+        ],
+      );
+    }
+
+    case "utterance.plan":
+      if (
+        state.generation.status !== "active" ||
+        command.payload.generationId !== state.generation.currentId ||
+        command.payload.turnId !== state.turn.activeTurnId
+      ) {
+        return reject("stale_generation");
+      }
+      return accept(
+        [
+          event({
+            kind: "utterance.planned",
+            actor: command.actor,
+            privacyClass: "content_ref",
+            turnId: command.payload.turnId,
+            generationId: command.payload.generationId,
+            utteranceId: command.payload.utteranceId,
+            payload: {
+              textRef: command.payload.textRef,
+              textHash: command.payload.textHash,
+              ...(command.payload.totalSamples !== undefined
+                ? { totalSamples: command.payload.totalSamples }
+                : {}),
+            },
+          }),
+        ],
+        [],
+      );
+
+    case "playback.started":
+      if (
+        command.payload.generationId !== state.generation.currentId ||
+        state.generation.status !== "active"
+      ) {
+        return reject("stale_generation");
+      }
+      if (!state.plannedUtterances[command.payload.utteranceId]) {
+        return reject("utterance_not_planned");
+      }
+      return accept(
+        [
+          event({
+            kind: "playback.started",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: state.turn.activeTurnId ?? undefined,
+            generationId: command.payload.generationId,
+            utteranceId: command.payload.utteranceId,
+            payload: {
+              deviceEpoch: command.payload.deviceEpoch,
+              sourceSample: command.payload.sourceSample,
+            },
+          }),
+        ],
+        [],
+      );
+
+    case "playback.progress":
+    case "playback.stopped": {
+      if (
+        state.playback.status !== "playing" ||
+        command.payload.utteranceId !== state.playback.utteranceId ||
+        command.payload.generationId !== state.playback.generationId ||
+        command.payload.deviceEpoch !== state.playback.deviceEpoch
+      ) {
+        return reject("stale_playback_identity");
+      }
+      if (
+        command.payload.highestContiguousSample <
+        state.playback.highestAcknowledgedSample
+      ) {
+        return reject("playback_progress_regressed");
+      }
+      const shared = {
+        actor: command.actor,
+        privacyClass: "metadata" as const,
+        turnId: state.turn.activeTurnId ?? undefined,
+        generationId: command.payload.generationId,
+        utteranceId: command.payload.utteranceId,
+      };
+      const progress = event({
+        ...shared,
+        kind: "playback.progress",
+        payload: {
+          deviceEpoch: command.payload.deviceEpoch,
+          highestContiguousSample:
+            command.payload.highestContiguousSample,
+        },
+      });
+      const heard = event({
+        ...shared,
+        kind: "assistant_audio.heard_range",
+        payload: {
+          deviceEpoch: command.payload.deviceEpoch,
+          highestContiguousSample:
+            command.payload.highestContiguousSample,
+        },
+      });
+      if (command.kind === "playback.progress") {
+        return accept([progress, heard], []);
+      }
+      return accept(
+        [
+          progress,
+          heard,
+          event({
+            ...shared,
+            kind: "playback.stopped",
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+    }
+
+    case "generation.complete":
+      if (
+        state.generation.status !== "active" ||
+        command.payload.generationId !== state.generation.currentId ||
+        command.payload.turnId !== state.turn.activeTurnId
+      ) {
+        return reject("stale_generation");
+      }
+      return accept(
+        [
+          event({
+            kind: "generation.completed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            generationId: command.payload.generationId,
+            payload: {},
+          }),
+        ],
+        [],
+      );
+
+    case "turn.complete":
+      if (command.payload.turnId !== state.turn.activeTurnId) {
+        return reject("turn_mismatch");
+      }
+      return accept(
+        [
+          event({
+            kind: "turn.completed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            payload: { reason: command.payload.reason },
+          }),
+        ],
+        [],
+      );
+
+    case "generation.canceled":
+      if (state.generation.lastCanceledId !== command.payload.generationId) {
+        return reject("stale_generation");
+      }
+      return accept(
+        [
+          event({
+            kind: "generation.canceled",
+            actor: command.actor,
+            privacyClass: "metadata",
+            generationId: command.payload.generationId,
+            payload: { reason: command.payload.reason },
+          }),
+        ],
+        [],
+      );
+  }
+}
+
+function accept(
+  events: SessionEventProposal[],
+  effects: SessionEffectProposal[],
+): SessionDecision {
+  return { accepted: true, events, effects };
+}
+
+function reject(reason: string): SessionDecision {
+  return { accepted: false, reason, events: [], effects: [] };
+}

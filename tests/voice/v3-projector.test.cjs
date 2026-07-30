@@ -1,0 +1,333 @@
+const { loadTs, ok, eq, report } = require("./esbuild-load.cjs");
+const {
+  materializeSessionEvent,
+} = loadTs("src/main/agent/session-v3/events.ts");
+const {
+  SESSION_COMMAND_SCHEMA_VERSION,
+} = loadTs("src/main/agent/session-v3/commands.ts");
+const {
+  initialSessionProjection,
+} = loadTs("src/main/agent/session-v3/state.ts");
+const {
+  projectSessionEvent,
+  replaySessionEvents,
+} = loadTs("src/main/agent/session-v3/projector.ts");
+const {
+  decideSessionCommand,
+} = loadTs("src/main/agent/session-v3/decider.ts");
+
+const SESSION_ID = "session-1";
+const POLICY = "policy-v1";
+let commandSequence = 0;
+let eventSequence = 0;
+let monotonicMs = 0;
+
+function command(kind, payload, options = {}) {
+  commandSequence += 1;
+  monotonicMs += 10;
+  return {
+    schemaVersion: SESSION_COMMAND_SCHEMA_VERSION,
+    commandId: `command-${commandSequence}`,
+    sessionId: SESSION_ID,
+    traceId: options.traceId || "trace-1",
+    policyVersion: POLICY,
+    actor: options.actor || "session",
+    kind,
+    expectedOffset: options.expectedOffset,
+    observedGenerationId: options.observedGenerationId,
+    monotonicMs,
+    occurredAt: 1_700_000_000_000 + monotonicMs,
+    payload,
+  };
+}
+
+function commitDecision(state, cmd, eventLog) {
+  const decision = decideSessionCommand(state, cmd);
+  if (!decision.accepted) return { state, decision };
+  let projected = state;
+  decision.events.forEach((proposal, index) => {
+    eventSequence += 1;
+    const event = materializeSessionEvent({
+      eventId: `event-${eventSequence}`,
+      sessionId: SESSION_ID,
+      sessionOffset: projected.lastOffset + 1,
+      idempotencyKey: `${cmd.commandId}:${index}`,
+      traceId: cmd.traceId,
+      policyVersion: cmd.policyVersion,
+      monotonicMs: cmd.monotonicMs,
+      occurredAt: cmd.occurredAt,
+      proposal,
+    });
+    eventLog.push(event);
+    projected = projectSessionEvent(projected, event);
+  });
+  return { state: projected, decision };
+}
+
+function mustCommit(state, cmd, log) {
+  const result = commitDecision(state, cmd, log);
+  ok(result.decision.accepted, `${cmd.kind} is accepted`);
+  return result;
+}
+
+const eventLog = [];
+let state = initialSessionProjection(SESSION_ID);
+
+let result = mustCommit(
+  state,
+  command("session.open", {
+    privacyMode: "engaged",
+    listeningMode: "continuous",
+  }),
+  eventLog,
+);
+state = result.state;
+eq(state.lifecycle, "open", "session opens in continuous engaged mode");
+eq(
+  result.decision.effects.map((effect) => effect.kind),
+  ["device.start_capture"],
+  "engaged session requests continuous capture",
+);
+
+state = mustCommit(
+  state,
+  command(
+    "capture.started",
+    { deviceEpoch: 1, sourceSample: 0 },
+    { actor: "renderer" },
+  ),
+  eventLog,
+).state;
+eq(state.capture, "live", "capture acknowledgment is authoritative");
+
+state = mustCommit(
+  state,
+  command(
+    "speech.candidate.start",
+    {
+      candidateId: "candidate-1",
+      deviceEpoch: 1,
+      sourceSample: 100,
+      echoRisk: "low",
+    },
+    { actor: "vad" },
+  ),
+  eventLog,
+).state;
+eq(state.floor, "user", "near-end speech takes user floor while idle");
+
+state = mustCommit(
+  state,
+  command(
+    "endpoint.candidate",
+    {
+      candidateId: "candidate-1",
+      transcriptRevisionId: "revision-1",
+      confidence: 0.91,
+    },
+    { actor: "turn_detector" },
+  ),
+  eventLog,
+).state;
+state = mustCommit(
+  state,
+  command(
+    "endpoint.commit",
+    {
+      candidateId: "candidate-1",
+      turnId: "turn-1",
+      transcriptRevisionId: "revision-1",
+      contentRef: "content:turn-1",
+    },
+    { actor: "turn_detector" },
+  ),
+  eventLog,
+).state;
+eq(state.turn.phase, "committed", "semantic endpoint commits one user turn");
+eq(state.turn.contentRef, "content:turn-1", "projection stores a content reference");
+
+result = mustCommit(
+  state,
+  command("generation.start", { turnId: "turn-1" }),
+  eventLog,
+);
+state = result.state;
+eq(state.generation.currentId, 0, "first response uses generation zero");
+eq(state.generation.status, "active", "response generation is active");
+eq(
+  result.decision.effects.map((effect) => effect.kind),
+  ["model.start"],
+  "generation event precedes the model effect proposal",
+);
+
+state = mustCommit(
+  state,
+  command(
+    "utterance.plan",
+    {
+      turnId: "turn-1",
+      utteranceId: "utterance-1",
+      generationId: 0,
+      textRef: "text:utterance-1",
+      textHash: "a".repeat(64),
+      totalSamples: 1_000,
+    },
+    { actor: "tts", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+state = mustCommit(
+  state,
+  command(
+    "playback.started",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      deviceEpoch: 1,
+      sourceSample: 0,
+    },
+    { actor: "speaker", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+state = mustCommit(
+  state,
+  command(
+    "playback.progress",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      deviceEpoch: 1,
+      highestContiguousSample: 400,
+    },
+    { actor: "speaker", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+eq(
+  state.heardByUtterance["utterance-1"].highestContiguousSample,
+  400,
+  "actual device acknowledgment establishes heard state",
+);
+
+state = mustCommit(
+  state,
+  command(
+    "speech.candidate.start",
+    {
+      candidateId: "candidate-backchannel",
+      deviceEpoch: 1,
+      sourceSample: 500,
+      echoRisk: "uncertain",
+    },
+    { actor: "vad", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+eq(state.floor, "shared", "overlap is provisional while assistant speaks");
+result = mustCommit(
+  state,
+  command(
+    "overlap.classify",
+    {
+      candidateId: "candidate-backchannel",
+      classification: "backchannel",
+      reason: "short_nonlexical_no_continuation",
+    },
+    { actor: "turn_detector", observedGenerationId: 0 },
+  ),
+  eventLog,
+);
+state = result.state;
+eq(state.generation.currentId, 0, "backchannel does not advance generation");
+eq(state.generation.status, "active", "backchannel does not cancel response");
+eq(state.turn.activeTurnId, "turn-1", "backchannel does not create a turn");
+eq(
+  result.decision.events.map((item) => item.kind),
+  ["interruption.backchannel"],
+  "backchannel has one classification event",
+);
+eq(
+  result.decision.effects.map((item) => item.kind),
+  ["speaker.resume"],
+  "provisional duck can resume after backchannel classification",
+);
+
+state = mustCommit(
+  state,
+  command(
+    "speech.candidate.start",
+    {
+      candidateId: "candidate-interrupt",
+      deviceEpoch: 1,
+      sourceSample: 600,
+      echoRisk: "low",
+    },
+    { actor: "vad", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+result = mustCommit(
+  state,
+  command(
+    "overlap.classify",
+    {
+      candidateId: "candidate-interrupt",
+      classification: "interruption",
+      reason: "continued_correction_clause",
+    },
+    { actor: "turn_detector", observedGenerationId: 0 },
+  ),
+  eventLog,
+);
+state = result.state;
+eq(
+  result.decision.events.map((item) => item.kind),
+  [
+    "interruption.confirmed",
+    "generation.cancel_requested",
+    "turn.canceled",
+  ],
+  "confirmed interruption and generation advance commit atomically",
+);
+eq(
+  result.decision.effects.map((item) => item.kind),
+  ["speaker.flush", "generation.abort"],
+  "confirmed interruption flushes before aborting provider work",
+);
+eq(state.generation.currentId, 1, "cancellation reserves next generation first");
+eq(state.generation.lastCanceledId, 0, "canceled generation is retained");
+eq(state.turn.phase, "canceled", "interrupted response turn is terminal");
+
+const stale = decideSessionCommand(
+  state,
+  command(
+    "generation.canceled",
+    { generationId: 0, reason: "provider_ack" },
+    { observedGenerationId: 0 },
+  ),
+);
+ok(!stale.accepted, "stale observed generation is rejected at ingress");
+eq(stale.reason, "stale_generation", "stale rejection is typed");
+eq(stale.events.length, 0, "stale command appends no event");
+
+const replayed = replaySessionEvents(SESSION_ID, eventLog);
+eq(replayed, state, "full event replay is deterministic");
+
+function throws(fn, pattern, message) {
+  try {
+    fn();
+    ok(false, message);
+  } catch (error) {
+    ok(pattern.test(String(error && error.message)), message);
+  }
+}
+
+const badOffset = { ...eventLog[eventLog.length - 1], sessionOffset: state.lastOffset + 2 };
+throws(
+  () => projectSessionEvent(state, badOffset),
+  /offset is not contiguous/,
+  "projector rejects an event-log gap",
+);
+
+report("v3-projector");
