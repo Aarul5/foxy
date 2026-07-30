@@ -101,6 +101,22 @@ export function decideSessionCommand(
         ],
       );
 
+    case "session.closed":
+      if (state.lifecycle !== "closing") {
+        return reject("session_not_closing");
+      }
+      return accept(
+        [
+          event({
+            kind: "session.closed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: { reason: command.payload.reason },
+          }),
+        ],
+        [],
+      );
+
     case "privacy.set":
       if (state.lifecycle !== "open") return reject("session_not_open");
       if (command.payload.mode === state.privacyMode) return accept([], []);
@@ -196,6 +212,25 @@ export function decideSessionCommand(
                 }),
               ]
             : []),
+        ],
+        [],
+      );
+
+    case "speech.candidate.end":
+      if (
+        !state.speechCandidate ||
+        state.speechCandidate.candidateId !== command.payload.candidateId
+      ) {
+        return reject("speech_candidate_mismatch");
+      }
+      return accept(
+        [
+          event({
+            kind: "speech.candidate_ended",
+            actor: command.actor,
+            privacyClass: "metadata",
+            payload: command.payload,
+          }),
         ],
         [],
       );
@@ -430,6 +465,48 @@ export function decideSessionCommand(
             kind: "model.start",
             turnId: command.payload.turnId,
             generationId,
+          },
+        ],
+      );
+    }
+
+    case "generation.cancel": {
+      if (
+        state.generation.status !== "active" ||
+        state.generation.currentId !== command.payload.generationId
+      ) {
+        return reject("stale_generation");
+      }
+      return accept(
+        [
+          event({
+            kind: "generation.cancel_requested",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: state.turn.activeTurnId ?? undefined,
+            generationId: command.payload.generationId,
+            payload: {
+              reason: command.payload.reason,
+              nextGenerationId: command.payload.generationId + 1,
+            },
+          }),
+          ...(state.turn.activeTurnId
+            ? [
+                event({
+                  kind: "turn.canceled",
+                  actor: "session",
+                  privacyClass: "metadata",
+                  turnId: state.turn.activeTurnId,
+                  payload: { reason: command.payload.reason },
+                }),
+              ]
+            : []),
+        ],
+        [
+          {
+            kind: "generation.abort",
+            generationId: command.payload.generationId,
+            reason: command.payload.reason,
           },
         ],
       );

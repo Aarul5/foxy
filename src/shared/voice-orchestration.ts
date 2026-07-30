@@ -1,4 +1,5 @@
 export interface VoiceFeatureFlags {
+  v3ShadowSession: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -16,6 +17,7 @@ export interface VoiceFeatureFlags {
  * orchestration voice path until a later phase explicitly enables a slice.
  */
 export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
+  v3ShadowSession: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,

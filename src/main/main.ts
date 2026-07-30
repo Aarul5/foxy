@@ -681,6 +681,101 @@ app.whenReady().then(() => {
         settingsManager.set("voiceFeatureFlags", flags),
       diagnostics: voiceDiagnostics,
     });
+    type VoiceV3ShadowSnapshot = {
+      state:
+        | "idle"
+        | "listening"
+        | "thinking"
+        | "executing_tool"
+        | "speaking"
+        | "interrupted";
+      traceId: string;
+      sessionId: string;
+      turnId: number;
+      generation: number;
+      enteredAtMs: number;
+    };
+    type VoiceV3ShadowRuntimeHandle = {
+      observe(snapshot: VoiceV3ShadowSnapshot): Promise<unknown>;
+      dispose(): Promise<void>;
+    };
+    let voiceV3ShadowRuntime: VoiceV3ShadowRuntimeHandle | null = null;
+    let voiceV3ShadowTransition: Promise<void> = Promise.resolve();
+    let voiceV3ShadowShuttingDown = false;
+    let lastVoiceV3ShadowSnapshot: VoiceV3ShadowSnapshot | null = null;
+    const voiceV3ShadowEnabled = () =>
+      !voiceV3ShadowShuttingDown &&
+      settingsManager.get("voiceFeatureFlags").v3ShadowSession === true;
+    const syncVoiceV3ShadowRuntime = (): Promise<void> => {
+      voiceV3ShadowTransition = voiceV3ShadowTransition.then(async () => {
+        if (voiceV3ShadowEnabled()) {
+          if (voiceV3ShadowRuntime) return;
+          try {
+            const { VoiceV3ShadowRuntime } = require(
+              "./agent/session-v3/shadow-runtime"
+            );
+            const { AGENT_DB_FILENAME } = require("./agent/db");
+            const runtime = await VoiceV3ShadowRuntime.open({
+              dbPath: path.join(app.getPath("userData"), AGENT_DB_FILENAME),
+              sessionId: `v3-shadow-${randomUUID()}`,
+              policyVersion: "foxy-v3-shadow-v1",
+              onDiagnostic: (diagnostic: {
+                kind: string;
+                legacyState: string;
+                sessionOffset: number;
+                targetTurnPhase: string;
+                targetGeneration: number;
+                targetGenerationStatus: string;
+                targetFloor: string;
+                targetPlayback: string;
+                aligned: boolean;
+                category: string;
+                severity: string;
+              }) => {
+                audit.voice("v3.shadow_comparison", diagnostic);
+                if (diagnostic.severity === "critical") {
+                  voiceDiagnostics.recordAnomaly("state");
+                  voiceRollout.record(
+                    "v3-shadow-divergence",
+                    diagnostic.category,
+                  );
+                }
+              },
+            });
+            if (!voiceV3ShadowEnabled()) {
+              await runtime.dispose();
+              return;
+            }
+            voiceV3ShadowRuntime = runtime;
+            if (lastVoiceV3ShadowSnapshot) {
+              await runtime.observe(lastVoiceV3ShadowSnapshot);
+            }
+          } catch (error) {
+            audit.appError("V3 voice shadow failed to start", {
+              category:
+                error instanceof Error ? error.name : "unknown_error",
+            });
+            voiceRollout.record(
+              "v3-shadow-divergence",
+              "shadow-start-failed",
+            );
+          }
+          return;
+        }
+        const runtime = voiceV3ShadowRuntime;
+        voiceV3ShadowRuntime = null;
+        if (!runtime) return;
+        try {
+          await runtime.dispose();
+        } catch (error) {
+          audit.appError("V3 voice shadow failed to stop", {
+            category:
+              error instanceof Error ? error.name : "unknown_error",
+          });
+        }
+      });
+      return voiceV3ShadowTransition;
+    };
     const voiceProviderSelector = new VoiceProviderSelector();
     const profileCircuits = new ProfileProviderCircuitBreaker();
     const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
@@ -1544,6 +1639,24 @@ app.whenReady().then(() => {
     const conversationManager = new ConversationManager({
       sessionId: settingsManager.get("voiceSessionId") ?? "voice-local",
       onStateChanged: (snapshot: any) => {
+        lastVoiceV3ShadowSnapshot = {
+          state: snapshot.state,
+          traceId: snapshot.traceId,
+          sessionId: snapshot.sessionId,
+          turnId: snapshot.turnId,
+          generation: snapshot.generation,
+          enteredAtMs: snapshot.enteredAtMs,
+        };
+        if (voiceV3ShadowRuntime) {
+          void voiceV3ShadowRuntime
+            .observe(lastVoiceV3ShadowSnapshot)
+            .catch((error: unknown) => {
+              audit.appError("V3 voice shadow observation failed", {
+                category:
+                  error instanceof Error ? error.name : "unknown_error",
+              });
+            });
+        }
         voiceDiagnostics.recordState({
           traceId: snapshot.traceId,
           sessionId: snapshot.sessionId,
@@ -2606,10 +2719,12 @@ app.whenReady().then(() => {
       "[VOICE] orchestration feature flags:",
       JSON.stringify(settingsManager.get("voiceFeatureFlags")),
     );
+    void syncVoiceV3ShadowRuntime();
     applyVoiceEnabled();
     settingsManager.onChange(applyVoiceEnabled);
     let orchestrationWasEnabled = orchestrationEnabled();
     settingsManager.onChange(() => {
+      void syncVoiceV3ShadowRuntime();
       const orchestrationIsEnabled = orchestrationEnabled();
       if (orchestrationWasEnabled && !orchestrationIsEnabled) {
         // A rollout rollback must stop the active generation before the legacy
@@ -3262,6 +3377,8 @@ app.whenReady().then(() => {
       voiceBrain.dispose();
       providerRegistry.dispose();
       conversationManager.dispose();
+      voiceV3ShadowShuttingDown = true;
+      void syncVoiceV3ShadowRuntime();
     });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });

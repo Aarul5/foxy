@@ -40,6 +40,7 @@ export interface SessionActorOptions {
   policySnapshotId?: string;
   store: SessionEventStore;
   effects: EffectSupervisor;
+  effectMode?: "enabled" | "disabled";
   now?: () => number;
   effectDeadlineMs?: (kind: SessionEffectProposal["kind"]) => number;
   publish?: (
@@ -255,9 +256,12 @@ export class SessionActor {
       });
       projections.push(prospective);
     });
-    const effectIntents = decision.effects.map((effect, index) =>
-      this.effectIntent(command, commandHash, effect, index),
-    );
+    const effectsEnabled = this.options.effectMode !== "disabled";
+    const effectIntents = effectsEnabled
+      ? decision.effects.map((effect, index) =>
+          this.effectIntent(command, commandHash, effect, index),
+        )
+      : [];
     const appended = await this.options.store.append(
       this.options.sessionId,
       this.state.lastOffset,
@@ -282,10 +286,9 @@ export class SessionActor {
     }
     this.state = committed;
     this.enqueuePublication(appended.events, committedProjections);
-    await this.launchEffects(
-      decision,
-      appended.effects,
-    );
+    if (effectsEnabled) {
+      await this.launchEffects(decision, appended.effects);
+    }
 
     return {
       accepted: true,

@@ -39,5 +39,18 @@ ok(permissionRollback.disabledFlags.includes("structuredTools") && !flags.struct
 const killed = controller.killSwitch(["eventOrchestration"], "operator rollback");
 ok(killed.disabledFlags.includes("eventOrchestration") && !flags.eventOrchestration, "explicit kill switch only turns requested flags off");
 ok(controller.snapshot().disabledFlags.includes("structuredTools"), "rollback state is diagnosable");
+const shadowRollback = controller.record(
+  "v3-shadow-divergence",
+  "projection mismatch",
+);
+eq(
+  shadowRollback.disabledFlags,
+  ["v3ShadowSession"],
+  "critical shadow divergence disables only the shadow observer",
+);
+ok(
+  !flags.v3ShadowSession && flags.audioWorkletCapture,
+  "shadow rollback leaves the live legacy media path unchanged",
+);
 
 report("rollout-controller");

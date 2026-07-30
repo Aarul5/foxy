@@ -42,6 +42,7 @@ export type SessionCommand =
       }
     >
   | CommandBase<"session.close", { reason: string }>
+  | CommandBase<"session.closed", { reason: string }>
   | CommandBase<"privacy.set", { mode: PrivacyMode; reason: string }>
   | CommandBase<
       "capture.started",
@@ -59,6 +60,10 @@ export type SessionCommand =
         sourceSample: number;
         echoRisk: "low" | "uncertain" | "high";
       }
+    >
+  | CommandBase<
+      "speech.candidate.end",
+      { candidateId: string; reason: string }
     >
   | CommandBase<
       "endpoint.candidate",
@@ -90,6 +95,10 @@ export type SessionCommand =
       }
     >
   | CommandBase<"generation.start", { turnId: string }>
+  | CommandBase<
+      "generation.cancel",
+      { generationId: number; reason: string }
+    >
   | CommandBase<
       "utterance.plan",
       {
@@ -145,15 +154,18 @@ export type SessionCommand =
 const COMMAND_KINDS = new Set<SessionCommand["kind"]>([
   "session.open",
   "session.close",
+  "session.closed",
   "privacy.set",
   "capture.started",
   "capture.stopped",
   "speech.candidate.start",
+  "speech.candidate.end",
   "endpoint.candidate",
   "endpoint.revoke",
   "endpoint.commit",
   "overlap.classify",
   "generation.start",
+  "generation.cancel",
   "utterance.plan",
   "playback.started",
   "playback.progress",
@@ -226,6 +238,7 @@ function validateCommandPayload(command: SessionCommand): void {
       assertOptionalId(command.payload.policySnapshotId, "policySnapshotId");
       break;
     case "session.close":
+    case "session.closed":
     case "privacy.set":
       if (command.kind === "privacy.set") {
         assertPrivacyMode(command.payload.mode);
@@ -251,6 +264,10 @@ function validateCommandPayload(command: SessionCommand): void {
       ) {
         throw new Error("Invalid V3 session command echoRisk");
       }
+      break;
+    case "speech.candidate.end":
+      assertId(command.payload.candidateId, "candidateId");
+      assertReason(command.payload.reason);
       break;
     case "endpoint.candidate":
       assertId(command.payload.candidateId, "candidateId");
@@ -290,6 +307,10 @@ function validateCommandPayload(command: SessionCommand): void {
       break;
     case "generation.start":
       assertId(command.payload.turnId, "turnId");
+      break;
+    case "generation.cancel":
+      assertNonNegativeInteger(command.payload.generationId, "generationId");
+      assertReason(command.payload.reason);
       break;
     case "utterance.plan":
       assertId(command.payload.turnId, "turnId");
