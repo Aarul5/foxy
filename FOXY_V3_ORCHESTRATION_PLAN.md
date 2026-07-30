@@ -1697,3 +1697,817 @@ These do not block Phase 0/1 contracts, but defaults must not remain implicit:
 9. Accessibility override requirements for endpointing and agent speech rate.
 10. Whether AI/synthetic-voice disclosure must be presented on every session
     or only first use under the applicable product/jurisdiction policy.
+
+## 19. Governing-source resolution and Foxy-specific decisions
+
+The VoiceModelAI documents are used in this order:
+
+1. `ARCHITECTURE_V3_1_ADDENDUM.md` wins where it amends V3.
+2. `ARCHITECTURE_V3.md` governs canonical contracts, state, heard history,
+   security, recovery, and evidence standards.
+3. `ARCHITECTURE_V1.md` governs natural interaction mechanics that V3
+   deliberately retained: continuously open capture, semantic endpointing,
+   dynamic pause handling, provisional backchannel classification, streamed
+   sentence/clause overlap, and honest post-interruption context.
+4. `ARCHITECTURE_V2.md` supplies the pragmatic Mode B-first implementation
+   profile, cross-platform/history lessons, and known licensing/sample-rate
+   warnings. Its provider selections and benchmark figures are not treated as
+   permanent product facts.
+
+### 19.1 Resolved design tensions
+
+| Tension | Foxy decision |
+| --- | --- |
+| V1 says the mic is never closed; privacy requires user control | Capture is continuous only inside an explicitly enabled engaged session. `muted` stops/discards at the renderer edge. `local_monitor` performs local health/VAD only and is opt-in. |
+| V1 says mask gaps; V3 requires truthful speech and ear-measured latency | Do not speak merely to fill silence. Use a truthful acknowledgement only when predicted first meaningful audio exceeds its total playback cost and no meaningful audio is already queued. A filler never claims an action started or completed unless the transaction event proves it. |
+| V1 proposes minimal/average/full thinking speech; V3 prohibits raw reasoning | Launch is `minimal`: no hidden reasoning is voiced. Foxy may speak a short result, a user-facing rationale, or a truthful operational status, never chain-of-thought. |
+| V2 selected cascaded voice; V3 supports three modes | Foxy implements its existing cascaded/local Mode B/C-like route first behind common contracts. Realtime-native remains a later adapter experiment and cannot change canonical state/tool policy. |
+| Wake word can reduce ambient activation; target requires natural live conversation | A wake/address phrase is optional attention evidence outside or at the edge of a session. It is never required for turns once the user starts continuous mode. |
+| Fast interruption response conflicts with backchannel accuracy | Apply a two-stage decision: reversible local duck/pause on acoustic evidence, destructive generation cancellation only after lexical/semantic/acoustic confirmation or a deterministic stop command. |
+| Provider output is fastest to reuse as history; heard-state may lag | Provider state is non-authoritative. Context waits for the bounded final playback acknowledgment on interruption, then conservatively commits the last confirmed heard range. |
+| Speech cancellation is immediate; a computer action may already commit | Speech and action state are orthogonal. Barge-in cancels audio/model effects but only requests action cancellation before a descriptor-defined commit boundary. |
+
+### 19.2 Natural response-timing policy
+
+The target is conversational responsiveness, not maximal speech density.
+
+1. **First meaningful audio is the primary latency metric.** A filler does not
+   make a slow turn pass.
+2. **Acknowledgment eligibility:** play a brief local acknowledgment only when
+   the actor predicts first meaningful audio will arrive later than the
+   acknowledgment duration plus a configurable guard (initial experiment seed:
+   250 ms). Suppress it if a real clause is queued first.
+3. **Acknowledgment truth:** allowed examples are “Let me check” after a durable
+   read-action request or “One moment” after a model effect begins. Disallowed
+   examples are “Done,” “I sent it,” or “I found it” before verified result.
+4. **Acknowledgment variety:** track recently heard acknowledgment IDs and avoid
+   immediate repetition. Generated acknowledgments are not used in the first
+   slice; short approved local clips are deterministic.
+5. **Clause release:** `ResponseSegmenter` releases a stable complete sentence
+   or natural clause only after the text-safety and speakability gates. It may
+   use punctuation and language-aware boundaries, but not a fixed token count
+   alone.
+6. **Natural prosody:** retain current tone parsing only as a bounded
+   presentation hint. Provider-specific audio tags are allowlisted, limited,
+   stripped from canonical text, and recorded as presentation metadata.
+7. **Pause quality:** do not join clauses with overlapping speech. Target a
+   measured short inter-clause continuity window; crossfade only audio edges,
+   not words.
+8. **Long operations:** status updates are event-driven, rate limited, and
+   truthful. They do not reset an action deadline or hide an `UNKNOWN` result.
+9. **User re-entry:** capture remains active during acknowledgments and
+   meaningful speech. Any output, including a filler, has normal generation
+   identity, playback acknowledgments, and heard-state reconciliation.
+10. **End-of-turn reopen delay:** there is no delayed “mic reopen” in continuous
+    mode. The local detector is already live; only floor ownership changes.
+
+### 19.3 Backchannel, hum, and interruption decision seeds
+
+These are versioned experiment seeds, not universal constants:
+
+| Signal | Initial behavior | Evidence required to change |
+| --- | --- | --- |
+| 80–200 ms sustained near-end speech | Emit candidate; duck to approximately 18% if echo checks pass | Device/language corpus precision |
+| Short low-energy non-lexical hum with no continuation | Provisional backchannel; retain generation; resume smoothly | Acoustic backchannel labels |
+| “mm-hm,” “uh-huh,” “yeah,” “right,” or equivalent | Lexical evidence for backchannel only when duration, prosody, and context agree | Per-language labeled corpus |
+| “stop,” “wait,” “no,” “actually,” correction phrase, or continued clause | Strong true-interruption evidence; deterministic `stop` may silence immediately | False-stop and missed-interrupt corpus |
+| Speech continues beyond the bounded backchannel window | Escalate to take-floor candidate | Per-cohort duration distribution |
+| High render/mic correlation or clipped frame | Treat as echo/noise; do not create a turn; demote duplex if repeated | Render-reference regression tests |
+| Uncertain overlap | Keep capture; pause/duck briefly; do not start a second generation | Pause/resume audible-quality tests |
+
+Backchannel classification must not rely on an English word list alone. The
+classifier consumes duration, continuation, energy/prosody, echo evidence,
+transcript revision, conversational expectation, and language. A word such as
+“yeah” is a true interruption when followed by a correction or full clause.
+
+## 20. Dependency-ordered execution roadmap
+
+### 20.1 Work-package dependency graph
+
+```text
+W00 branch/baseline
+  └─ W01 contracts + pure projection
+       ├─ W02 SQLite event store + snapshots
+       │    └─ W03 session actor + effect supervisor
+       │         ├─ W04 shadow integration
+       │         ├─ W05 continuous media ownership
+       │         │    └─ W06 semantic turn + intent adjudication
+       │         └─ W07 actor-owned ASR/LLM/TTS effects
+       │              └─ W08 playback progress + heard history
+       │                   └─ W09 natural barge/backchannel/timing
+       └─ W10 action contracts + durable journal
+            └─ W11 read-only developer action
+
+W04..W11
+  └─ W12 crash recovery + observability + rollout
+       └─ W13 reversible actions / bounded computer control
+            └─ W14 legacy retirement + GA evidence
+```
+
+No work package may bypass a dependency because doing so would create a second
+temporary authority or an unjournaled side effect.
+
+### 20.2 Review-sized work packages
+
+| ID | Dependencies | Primary code | Verification | Completion/rollback rule |
+| --- | --- | --- | --- | --- |
+| W00 | none | branch plus approved plan | branch/upstream SHA, scoped status | Complete when remote branch exists. No app behavior. |
+| W01 | W00 | shared V3 events/commands/state, decider/projector | typecheck; schema/property/replay tests | Pure code only. Revert files without data migration. |
+| W02 | W01 | migration 4, `event-store.ts`, snapshots | migration idempotency; append conflict; replay/corruption tests | Additive DB only. Older code ignores tables; never down-migrate user DB. |
+| W03 | W01–W02 | `session-actor.ts`, `effect-supervisor.ts` | mailbox serialization; append-before-effect; cancellation race tests | Not composed into production until tests pass. |
+| W04 | W03 | `voice-v3-runtime.ts`, main shadow event adapters, diagnostics | shadow projection comparison; eight-hour soak | `sessionActor=false` stops shadow creation; no provider/device effects. |
+| W05 | W03–W04 | device controller, audio-edge session ownership, privacy state IPC | mute/frame/device epoch tests; physical capture check | `continuousListening=false` uses current controller. |
+| W06 | W05 | semantic-turn interface/adapter, floor/intent decider | golden audio; endpoint/backchannel/ambient metrics | disable semantic route, return manual/adaptive endpoint fallback. |
+| W07 | W03–W06 | effect adapters and route events | provider contract suite; generation race/fallback tests | disable V3 provider effects only at a clean session boundary. |
+| W08 | W07 | speaker sample progress, alignment, heard projector/context repair | sample-boundary playback simulations; context exclusion tests | if acknowledgments fail, cancel the turn and require a new clean context; never assume full heard. |
+| W09 | W05–W08 | interruption classifier, resume/crossfade, timing/status policy | controlled echo/backchannel/barge corpus; ear tests | disable natural barge; retain high-confidence stop/manual correction. |
+| W10 | W01–W03 | action contracts, schema, journal, locks, approval persistence | state machine/property/crash tests | `readActions=false` and `writeActions=false`; no executor registered. |
+| W11 | W06/W10 | fixed `developer.git_status` descriptor/executor/verifier | duplicate, trusted-root, output-bound, crash tests | disable read manifest; conversation continues. |
+| W12 | W04–W11 | recovery coordinator, trace projection, rollback dependencies | killed-process matrix; replay; invariant-triggered flag tests | safe mute/manual mode and actions off. |
+| W13 | W10–W12 | exact reversible descriptors and isolated executor host | per-descriptor threat/commit/verify/fault suite | disable individual descriptor/family; existing journal stays readable. |
+| W14 | all | composition cleanup and compatibility retirement | clean machine/device/accessibility/soak/canary evidence | retirement is one-way only after two stable cycles; push-to-talk emergency path may remain longer. |
+
+### 20.3 Commit and verification discipline
+
+Each work package is divided into commits that independently typecheck:
+
+1. contracts/types;
+2. pure behavior;
+3. persistence/adapter;
+4. production wiring behind a default-off gate;
+5. focused tests;
+6. documentation/evidence update if behavior or a contract changed.
+
+Before pushing a completed implementation phase:
+
+- run `git diff --check`;
+- run the focused new harnesses;
+- run `npm run test:voice`;
+- run `npm run build:main` for main/shared changes;
+- run `npm run build:preload` for IPC changes;
+- run `npm run build:mascot` for renderer changes;
+- inspect `git status --short` and stage only intended files;
+- record the commands/results in the phase commit or coordinator report.
+
+Do not combine schema migrations, live effect ownership, and compatibility
+retirement in one commit.
+
+## 21. Concrete persistence design
+
+### 21.1 Migration sequence
+
+The current database ends at migration version 3. Use additive immutable
+migrations:
+
+- **v4 `v3_session_events`:** sessions, events, snapshots, effect journal;
+- **v5 `v3_conversation_heard_state`:** conversation items, utterances,
+  alignments, heard ranges;
+- **v6 `v3_action_transactions`:** transactions, attempts, approvals, locks,
+  outbox;
+- later migrations add columns/tables only after their contracts are proven.
+
+Migration v4 is the only persistence change allowed in W02.
+
+### 21.2 Migration v4 schema
+
+```sql
+CREATE TABLE agent_sessions (
+  id                  TEXT PRIMARY KEY,
+  schema_version      INTEGER NOT NULL,
+  lifecycle           TEXT NOT NULL,
+  policy_snapshot_id  TEXT,
+  last_offset         INTEGER NOT NULL DEFAULT 0,
+  projector_version   TEXT NOT NULL,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL,
+  ended_at            INTEGER
+);
+
+CREATE TABLE session_events (
+  event_id              TEXT PRIMARY KEY,
+  session_id            TEXT NOT NULL REFERENCES agent_sessions(id),
+  session_offset        INTEGER NOT NULL,
+  schema_version        INTEGER NOT NULL,
+  kind                  TEXT NOT NULL,
+  idempotency_key       TEXT NOT NULL,
+  trace_id              TEXT NOT NULL,
+  causation_id          TEXT,
+  correlation_id        TEXT,
+  turn_id               TEXT,
+  generation_id         INTEGER,
+  utterance_id          TEXT,
+  action_transaction_id TEXT,
+  actor                 TEXT NOT NULL,
+  policy_version        TEXT NOT NULL,
+  privacy_class         TEXT NOT NULL,
+  monotonic_ms          REAL NOT NULL,
+  occurred_at           INTEGER NOT NULL,
+  payload_json          TEXT NOT NULL,
+  payload_hash          TEXT NOT NULL,
+  UNIQUE(session_id, session_offset),
+  UNIQUE(session_id, idempotency_key)
+);
+CREATE INDEX idx_session_events_trace
+  ON session_events(trace_id, occurred_at);
+CREATE INDEX idx_session_events_turn
+  ON session_events(session_id, turn_id, session_offset);
+
+CREATE TABLE session_snapshots (
+  session_id          TEXT NOT NULL REFERENCES agent_sessions(id),
+  through_offset      INTEGER NOT NULL,
+  projector_version   TEXT NOT NULL,
+  state_json          TEXT NOT NULL,
+  state_hash          TEXT NOT NULL,
+  created_at          INTEGER NOT NULL,
+  PRIMARY KEY(session_id, through_offset, projector_version)
+);
+
+CREATE TABLE effect_journal (
+  effect_id            TEXT PRIMARY KEY,
+  session_id           TEXT NOT NULL REFERENCES agent_sessions(id),
+  turn_id              TEXT,
+  generation_id        INTEGER,
+  kind                 TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  input_hash           TEXT NOT NULL,
+  deadline_at          INTEGER NOT NULL,
+  started_at           INTEGER,
+  cancel_requested_at  INTEGER,
+  finished_at          INTEGER,
+  outcome_category     TEXT,
+  result_ref           TEXT,
+  updated_at           INTEGER NOT NULL
+);
+CREATE INDEX idx_effect_journal_recovery
+  ON effect_journal(state, updated_at);
+```
+
+Payload JSON is bounded and validated before append. Content and sensitive
+payloads store a scoped encrypted reference rather than transcript/tool content
+in the row. `payload_hash` uses canonical JSON.
+
+### 21.3 Event-store API and transaction rules
+
+```ts
+interface SessionEventStore {
+  createSession(input: CreateSessionRecord): Promise<StoredSession>;
+  append(
+    sessionId: string,
+    expectedOffset: number,
+    events: NewSessionEvent[],
+    effects?: NewEffectIntent[],
+  ): Promise<AppendResult>;
+  read(
+    sessionId: string,
+    afterOffset?: number,
+    limit?: number,
+  ): AsyncIterable<StoredSessionEvent>;
+  saveSnapshot(snapshot: SessionSnapshot): Promise<void>;
+  loadLatestSnapshot(
+    sessionId: string,
+    projectorVersion: string,
+  ): Promise<SessionSnapshot | null>;
+  listRecoverableSessions(): Promise<StoredSession[]>;
+  listNonterminalEffects(sessionId: string): Promise<StoredEffect[]>;
+}
+```
+
+`append` uses one SQLite transaction:
+
+1. read and compare `agent_sessions.last_offset`;
+2. validate event count, identity, unique idempotency keys, and sequential
+   offsets;
+3. insert events;
+4. insert effect intents in `effect_journal` as `requested`;
+5. update session last offset/lifecycle/time;
+6. commit;
+7. only then return effect intents to the supervisor.
+
+Offset mismatch returns a typed optimistic-concurrency error. Duplicate
+idempotency returns the already stored event only when payload hash/kind match;
+otherwise it is an invariant/security violation.
+
+Snapshots are a cache. Recovery verifies the snapshot hash, then replays all
+later events. A bad snapshot is ignored and rebuilt; bad canonical events stop
+the session rather than being silently skipped.
+
+### 21.4 Heard-state schema
+
+Migration v5:
+
+```sql
+CREATE TABLE conversation_items (
+  item_id          TEXT PRIMARY KEY,
+  session_id       TEXT NOT NULL REFERENCES agent_sessions(id),
+  turn_id          TEXT NOT NULL,
+  role             TEXT NOT NULL,
+  status           TEXT NOT NULL,
+  content_ref      TEXT,
+  source_event_id  TEXT NOT NULL REFERENCES session_events(event_id),
+  created_at       INTEGER NOT NULL,
+  committed_at     INTEGER
+);
+
+CREATE TABLE utterances (
+  utterance_id       TEXT PRIMARY KEY,
+  session_id         TEXT NOT NULL REFERENCES agent_sessions(id),
+  turn_id            TEXT NOT NULL,
+  generation_id      INTEGER NOT NULL,
+  canonical_text_ref TEXT NOT NULL,
+  text_hash          TEXT NOT NULL,
+  sample_rate        INTEGER NOT NULL,
+  total_samples      INTEGER,
+  status             TEXT NOT NULL,
+  created_at         INTEGER NOT NULL,
+  stopped_at         INTEGER
+);
+
+CREATE TABLE utterance_alignment (
+  utterance_id       TEXT NOT NULL REFERENCES utterances(utterance_id),
+  alignment_seq      INTEGER NOT NULL,
+  text_start         INTEGER NOT NULL,
+  text_end           INTEGER NOT NULL,
+  sample_start       INTEGER NOT NULL,
+  sample_end         INTEGER NOT NULL,
+  confidence         REAL,
+  PRIMARY KEY(utterance_id, alignment_seq)
+);
+
+CREATE TABLE playback_heard_ranges (
+  utterance_id       TEXT NOT NULL REFERENCES utterances(utterance_id),
+  generation_id      INTEGER NOT NULL,
+  acknowledged_sample INTEGER NOT NULL,
+  acknowledgment_kind TEXT NOT NULL,
+  device_epoch       INTEGER NOT NULL,
+  occurred_at        INTEGER NOT NULL,
+  source_event_id    TEXT NOT NULL REFERENCES session_events(event_id),
+  PRIMARY KEY(utterance_id, generation_id, acknowledged_sample)
+);
+```
+
+The projector rejects sample regression, mismatched generation/device epoch,
+negative ranges, range beyond known utterance length, and an alignment segment
+with decreasing text/sample boundaries.
+
+### 21.5 Action schema
+
+Migration v6:
+
+```sql
+CREATE TABLE action_transactions (
+  transaction_id       TEXT PRIMARY KEY,
+  session_id           TEXT NOT NULL REFERENCES agent_sessions(id),
+  source_turn_id       TEXT NOT NULL,
+  source_revision_id   TEXT NOT NULL,
+  action_id            TEXT NOT NULL,
+  action_version       TEXT NOT NULL,
+  invocation_hash      TEXT NOT NULL,
+  idempotency_key      TEXT NOT NULL UNIQUE,
+  risk_class           TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  normalized_args_ref  TEXT NOT NULL,
+  resolved_target_ref  TEXT,
+  preview_ref          TEXT,
+  commit_boundary      TEXT NOT NULL,
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL,
+  terminal_at          INTEGER
+);
+
+CREATE TABLE action_attempts (
+  attempt_id          TEXT PRIMARY KEY,
+  transaction_id      TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  attempt_number      INTEGER NOT NULL,
+  state               TEXT NOT NULL,
+  executor_version    TEXT NOT NULL,
+  receipt_ref         TEXT,
+  started_at          INTEGER,
+  commit_observed_at  INTEGER,
+  finished_at         INTEGER,
+  outcome_category    TEXT,
+  UNIQUE(transaction_id, attempt_number)
+);
+
+CREATE TABLE action_approvals (
+  approval_id          TEXT PRIMARY KEY,
+  transaction_id       TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  principal_id         TEXT NOT NULL,
+  session_id           TEXT NOT NULL,
+  turn_id              TEXT NOT NULL,
+  invocation_hash      TEXT NOT NULL,
+  preview_hash         TEXT NOT NULL,
+  preview_evidence_ref TEXT,
+  nonce_hash           TEXT NOT NULL,
+  modality             TEXT NOT NULL,
+  created_at           INTEGER NOT NULL,
+  expires_at           INTEGER NOT NULL,
+  consumed_at          INTEGER,
+  invalidated_at       INTEGER,
+  invalidation_reason  TEXT
+);
+
+CREATE TABLE action_resource_locks (
+  lock_key             TEXT PRIMARY KEY,
+  transaction_id       TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  acquired_at          INTEGER NOT NULL,
+  lease_expires_at     INTEGER NOT NULL
+);
+
+CREATE TABLE action_outbox (
+  outbox_id            TEXT PRIMARY KEY,
+  transaction_id       TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  attempt_id           TEXT NOT NULL REFERENCES action_attempts(attempt_id),
+  dispatch_kind        TEXT NOT NULL,
+  payload_ref          TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  attempts             INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at      INTEGER,
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL
+);
+```
+
+Lease expiry never means an external effect stopped. It only allows recovery
+code to inspect/reconcile lock ownership.
+
+## 22. Exact actor, projection, and cancellation semantics
+
+### 22.1 Actor mailbox
+
+```ts
+interface SessionActorDependencies {
+  store: SessionEventStore;
+  decide(state: SessionProjection, command: SessionCommand): Decision;
+  project(state: SessionProjection, event: StoredSessionEvent): SessionProjection;
+  effects: EffectSupervisor;
+  publish(event: StoredSessionEvent, state: SessionProjection): Promise<void>;
+  now: Clock;
+  ids: SessionIdFactory;
+}
+
+interface Decision {
+  events: NewSessionEvent[];
+  effects: NewEffectIntent[];
+  response: CommandResponse;
+}
+```
+
+`dispatch` chains commands per session. It must not hold the mailbox while an
+effect runs. The append transaction is the linearization point. Subscribers
+receive committed events only.
+
+Command deduplication:
+
+- renderer and provider commands carry a command ID;
+- the decider derives event idempotency from
+  `session + command + logical output identity`;
+- exact duplicates return the stored result;
+- conflicting duplicates append no event and trigger an invariant diagnostic.
+
+### 22.2 Turn and generation rules
+
+- `turnId` is a UUID/opaque ID, not a UI counter.
+- `generationId` is a non-negative integer local to the session and increases
+  on every replacement/cancellation boundary before abort.
+- One user turn may have multiple generations due to cancellation/fallback.
+- A provider fallback before any user-visible output may stay in the same
+  generation if it is the same logical response effect and no stale stream can
+  emit. Otherwise it advances generation.
+- New user floor after true barge-in creates a new turn linked to
+  `{interruptedTurnId, utteranceId, heardSample}`.
+- Backchannel does not create a turn or generation.
+- Approval answers are conversation items associated with the active action
+  transaction; they do not silently change its invocation.
+
+### 22.3 Cancellation ordering
+
+Confirmed barge-in:
+
+1. renderer has already ducked;
+2. actor appends `interruption.confirmed` and
+   `generation.cancel_requested(newGenerationId=old+1)` atomically;
+3. projection makes the old audible lane invalid;
+4. actor sends immediate speaker flush and records the final progress request;
+5. effect supervisor aborts old model/TTS/ASR-finalization child scopes;
+6. action orchestrator receives `cancel_requested` but applies descriptor
+   commit semantics;
+7. capture stays active and pre-roll moves into the replacement turn;
+8. late events are acknowledged/dropped and counted;
+9. heard-state repair commits before the next context view is finalized.
+
+Emergency renderer stop may locally silence before command delivery. The actor
+later records the stop with the renderer's last device-acknowledged sample.
+
+### 22.4 Invariant enforcement levels
+
+- **Reject command:** malformed/stale/unauthorized external input.
+- **Cancel generation:** provider output identity or transition conflict.
+- **Mute session:** capture privacy or playback identity anomaly.
+- **Disable actions:** missing journal, approval, idempotency, commit, or
+  verifier integrity.
+- **Stop/recover session:** corrupted canonical event or projection divergence.
+- **Disable rollout flag:** repeated cohort/runtime anomaly.
+
+Invariant handlers never attempt an unjournaled repair.
+
+## 23. Module-by-module migration procedure
+
+### 23.1 `src/main/main.ts`
+
+1. Extract current voice dependency construction into
+   `voice-legacy-runtime.ts` without behavior change.
+2. Add `createVoiceV3Runtime` behind `voiceV3.sessionActor`.
+3. Register versioned V3 IPC in one function.
+4. In shadow mode, mirror validated lifecycle metadata only; do not call V3
+   effects.
+5. In active V3 mode, create one session actor and make all V3 provider/device
+   callbacks dispatch commands.
+6. Assert that a live session has exactly one runtime owner.
+7. Switch paths only when no turn/action is active; otherwise end and start a
+   new session.
+8. Remove inline V3 effect logic after each owner migrates.
+
+### 23.2 `ConversationManager`, `VoiceSession`, and `VoiceTurnTracker`
+
+1. Add tests characterizing current stop/permission/choice/fast-intent/session
+   behavior.
+2. Port deterministic precedence into V3 decider.
+3. Port conversation session restoration as a provider adapter concern; do not
+   port it as canonical history.
+4. Port exact permission UI behavior to action approvals.
+5. Add V3 adapter events for comparison in shadow mode.
+6. Disallow `VoiceTurnTracker.start` on active V3 sessions.
+7. Retire `ManagedVoiceSession` when all broker utterances dispatch actor
+   commands.
+8. Delete legacy authority only after Phase 7 gates; fallback can remain in a
+   separate runtime.
+
+### 23.3 Renderer voice stack
+
+1. Add source sample counter and device epoch to worklet frames.
+2. Introduce `VoiceDeviceController` alongside `VoiceController`.
+3. Move privacy/mute/session-open commands into the device controller.
+4. Keep continuous shared-edge subscription through assistant playback.
+5. Feed acoustic evidence to main; do not locally create turns.
+6. Add `PlaybackAcknowledger` to the bounded speaker.
+7. Report `started` at the scheduled first sample, not queue acceptance.
+8. Report periodic/final highest contiguous source sample.
+9. Preserve immediate local duck/flush.
+10. Derive all displayed dialogue state from actor projection.
+11. Retire wake snapshot path as primary once continuous mode passes.
+
+### 23.4 ASR and turn detection
+
+1. Extend `VoiceAudioInputFrame` with media/device epoch and source sample
+   range.
+2. Extend transcript normalizer with stable revision IDs and audio ranges.
+3. Make the actor open/close ASR effects for engaged sessions.
+4. Run VAD continuously; maintain bounded pre-roll.
+5. Feed current-turn bounded audio and transcript revisions to the semantic
+   detector.
+6. Treat the current adaptive endpoint as one signal.
+7. Append endpoint candidate/revocation/commit events.
+8. Do not send final transcript to the model before actor commit.
+9. Keep batch fallback bounded to the same captured range and actor effect.
+
+### 23.5 LLM and response pipeline
+
+1. Define provider-neutral `ConversationModelEffect`.
+2. Actor builds `ContextView` and pins route before start.
+3. Adapter emits text/tool deltas with effect/generation identity.
+4. Text safety and speakability gates run before response segment release.
+5. Action proposals dispatch to action adjudicator, not directly to provider
+   tools.
+6. Approved action result returns as a typed conversation item.
+7. `ResponseSegmenter` emits stable text-range IDs.
+8. Actor issues TTS effects for released ranges.
+9. Provider session reuse is allowed only when its context hash matches the
+   canonical view; otherwise recreate/truncate.
+
+### 23.6 TTS and playback
+
+1. Add utterance identity before TTS begins.
+2. Require frame sample ranges and alignment or declare approximation.
+3. Store audio bytes only in bounded transient delivery buffers.
+4. Actor schedules chunks after generation check.
+5. Speaker rejects stale identity before decode/schedule.
+6. Progress acknowledgment drives heard projection.
+7. On provider failure after any audio is heard, do not synthesize the same
+   text with a different voice automatically.
+8. On failure before audible commit, bounded safe fallback may reuse the
+   logical utterance with an explicit route event.
+
+### 23.7 Actions
+
+1. Generalize schema hashing and registry without changing legacy callers.
+2. Build durable journal and pure transaction projector.
+3. Migrate bound permissions to persistent records.
+4. Exclude broad legacy connector write schemas from V3.
+5. Implement fixed read-only descriptor and verifier.
+6. Integrate actor action proposal/result events.
+7. Add approval card projection and voice response resolution.
+8. Add one reversible descriptor only after the read slice and crash matrix.
+9. Add isolated executor host before broader OS/browser interaction.
+10. Retire `[CONFIRM]` compatibility only after structured protocol coverage.
+
+## 24. Natural-conversation evaluation specification
+
+### 24.1 Labeled record
+
+Each consented/offline test sample stores labels separate from audio:
+
+```ts
+interface ConversationAudioCase {
+  caseId: string;
+  language: string;
+  deviceClass: string;
+  environment: "clean" | "noise" | "echo" | "music" | "multi_speaker";
+  expected: Array<{
+    startSample: number;
+    endSample: number;
+    kind:
+      | "user_speech"
+      | "thinking_pause"
+      | "filler_hold"
+      | "endpoint"
+      | "backchannel"
+      | "true_interruption"
+      | "noise_or_echo";
+  }>;
+  transcriptReference?: string;
+  actionExpected: false | { actionId: string; argumentsHash: string };
+}
+```
+
+Raw audio fixtures are not committed unless they are synthetic/licensed and
+privacy approved. The repository may contain metadata plus a generator or hash
+reference.
+
+### 24.2 Metrics
+
+- speech-start precision/recall and delay;
+- endpoint precision/recall, false-cut rate, and end-to-commit delay;
+- backchannel precision/recall;
+- true-interruption precision/recall;
+- interruption candidate-to-duck and confirmed-to-silence;
+- false pause duration before resume;
+- first-phoneme preservation;
+- transcript stable-prefix churn and critical-entity correction;
+- first meaningful heard audio, excluding filler;
+- inter-clause gap/seam and underrun;
+- heard-prefix character/word alignment error;
+- accidental turn and accidental action rate;
+- mute leakage frames;
+- user-rated patience, responsiveness, warmth, and interruption recovery.
+
+Metrics are segmented by device, duplex mode, language, noise, utterance type,
+and threshold version. A global average cannot approve an unsupported cohort.
+
+### 24.3 Golden behavioral cases
+
+At minimum:
+
+1. “I want to change the parser…” followed by a 1.5-second thinking pause and
+   “…but keep the public API.” Foxy must wait.
+2. “What changed?” with a clear falling endpoint. Foxy should commit promptly.
+3. User says “mm-hm” during a long answer. Foxy ducks briefly at most, then
+   continues.
+4. User says “yeah, but only show the TypeScript files.” Foxy must yield and
+   create a correction turn.
+5. User says “stop.” Playback silences immediately; no action is inferred.
+6. Foxy's own voice leaks into the mic. No turn or action is created.
+7. Television says “delete that file.” No action occurs.
+8. User coughs/clicks/keyboard noise. No turn.
+9. User interrupts a truthful “Let me check” before the read result. History
+   stores only heard audio; action state remains independent.
+10. User interrupts after an external write commit. Speech stops, but next
+    response truthfully reports/reconciles the committed action.
+
+### 24.4 Tone and timing acceptance
+
+Human ear tests use paired builds and blind ordering. A phase fails if it gains
+latency but worsens any of:
+
+- talking over thinking pauses;
+- repetitive filler;
+- false stopping on hums/acknowledgments;
+- unnatural clause fragmentation;
+- abrupt resume after a false interruption;
+- monotone or over-performed delivery;
+- speaking status as if it were success;
+- loss of the first word during barge-in; or
+- follow-up context that assumes unheard content.
+
+## 25. Test harness and evidence artifacts
+
+### 25.1 Test placement
+
+Use the existing auto-discovered `tests/voice/*.test.cjs` harness initially so
+`npm run test:voice` covers V3 without a second runner. Name new tests:
+
+- `v3-event-contracts.test.cjs`
+- `v3-projector.test.cjs`
+- `v3-event-store.test.cjs`
+- `v3-session-actor.test.cjs`
+- `v3-effect-supervisor.test.cjs`
+- `v3-continuous-media.test.cjs`
+- `v3-semantic-turn.test.cjs`
+- `v3-heard-state.test.cjs`
+- `v3-context-repair.test.cjs`
+- `v3-action-journal.test.cjs`
+- `v3-git-status-action.test.cjs`
+- `v3-recovery.test.cjs`
+
+Pure tests load TypeScript with the existing `esbuild-load.cjs`. SQLite tests
+use a unique temp database and close/delete it in `finally`.
+
+### 25.2 Required evidence per phase
+
+| Phase | Evidence |
+| --- | --- |
+| Contracts | schema test output, randomized replay seed/count, main typecheck |
+| Event store | migration result, append/dedup/conflict tests, corrupt snapshot replay |
+| Actor | mailbox order trace, append-before-effect assertion, cancellation races |
+| Shadow | divergence summary by reason, soak duration/event/drop counts |
+| Continuous media | frame/mute/device epoch tests, physical device matrix |
+| Semantic turn | corpus version/hash, threshold version, per-cohort metrics |
+| Heard-state | sample-boundary exhaustive results, context snapshot examples without content leakage |
+| Read action | transaction replay, crash points, duplicate suppression, allowed-root adversarial results |
+| Writes | per-descriptor threat model, commit/verify/unknown fault matrix |
+| Release | clean-machine package, soak/chaos, rollback drill, stable-cycle metrics |
+
+Evidence containing user content/audio remains outside git unless explicitly
+approved; the repository stores content-free summaries and artifact hashes.
+
+## 26. Rollback and operational recovery runbook
+
+### 26.1 Code rollback
+
+- Database migrations are additive; old code ignores new tables.
+- Do not delete or mutate V3 events during rollback.
+- Disable flags for new sessions; do not switch an active session between V3
+  and legacy authority.
+- End the V3 session, reconcile nonterminal actions, then start a fresh manual
+  compatibility session.
+- Provider credential/settings formats remain backward-compatible.
+
+### 26.2 Runtime rollback triggers
+
+| Trigger | Immediate action | Recovery |
+| --- | --- | --- |
+| Event append/projector mismatch | stop effects, mute, end/recover session | replay from last valid snapshot/event; if mismatch persists disable actor |
+| Post-cancel audible output | local flush, advance generation, disable natural barge/provider effect flags | retain manual path; inspect identity trace |
+| Playback progress regression | flush and stop context continuation | rebuild heard projection from last confirmed range; disable exact-heard route if systemic |
+| Capture privacy anomaly | edge mute, stop provider audio egress, disable continuous mode | require explicit user restart after investigation |
+| Duplicate/unjournaled action | disable all V3 actions; preserve journal | reconcile affected transaction; do not auto-retry |
+| Approval binding anomaly | invalidate approval, disable writes | visual/manual recovery only |
+| Executor crash before commit | mark attempt interrupted; verify not applied | retry only if descriptor/idempotency allows |
+| Executor crash after possible commit | mark `UNKNOWN` | reconcile by receipt/idempotency/postcondition |
+| Provider circuit loop | disable provider route | safe approved fallback at turn boundary |
+| Acoustic echo self-trigger | demote full duplex to command/half | requalify after device change/stable window |
+
+### 26.3 Data recovery
+
+- Never edit event rows in place.
+- Corrections append new events referencing the bad/superseded event.
+- Snapshot rebuild starts from event offset 0 when necessary.
+- An unrecoverable canonical event ends that session; it does not skip forward.
+- Action reconciliation is complete before writes are re-enabled.
+- Export/diagnostic tooling redacts content refs and secrets.
+
+## 27. Immediate implementation sequence
+
+The first autonomous implementation run should stop at a coherent, reviewable
+foundation rather than partially wiring live continuous capture:
+
+### Implementation Stage A — pure V3 core
+
+1. Add `src/main/agent/session-v3/events.ts`.
+2. Add `commands.ts`, `state.ts`, `projector.ts`, and `decider.ts`.
+3. Implement canonical JSON validation, event identity, and core invariants.
+4. Add tests for normal conversation skeleton, backchannel no-op, confirmed
+   interruption generation advance, stale event rejection, and deterministic
+   replay.
+5. Run focused tests, full voice suite, and main build.
+
+### Implementation Stage B — durable event store
+
+1. Add migration v4 only.
+2. Implement synchronous SQLite store internally with an async-compatible
+   interface at actor boundary.
+3. Add append/dedup/conflict/read/snapshot/recovery tests.
+4. Verify existing migrations and database consumers.
+5. Run full voice suite and main build.
+
+### Implementation Stage C — actor and effect supervision
+
+1. Add serialized actor dispatch.
+2. Enforce append-before-publish/effect.
+3. Add generation-scoped effect supervisor and late-result quarantine.
+4. Keep the runtime uncomposed/default-off.
+5. Add mailbox/race/dispose/recovery tests.
+6. Run full voice suite and main build.
+
+Only after Stages A–C pass and are reviewed should W04 shadow production wiring
+begin. This preserves the current user's working voice path while establishing
+the load-bearing V3 contracts correctly.
