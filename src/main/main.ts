@@ -48,6 +48,8 @@ import type {
   VoiceFeatureFlags,
   VoiceTurnContext,
   VoiceBehaviorEventPayload,
+  VoiceV3DeviceAck,
+  VoiceV3DeviceCommand,
 } from "../shared/voice-orchestration";
 import { sanitizeVoiceBehaviorEvent } from "./agent/voice/observability/voice-behavior-audit";
 
@@ -776,6 +778,109 @@ app.whenReady().then(() => {
       });
       return voiceV3ShadowTransition;
     };
+    const {
+      VoiceV3MediaPolicy,
+      parseVoiceV3PrivacyMode,
+      sanitizeVoiceV3DeviceAck,
+    } = require("./agent/session-v3/media-policy") as typeof import("./agent/session-v3/media-policy");
+    const voiceV3MediaPolicy = new VoiceV3MediaPolicy({
+      createId: randomUUID,
+    });
+    let voiceV3MediaShuttingDown = false;
+    const voiceV3MediaEligible = () =>
+      !voiceV3MediaShuttingDown &&
+      (settingsManager.get("voiceEnabled") ?? false) &&
+      settingsManager.get("voiceFeatureFlags").v3ContinuousMedia === true;
+    const publishVoiceV3DeviceCommand = (
+      command: VoiceV3DeviceCommand,
+    ): VoiceV3DeviceCommand => {
+      notchWindow.safeSend(IPC.VOICE_V3_DEVICE_COMMAND, command);
+      audit.voice("v3.device_command", {
+        commandId: command.commandId,
+        sessionId: command.sessionId ?? "none",
+        desired: command.desired,
+        privacyMode: command.privacyMode,
+        reason: command.reason,
+      });
+      return command;
+    };
+    const syncVoiceV3Media = (reason = "settings-sync") =>
+      publishVoiceV3DeviceCommand(
+        voiceV3MediaPolicy.sync(voiceV3MediaEligible(), reason),
+      );
+    const voiceV3DeviceGetHandler = () => voiceV3MediaPolicy.current();
+    const voiceV3PrivacySetHandler = (_event: unknown, value: unknown) => {
+      const privacyMode = parseVoiceV3PrivacyMode(value);
+      if (!privacyMode) throw new Error("invalid V3 microphone privacy mode");
+      return publishVoiceV3DeviceCommand(
+        voiceV3MediaPolicy.setPrivacy(
+          privacyMode,
+          "explicit-renderer-privacy-control",
+        ),
+      );
+    };
+    const voiceV3KillHandler = (_event: unknown, value: unknown) =>
+      publishVoiceV3DeviceCommand(
+        voiceV3MediaPolicy.kill(
+          typeof value === "string" ? value : "renderer-kill-switch",
+        ),
+      );
+    const voiceV3DeviceAckHandler = (_event: unknown, value: unknown) => {
+      const ack = sanitizeVoiceV3DeviceAck(value) as
+        | VoiceV3DeviceAck
+        | undefined;
+      if (!ack) {
+        audit.voice("v3.device_ack_rejected", { category: "invalid-schema" });
+        voiceRollout.record("v3-media-privacy", "invalid device acknowledgement");
+        return;
+      }
+      const expected = voiceV3MediaPolicy.current();
+      if (ack.commandId !== expected.commandId) {
+        audit.voice("v3.device_ack_stale", {
+          commandId: ack.commandId,
+          expectedCommandId: expected.commandId,
+        });
+        return;
+      }
+      const privacyViolation =
+        ack.errorCategory !== undefined ||
+        ack.lifecycle === "faulted" ||
+        (expected.desired === "closed" &&
+          (ack.lifecycle !== "closed" ||
+            ack.transport !== "stopped" ||
+            ack.privacyMode !== "muted")) ||
+        (expected.desired === "open" &&
+          (ack.lifecycle !== "open" ||
+            ack.privacyMode !== expected.privacyMode ||
+            (expected.privacyMode === "muted" &&
+              ack.transport !== "stopped")));
+      audit.voice("v3.device_state", {
+        commandId: ack.commandId,
+        sessionId: ack.sessionId ?? "none",
+        lifecycle: ack.lifecycle,
+        transport: ack.transport,
+        privacyMode: ack.privacyMode,
+        mediaEpoch: ack.mediaEpoch,
+        deviceEpoch: ack.deviceEpoch,
+        highestSourceSample: ack.highestSourceSample,
+        errorCategory: ack.errorCategory ?? "none",
+      });
+      if (privacyViolation) {
+        publishVoiceV3DeviceCommand(
+          voiceV3MediaPolicy.kill(
+            `renderer-device-${ack.errorCategory ?? "state-mismatch"}`,
+          ),
+        );
+        voiceRollout.record(
+          "v3-media-privacy",
+          ack.errorCategory ?? "device state mismatch",
+        );
+      }
+    };
+    ipcMain.handle(IPC.VOICE_V3_DEVICE_GET, voiceV3DeviceGetHandler);
+    ipcMain.handle(IPC.VOICE_V3_PRIVACY_SET, voiceV3PrivacySetHandler);
+    ipcMain.handle(IPC.VOICE_V3_KILL, voiceV3KillHandler);
+    ipcMain.on(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
     const voiceProviderSelector = new VoiceProviderSelector();
     const profileCircuits = new ProfileProviderCircuitBreaker();
     const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
@@ -2721,10 +2826,12 @@ app.whenReady().then(() => {
     );
     void syncVoiceV3ShadowRuntime();
     applyVoiceEnabled();
+    syncVoiceV3Media("voice-core-start");
     settingsManager.onChange(applyVoiceEnabled);
     let orchestrationWasEnabled = orchestrationEnabled();
     settingsManager.onChange(() => {
       void syncVoiceV3ShadowRuntime();
+      syncVoiceV3Media("settings-changed");
       const orchestrationIsEnabled = orchestrationEnabled();
       if (orchestrationWasEnabled && !orchestrationIsEnabled) {
         // A rollout rollback must stop the active generation before the legacy
@@ -3379,6 +3486,14 @@ app.whenReady().then(() => {
       conversationManager.dispose();
       voiceV3ShadowShuttingDown = true;
       void syncVoiceV3ShadowRuntime();
+      voiceV3MediaShuttingDown = true;
+      publishVoiceV3DeviceCommand(
+        voiceV3MediaPolicy.kill("application-before-quit"),
+      );
+      ipcMain.removeHandler(IPC.VOICE_V3_DEVICE_GET);
+      ipcMain.removeHandler(IPC.VOICE_V3_PRIVACY_SET);
+      ipcMain.removeHandler(IPC.VOICE_V3_KILL);
+      ipcMain.removeListener(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
     });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });

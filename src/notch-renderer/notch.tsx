@@ -3,13 +3,21 @@ import { createRoot } from "react-dom/client";
 // Type-only — the runtime voice modules (onnxruntime-web, ~MBs) are imported
 // LAZILY on first voice use so the frequently-recreated notch window doesn't
 // pay that cost when voice is unused.
-import type { Tts, VoiceController, VoiceState } from "./voice";
+import type {
+  Tts,
+  VoiceController,
+  VoiceDeviceController,
+  VoiceDeviceControllerState,
+  VoiceState,
+} from "./voice";
 import type {
   VoiceStateSnapshot,
   VoiceSttEndpointHint,
   VoiceRemoteAudioState,
   VoiceStopSpeakingPayload,
   VoiceTogglePayload,
+  VoiceV3DeviceAck,
+  VoiceV3DeviceCommand,
 } from "../shared/voice-orchestration";
 
 declare global {
@@ -426,6 +434,129 @@ function MascotApp() {
       }
       return voiceLoading;
     };
+
+    // V3 continuous media ownership is independent of the legacy wake and
+    // push-to-talk flows. The main process sends a default-off authoritative
+    // command; this renderer edge enforces privacy before any audio egress.
+    let voiceDeviceController: VoiceDeviceController | null = null;
+    let voiceDeviceLoading: Promise<VoiceDeviceController> | null = null;
+    let activeVoiceDeviceCommand: VoiceV3DeviceCommand | null = null;
+    let latestVoiceDeviceSequence = 0;
+    let voiceDeviceDisposed = false;
+    let voiceDeviceApply = Promise.resolve();
+    const voiceDeviceSequence = (commandId: string) => {
+      const match = /^media-(\d+)-/.exec(commandId);
+      return match ? Number(match[1]) : 0;
+    };
+    const acknowledgeVoiceDeviceState = (
+      state: VoiceDeviceControllerState,
+    ) => {
+      const command = activeVoiceDeviceCommand;
+      if (!command || voiceDeviceDisposed) return;
+      const ack: VoiceV3DeviceAck = {
+        schemaVersion: 3,
+        commandId: command.commandId,
+        sessionId: state.sessionId,
+        lifecycle: state.lifecycle,
+        transport: state.transport,
+        privacyMode: state.privacyMode,
+        mediaEpoch: state.mediaEpoch,
+        deviceEpoch: state.deviceEpoch,
+        highestSourceSample: state.highestSourceSample,
+        occurredAtMs: Date.now(),
+        ...(state.errorCategory
+          ? { errorCategory: state.errorCategory }
+          : {}),
+      };
+      window.foxy.voiceV3DeviceAck(ack);
+    };
+    const ensureVoiceDevice = (): Promise<VoiceDeviceController> => {
+      if (!voiceDeviceLoading) {
+        voiceDeviceLoading = import("./voice").then(
+          ({ VoiceDeviceController, sharedMicrophoneAudioEdge }) => {
+            const controller = new VoiceDeviceController({
+              edge: sharedMicrophoneAudioEdge,
+              // W05 owns transport and privacy only. W06 will attach the local
+              // semantic-turn adapter; raw frames do not cross IPC here.
+              onLocalFrame: () => {},
+              onEngagedFrame: () => {},
+              onState: acknowledgeVoiceDeviceState,
+              onEvent: (event) =>
+                window.foxy.voiceBehaviorEvent({
+                  name: "v3.device_edge_event",
+                  occurredAtMs: Date.now(),
+                  attributes: { eventType: event.type },
+                }),
+            });
+            if (voiceDeviceDisposed) controller.kill("renderer-unmounted");
+            voiceDeviceController = controller;
+            return controller;
+          },
+        );
+      }
+      return voiceDeviceLoading;
+    };
+    const applyVoiceDeviceCommand = (command: VoiceV3DeviceCommand) => {
+      if (
+        command?.schemaVersion !== 3 ||
+        typeof command.commandId !== "string"
+      ) {
+        return;
+      }
+      const sequence = voiceDeviceSequence(command.commandId);
+      if (sequence && sequence <= latestVoiceDeviceSequence) return;
+      latestVoiceDeviceSequence = sequence || latestVoiceDeviceSequence + 1;
+      voiceDeviceApply = voiceDeviceApply
+        .then(async () => {
+          if (voiceDeviceDisposed) return;
+          activeVoiceDeviceCommand = command;
+          if (command.desired === "closed") {
+            if (voiceDeviceController) {
+              acknowledgeVoiceDeviceState(
+                voiceDeviceController.kill(command.reason),
+              );
+            } else {
+              window.foxy.voiceV3DeviceAck({
+                schemaVersion: 3,
+                commandId: command.commandId,
+                sessionId: null,
+                lifecycle: "closed",
+                transport: "stopped",
+                privacyMode: "muted",
+                mediaEpoch: 0,
+                deviceEpoch: 0,
+                highestSourceSample: 0,
+                occurredAtMs: Date.now(),
+              } satisfies VoiceV3DeviceAck);
+            }
+            return;
+          }
+          if (!command.sessionId) {
+            await window.foxy.voiceV3Kill("open-command-without-session");
+            return;
+          }
+          const controller = await ensureVoiceDevice();
+          if (voiceDeviceDisposed) return;
+          await controller.openSession(command.sessionId, command.privacyMode);
+          acknowledgeVoiceDeviceState(controller.snapshot());
+        })
+        .catch((error: unknown) => {
+          console.log("[VOICE:v3-device] apply failed:", String(error));
+          if (!voiceDeviceDisposed) {
+            void window.foxy.voiceV3Kill("renderer-device-apply-failed");
+          }
+        });
+    };
+    const unsubV3Device = window.foxy.onVoiceV3DeviceCommand(
+      applyVoiceDeviceCommand,
+    );
+    void window.foxy
+      .voiceV3DeviceGet()
+      .then(applyVoiceDeviceCommand)
+      .catch((error: unknown) =>
+        console.log("[VOICE:v3-device] rehydrate failed:", String(error)),
+      );
+
     const unsubVToggle = window.foxy.onVoiceToggle((payload: VoiceTogglePayload) => {
       void ensureVoice().then((c) => c.toggle(payload.trigger ?? "manual"));
     });
@@ -620,6 +751,9 @@ function MascotApp() {
       unsubVState();
       unsubVSttHint();
       unsubVRemoteAudio();
+      unsubV3Device();
+      voiceDeviceDisposed = true;
+      voiceDeviceController?.kill("renderer-unmounted");
       unsubWake();
       wakeListener?.stop();
       voiceTts?.cancel();

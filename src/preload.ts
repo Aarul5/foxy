@@ -13,6 +13,9 @@ import type {
   VoiceBehaviorEventPayload,
   VoiceAbortPayload,
   VoiceTogglePayload,
+  VoiceV3DeviceAck,
+  VoiceV3DeviceCommand,
+  VoiceV3PrivacyMode,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -271,6 +274,25 @@ contextBridge.exposeInMainWorld("foxy", {
     return () => ipcRenderer.removeListener(IPC.VOICE_WAKE_STATE, handler);
   },
   voiceWakeGet: () => ipcRenderer.invoke(IPC.VOICE_WAKE_GET),
+  voiceV3DeviceGet: (): Promise<VoiceV3DeviceCommand> =>
+    ipcRenderer.invoke(IPC.VOICE_V3_DEVICE_GET),
+  onVoiceV3DeviceCommand: (
+    fn: (command: VoiceV3DeviceCommand) => void,
+  ) => {
+    const handler = (_e: unknown, command: VoiceV3DeviceCommand) =>
+      fn(command);
+    ipcRenderer.on(IPC.VOICE_V3_DEVICE_COMMAND, handler);
+    return () =>
+      ipcRenderer.removeListener(IPC.VOICE_V3_DEVICE_COMMAND, handler);
+  },
+  voiceV3DeviceAck: (ack: VoiceV3DeviceAck) =>
+    ipcRenderer.send(IPC.VOICE_V3_DEVICE_ACK, ack),
+  voiceV3SetPrivacy: (
+    privacyMode: VoiceV3PrivacyMode,
+  ): Promise<VoiceV3DeviceCommand> =>
+    ipcRenderer.invoke(IPC.VOICE_V3_PRIVACY_SET, privacyMode),
+  voiceV3Kill: (reason?: string): Promise<VoiceV3DeviceCommand> =>
+    ipcRenderer.invoke(IPC.VOICE_V3_KILL, reason),
   autostartGet: () => ipcRenderer.invoke(IPC.AUTOSTART_GET),
   autostartSet: (enabled: boolean) =>
     ipcRenderer.invoke(IPC.AUTOSTART_SET, enabled),

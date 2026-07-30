@@ -52,5 +52,18 @@ ok(
   !flags.v3ShadowSession && flags.audioWorkletCapture,
   "shadow rollback leaves the live legacy media path unchanged",
 );
+const mediaRollback = controller.record(
+  "v3-media-privacy",
+  "renderer acknowledged a privacy fault",
+);
+eq(
+  mediaRollback.disabledFlags,
+  ["v3ContinuousMedia"],
+  "privacy anomaly disables only continuous V3 media ownership",
+);
+ok(
+  !flags.v3ContinuousMedia && flags.audioWorkletCapture,
+  "media rollback preserves the legacy capture fallback",
+);
 
 report("rollout-controller");

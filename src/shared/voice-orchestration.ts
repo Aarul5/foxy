@@ -1,5 +1,6 @@
 export interface VoiceFeatureFlags {
   v3ShadowSession: boolean;
+  v3ContinuousMedia: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -18,6 +19,7 @@ export interface VoiceFeatureFlags {
  */
 export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3ShadowSession: false,
+  v3ContinuousMedia: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,
@@ -42,6 +44,48 @@ export function normalizeVoiceFeatureFlags(
     if (typeof input[key] === "boolean") normalized[key] = input[key];
   }
   return normalized;
+}
+
+export type VoiceV3PrivacyMode = "muted" | "local_monitor" | "engaged";
+export type VoiceV3DeviceLifecycle = "closed" | "open" | "faulted";
+export type VoiceV3DeviceTransport = "stopped" | "starting" | "live";
+export type VoiceV3DeviceErrorCategory =
+  | "permission-denied"
+  | "permission-revoked"
+  | "device-removed"
+  | "processor-error"
+  | "capture-start-failed";
+
+/**
+ * Authoritative main-to-renderer media-edge command. A V3 engaged session is
+ * live immediately; it does not depend on a wake-word or trigger window.
+ */
+export interface VoiceV3DeviceCommand {
+  schemaVersion: 3;
+  commandId: string;
+  sessionId: string | null;
+  desired: "open" | "closed";
+  privacyMode: VoiceV3PrivacyMode;
+  occurredAtMs: number;
+  reason: string;
+}
+
+/**
+ * Content-free renderer acknowledgement. Raw frames remain at the renderer
+ * edge until a later, separately gated semantic-turn phase owns their egress.
+ */
+export interface VoiceV3DeviceAck {
+  schemaVersion: 3;
+  commandId: string;
+  sessionId: string | null;
+  lifecycle: VoiceV3DeviceLifecycle;
+  transport: VoiceV3DeviceTransport;
+  privacyMode: VoiceV3PrivacyMode;
+  mediaEpoch: number;
+  deviceEpoch: number;
+  highestSourceSample: number;
+  occurredAtMs: number;
+  errorCategory?: VoiceV3DeviceErrorCategory;
 }
 
 /** Temporary cross-process identity carried while the event bus is phased in. */

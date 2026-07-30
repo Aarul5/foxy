@@ -18,4 +18,10 @@ export type { DuplexMode, DuplexMetrics } from "./duplex-governor";
 export { LocalVoiceActivityClassifier } from "./local-vad";
 export { VoiceController } from "./controller";
 export type { VoiceState, VoiceControllerDeps } from "./controller";
+export { VoiceDeviceController } from "./voice-device-controller";
+export type {
+  VoiceDeviceControllerOptions,
+  VoiceDeviceControllerState,
+  VoiceV3OwnedFrame,
+} from "./voice-device-controller";
 export { toSpeakable } from "./markdown";
