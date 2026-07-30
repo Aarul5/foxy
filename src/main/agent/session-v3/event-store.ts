@@ -108,6 +108,10 @@ export interface SessionEventStore {
     afterOffset?: number,
     limit?: number,
   ): AsyncIterable<StoredSessionEvent>;
+  readByCausation(
+    sessionId: string,
+    causationId: string,
+  ): Promise<StoredSessionEvent[]>;
   saveSnapshot(snapshot: SessionSnapshot): Promise<void>;
   loadLatestSnapshot(
     sessionId: string,
@@ -452,6 +456,22 @@ export class SqliteSessionEventStore implements SessionEventStore {
       )
       .all(sessionId, afterOffset, limit) as EventRow[];
     for (const row of rows) yield eventFromRow(row);
+  }
+
+  async readByCausation(
+    sessionId: string,
+    causationId: string,
+  ): Promise<StoredSessionEvent[]> {
+    assertIdentifier(sessionId, "session id");
+    assertIdentifier(causationId, "causation id");
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM session_events
+         WHERE session_id = ? AND causation_id = ?
+         ORDER BY session_offset ASC`,
+      )
+      .all(sessionId, causationId) as EventRow[];
+    return rows.map(eventFromRow);
   }
 
   async saveSnapshot(snapshot: SessionSnapshot): Promise<void> {
