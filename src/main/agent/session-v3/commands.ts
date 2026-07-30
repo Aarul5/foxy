@@ -22,6 +22,17 @@ export type TurnIntentClassification =
   | "backchannel"
   | "ignore";
 export type TurnActionPermission = "forbidden" | "candidate_only";
+export type ProviderRouteKind = "asr" | "model" | "tts";
+
+export interface ProviderRoutePin {
+  routeId: string;
+  pinKey: string;
+  kind: ProviderRouteKind;
+  providerId: string;
+  profileId?: string;
+  locality: "local" | "cloud";
+  policyHash: string;
+}
 
 interface CommandBase<TKind extends string, TPayload> {
   schemaVersion: typeof SESSION_COMMAND_SCHEMA_VERSION;
@@ -113,7 +124,24 @@ export type SessionCommand =
         control?: "mute" | "stop";
       }
     >
-  | CommandBase<"generation.start", { turnId: string }>
+  | CommandBase<
+      "asr.start",
+      {
+        requestId: string;
+        candidateId: string;
+        inputRef: string;
+        route: ProviderRoutePin;
+      }
+    >
+  | CommandBase<
+      "generation.start",
+      {
+        turnId: string;
+        requestId: string;
+        contextRef: string;
+        route: ProviderRoutePin;
+      }
+    >
   | CommandBase<
       "generation.cancel",
       { generationId: number; reason: string }
@@ -127,6 +155,35 @@ export type SessionCommand =
         textRef: string;
         textHash: string;
         totalSamples?: number;
+        requestId: string;
+        route: ProviderRoutePin;
+      }
+    >
+  | CommandBase<
+      "provider.output",
+      {
+        requestId: string;
+        routeId: string;
+        outputKind:
+          | "asr_revision"
+          | "model_delta"
+          | "model_final"
+          | "tts_audio";
+        sequence: number;
+        resultRef: string;
+        final: boolean;
+        stability?: number;
+        incompletePhrase?: boolean;
+        language?: string;
+      }
+    >
+  | CommandBase<
+      "provider.fail",
+      {
+        requestId: string;
+        routeId: string;
+        category: string;
+        retryable: boolean;
       }
     >
   | CommandBase<
@@ -184,9 +241,12 @@ const COMMAND_KINDS = new Set<SessionCommand["kind"]>([
   "endpoint.commit",
   "overlap.classify",
   "intent.adjudicate",
+  "asr.start",
   "generation.start",
   "generation.cancel",
   "utterance.plan",
+  "provider.output",
+  "provider.fail",
   "playback.started",
   "playback.progress",
   "playback.stopped",
@@ -367,8 +427,17 @@ function validateCommandPayload(command: SessionCommand): void {
         throw new Error("V3 control intent requires exactly one control");
       }
       break;
+    case "asr.start":
+      assertId(command.payload.requestId, "requestId");
+      assertId(command.payload.candidateId, "candidateId");
+      assertId(command.payload.inputRef, "inputRef");
+      assertProviderRoute(command.payload.route, "asr");
+      break;
     case "generation.start":
       assertId(command.payload.turnId, "turnId");
+      assertId(command.payload.requestId, "requestId");
+      assertId(command.payload.contextRef, "contextRef");
+      assertProviderRoute(command.payload.route, "model");
       break;
     case "generation.cancel":
       assertNonNegativeInteger(command.payload.generationId, "generationId");
@@ -384,6 +453,54 @@ function validateCommandPayload(command: SessionCommand): void {
       }
       if (command.payload.totalSamples !== undefined) {
         assertNonNegativeInteger(command.payload.totalSamples, "totalSamples");
+      }
+      assertId(command.payload.requestId, "requestId");
+      assertProviderRoute(command.payload.route, "tts");
+      break;
+    case "provider.output":
+      assertId(command.payload.requestId, "requestId");
+      assertId(command.payload.routeId, "routeId");
+      if (
+        command.payload.outputKind !== "asr_revision" &&
+        command.payload.outputKind !== "model_delta" &&
+        command.payload.outputKind !== "model_final" &&
+        command.payload.outputKind !== "tts_audio"
+      ) {
+        throw new Error("Invalid V3 provider output kind");
+      }
+      assertNonNegativeInteger(command.payload.sequence, "sequence");
+      assertId(command.payload.resultRef, "resultRef");
+      if (typeof command.payload.final !== "boolean") {
+        throw new Error("Invalid V3 provider output final marker");
+      }
+      if (
+        command.payload.stability !== undefined &&
+        (!Number.isFinite(command.payload.stability) ||
+          command.payload.stability < 0 ||
+          command.payload.stability > 1)
+      ) {
+        throw new Error("Invalid V3 provider output stability");
+      }
+      if (
+        command.payload.incompletePhrase !== undefined &&
+        typeof command.payload.incompletePhrase !== "boolean"
+      ) {
+        throw new Error("Invalid V3 provider incomplete phrase marker");
+      }
+      if (
+        command.payload.language !== undefined &&
+        (typeof command.payload.language !== "string" ||
+          command.payload.language.length > 32)
+      ) {
+        throw new Error("Invalid V3 provider output language");
+      }
+      break;
+    case "provider.fail":
+      assertId(command.payload.requestId, "requestId");
+      assertId(command.payload.routeId, "routeId");
+      assertReason(command.payload.category);
+      if (typeof command.payload.retryable !== "boolean") {
+        throw new Error("Invalid V3 provider retryable marker");
       }
       break;
     case "playback.started":
@@ -458,5 +575,27 @@ function assertReason(value: unknown): void {
     value.length > 256
   ) {
     throw new Error("Invalid V3 session command reason");
+  }
+}
+
+function assertProviderRoute(
+  route: ProviderRoutePin,
+  expectedKind: ProviderRouteKind,
+): void {
+  if (!route || typeof route !== "object" || Array.isArray(route)) {
+    throw new Error("Invalid V3 provider route");
+  }
+  assertId(route.routeId, "routeId");
+  assertId(route.pinKey, "pinKey");
+  assertId(route.providerId, "providerId");
+  assertOptionalId(route.profileId, "profileId");
+  if (route.kind !== expectedKind) {
+    throw new Error(`Invalid V3 ${expectedKind} provider route kind`);
+  }
+  if (route.locality !== "local" && route.locality !== "cloud") {
+    throw new Error("Invalid V3 provider route locality");
+  }
+  if (!/^[a-f0-9]{64}$/.test(route.policyHash)) {
+    throw new Error("Invalid V3 provider route policy hash");
   }
 }

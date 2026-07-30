@@ -252,6 +252,157 @@ export function projectSessionEvent(
       };
       break;
     }
+    case "provider.route_pinned": {
+      const routeId = readId(event.payload.routeId, "routeId");
+      assertState(
+        !state.providerRoutes[routeId],
+        "provider route id must be immutable",
+        event,
+      );
+      next = {
+        ...next,
+        providerRoutes: {
+          ...state.providerRoutes,
+          [routeId]: {
+            routeId,
+            pinKey: readId(event.payload.pinKey, "pinKey"),
+            kind: readProviderRouteKind(event.payload.kind),
+            providerId: readId(event.payload.providerId, "providerId"),
+            profileId:
+              event.payload.profileId === undefined
+                ? null
+                : readId(event.payload.profileId, "profileId"),
+            locality: readProviderLocality(event.payload.locality),
+            policyHash: readHash(event.payload.policyHash, "policyHash"),
+          },
+        },
+      };
+      break;
+    }
+    case "provider.effect_requested": {
+      const requestId = readId(event.payload.requestId, "requestId");
+      const routeId = readId(event.payload.routeId, "routeId");
+      const kind = readProviderRouteKind(event.payload.kind);
+      assertState(
+        !!state.providerRoutes[routeId] &&
+          state.providerRoutes[routeId].kind === kind,
+        "provider request requires a pinned route of the same kind",
+        event,
+      );
+      assertState(
+        !state.providerRequests[requestId],
+        "provider request id must be unique",
+        event,
+      );
+      next = {
+        ...next,
+        providerRequests: {
+          ...state.providerRequests,
+          [requestId]: {
+            requestId,
+            routeId,
+            kind,
+            status: "requested",
+            turnId: event.turnId ?? null,
+            generationId: event.generationId ?? null,
+            candidateId:
+              event.payload.candidateId === undefined
+                ? null
+                : readId(event.payload.candidateId, "candidateId"),
+            utteranceId: event.utteranceId ?? null,
+            lastSequence: -1,
+            lastResultRef: null,
+            failureCategory: null,
+          },
+        },
+      };
+      break;
+    }
+    case "provider.output_observed": {
+      const requestId = readId(event.payload.requestId, "requestId");
+      const request = state.providerRequests[requestId];
+      assertState(!!request, "provider output requires known request", event);
+      assertState(
+        readId(event.payload.routeId, "routeId") === request.routeId,
+        "provider output route must match the request pin",
+        event,
+      );
+      assertState(
+        request.status === "requested" || request.status === "streaming",
+        "provider output requires live request",
+        event,
+      );
+      assertState(
+        providerOutputMatches(
+          request.kind,
+          readProviderOutputKind(event.payload.outputKind),
+        ),
+        "provider output kind must match the request kind",
+        event,
+      );
+      const sequence = readNonNegativeInteger(
+        event.payload.sequence,
+        "provider output sequence",
+      );
+      assertState(
+        sequence === request.lastSequence + 1,
+        "provider output sequence must be contiguous",
+        event,
+      );
+      const final = readBoolean(event.payload.final, "provider output final");
+      const outputKind = readProviderOutputKind(event.payload.outputKind);
+      assertState(
+        !(
+          (outputKind === "model_delta" && final) ||
+          (outputKind === "model_final" && !final)
+        ),
+        "provider output final marker must match its kind",
+        event,
+      );
+      next = {
+        ...next,
+        providerRequests: {
+          ...state.providerRequests,
+          [requestId]: {
+            ...request,
+            status: final ? "completed" : "streaming",
+            lastSequence: sequence,
+            lastResultRef: readId(event.payload.resultRef, "resultRef"),
+          },
+        },
+      };
+      break;
+    }
+    case "provider.effect_failed": {
+      const requestId = readId(event.payload.requestId, "requestId");
+      const request = state.providerRequests[requestId];
+      assertState(!!request, "provider failure requires known request", event);
+      assertState(
+        readId(event.payload.routeId, "routeId") === request.routeId,
+        "provider failure route must match the request pin",
+        event,
+      );
+      assertState(
+        request.status === "requested" || request.status === "streaming",
+        "provider failure requires live request",
+        event,
+      );
+      next = {
+        ...next,
+        providerRequests: {
+          ...state.providerRequests,
+          [requestId]: {
+            ...request,
+            status: "failed",
+            failureCategory: readId(
+              event.payload.category,
+              "provider failure category",
+            ),
+          },
+        },
+      };
+      break;
+    }
     case "turn.completed":
       assertTurn(state, event);
       next = {
@@ -331,6 +482,16 @@ export function projectSessionEvent(
           activeTurnId: null,
           lastCanceledId: canceledGenerationId,
         },
+        providerRequests: Object.fromEntries(
+          Object.entries(state.providerRequests).map(([requestId, request]) => [
+            requestId,
+            request.generationId === canceledGenerationId &&
+            (request.status === "requested" ||
+              request.status === "streaming")
+              ? { ...request, status: "canceled" as const }
+              : request,
+          ]),
+        ),
       };
       break;
     }
@@ -778,6 +939,51 @@ function readActionPermission(
 function readControl(value: unknown): "mute" | "stop" {
   if (value !== "mute" && value !== "stop") {
     throw new SessionProjectionError("Invalid turn control");
+  }
+  return value;
+}
+
+function readProviderRouteKind(
+  value: unknown,
+): "asr" | "model" | "tts" {
+  if (value !== "asr" && value !== "model" && value !== "tts") {
+    throw new SessionProjectionError("Invalid provider route kind");
+  }
+  return value;
+}
+
+function readProviderOutputKind(
+  value: unknown,
+): "asr_revision" | "model_delta" | "model_final" | "tts_audio" {
+  if (
+    value !== "asr_revision" &&
+    value !== "model_delta" &&
+    value !== "model_final" &&
+    value !== "tts_audio"
+  ) {
+    throw new SessionProjectionError("Invalid provider output kind");
+  }
+  return value;
+}
+
+function providerOutputMatches(
+  kind: "asr" | "model" | "tts",
+  outputKind:
+    | "asr_revision"
+    | "model_delta"
+    | "model_final"
+    | "tts_audio",
+): boolean {
+  if (kind === "asr") return outputKind === "asr_revision";
+  if (kind === "model") {
+    return outputKind === "model_delta" || outputKind === "model_final";
+  }
+  return outputKind === "tts_audio";
+}
+
+function readProviderLocality(value: unknown): "local" | "cloud" {
+  if (value !== "local" && value !== "cloud") {
+    throw new SessionProjectionError("Invalid provider locality");
   }
   return value;
 }

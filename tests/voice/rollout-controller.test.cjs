@@ -74,5 +74,14 @@ eq(
   ["v3SemanticTurn"],
   "semantic safety anomaly disables only V3 semantic adjudication",
 );
+const providerRollback = controller.record(
+  "v3-provider-safety",
+  "provider output crossed a generation boundary",
+);
+eq(
+  providerRollback.disabledFlags,
+  ["v3ProviderEffects"],
+  "provider safety anomaly disables only actor-owned provider effects",
+);
 
 report("rollout-controller");

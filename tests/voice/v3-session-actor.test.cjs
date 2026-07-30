@@ -48,6 +48,17 @@ function deferred() {
   return { promise, resolve };
 }
 
+function route(kind, scope) {
+  return {
+    routeId: `route-${kind}-${scope}`,
+    pinKey: `pin-${kind}-${scope}`,
+    kind,
+    providerId: `${kind}-provider`,
+    locality: "local",
+    policyHash: "b".repeat(64),
+  };
+}
+
 (async () => {
   try {
     db = new Database(dbPath);
@@ -79,7 +90,7 @@ function deferred() {
         },
       },
       {
-        kind: "model.start",
+        kind: "provider.model.start",
         generationPolicy: "current",
         async run(input, { effect, signal }) {
           effectDurability.push(
@@ -284,13 +295,32 @@ function deferred() {
       ),
     );
     await actor.dispatch(
-      command("generation.start", { turnId: "turn-1" }),
+      command("generation.start", {
+        turnId: "turn-1",
+        requestId: "model-request-1",
+        contextRef: "context:turn-1",
+        route: route("model", "turn-1"),
+      }),
     );
     await modelStarted.promise;
     eq(
       actor.getSnapshot().generation.status,
       "active",
       "model effect runs under committed active generation",
+    );
+    await actor.dispatch(
+      command(
+        "provider.output",
+        {
+          requestId: "model-request-1",
+          routeId: "route-model-turn-1",
+          outputKind: "model_delta",
+          sequence: 0,
+          resultRef: "model-result-1",
+          final: false,
+        },
+        { actor: "model", observedGenerationId: 0 },
+      ),
     );
 
     await actor.dispatch(
@@ -303,6 +333,8 @@ function deferred() {
           textRef: "text:utterance-1",
           textHash: "a".repeat(64),
           totalSamples: 1_000,
+          requestId: "tts-request-1",
+          route: route("tts", "utterance-1"),
         },
         { actor: "tts", observedGenerationId: 0 },
       ),
@@ -373,7 +405,9 @@ function deferred() {
       .all();
     ok(
       effectStates.some(
-        (item) => item.kind === "model.start" && item.state === "canceled",
+        (item) =>
+          item.kind === "provider.model.start" &&
+          item.state === "canceled",
       ),
       "canceled provider effect is durably terminal",
     );

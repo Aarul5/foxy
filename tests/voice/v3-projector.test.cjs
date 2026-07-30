@@ -70,6 +70,17 @@ function mustCommit(state, cmd, log) {
   return result;
 }
 
+function route(kind, scope) {
+  return {
+    routeId: `route-${kind}-${scope}`,
+    pinKey: `pin-${kind}-${scope}`,
+    kind,
+    providerId: `${kind}-provider`,
+    locality: "local",
+    policyHash: "b".repeat(64),
+  };
+}
+
 const eventLog = [];
 let state = initialSessionProjection(SESSION_ID);
 
@@ -115,6 +126,51 @@ state = mustCommit(
   eventLog,
 ).state;
 eq(state.floor, "user", "near-end speech takes user floor while idle");
+
+result = mustCommit(
+  state,
+  command(
+    "asr.start",
+    {
+      requestId: "asr-request-1",
+      candidateId: "candidate-1",
+      inputRef: "audio-range:candidate-1",
+      route: route("asr", "candidate-1"),
+    },
+    { actor: "session" },
+  ),
+  eventLog,
+);
+state = result.state;
+eq(
+  result.decision.effects.map((effect) => effect.kind),
+  ["provider.asr.start"],
+  "ASR is issued only after its route and request become authoritative",
+);
+state = mustCommit(
+  state,
+  command(
+    "provider.output",
+    {
+      requestId: "asr-request-1",
+      routeId: "route-asr-candidate-1",
+      outputKind: "asr_revision",
+      sequence: 0,
+      resultRef: "asr-revision-1",
+      final: true,
+      stability: 0.93,
+      incompletePhrase: false,
+      language: "en",
+    },
+    { actor: "asr" },
+  ),
+  eventLog,
+).state;
+eq(
+  state.providerRequests["asr-request-1"].status,
+  "completed",
+  "final ASR output terminates its durable request",
+);
 
 state = mustCommit(
   state,
@@ -197,7 +253,12 @@ eq(
 
 result = mustCommit(
   state,
-  command("generation.start", { turnId: "turn-1" }),
+  command("generation.start", {
+    turnId: "turn-1",
+    requestId: "model-request-1",
+    contextRef: "context:turn-1",
+    route: route("model", "turn-1"),
+  }),
   eventLog,
 );
 state = result.state;
@@ -205,11 +266,64 @@ eq(state.generation.currentId, 0, "first response uses generation zero");
 eq(state.generation.status, "active", "response generation is active");
 eq(
   result.decision.effects.map((effect) => effect.kind),
-  ["model.start"],
+  ["provider.model.start"],
   "generation event precedes the model effect proposal",
+);
+eq(
+  state.providerRoutes["route-model-turn-1"].providerId,
+  "model-provider",
+  "provider route is durably pinned before the effect",
+);
+eq(
+  state.providerRequests["model-request-1"].status,
+  "requested",
+  "model request is authoritative session state",
 );
 
 state = mustCommit(
+  state,
+  command(
+    "provider.output",
+    {
+      requestId: "model-request-1",
+      routeId: "route-model-turn-1",
+      outputKind: "model_delta",
+      sequence: 0,
+      resultRef: "model-result-1",
+      final: false,
+    },
+    { actor: "model", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+eq(
+  state.providerRequests["model-request-1"].status,
+  "streaming",
+  "accepted provider output advances durable request state",
+);
+const wrongProviderActor = commitDecision(
+  state,
+  command(
+    "provider.output",
+    {
+      requestId: "model-request-1",
+      routeId: "route-model-turn-1",
+      outputKind: "model_delta",
+      sequence: 1,
+      resultRef: "model-result-wrong-actor",
+      final: false,
+    },
+    { actor: "renderer", observedGenerationId: 0 },
+  ),
+  eventLog,
+);
+eq(
+  [wrongProviderActor.decision.accepted, wrongProviderActor.decision.reason],
+  [false, "provider_actor_mismatch"],
+  "only the pinned provider actor can report request output",
+);
+
+result = mustCommit(
   state,
   command(
     "utterance.plan",
@@ -220,11 +334,19 @@ state = mustCommit(
       textRef: "text:utterance-1",
       textHash: "a".repeat(64),
       totalSamples: 1_000,
+      requestId: "tts-request-1",
+      route: route("tts", "utterance-1"),
     },
     { actor: "tts", observedGenerationId: 0 },
   ),
   eventLog,
-).state;
+);
+state = result.state;
+eq(
+  result.decision.effects.map((effect) => effect.kind),
+  ["provider.tts.start"],
+  "planned utterance launches only its pinned TTS request",
+);
 state = mustCommit(
   state,
   command(
@@ -347,6 +469,16 @@ eq(
 eq(state.generation.currentId, 1, "cancellation reserves next generation first");
 eq(state.generation.lastCanceledId, 0, "canceled generation is retained");
 eq(state.turn.phase, "canceled", "interrupted response turn is terminal");
+eq(
+  state.providerRequests["model-request-1"].status,
+  "canceled",
+  "generation cancellation terminalizes live provider requests",
+);
+eq(
+  state.providerRequests["tts-request-1"].status,
+  "canceled",
+  "generation cancellation terminalizes live TTS requests",
+);
 
 const stale = decideSessionCommand(
   state,

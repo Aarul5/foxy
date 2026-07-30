@@ -1,5 +1,7 @@
 import {
   validateSessionCommand,
+  type ProviderRouteKind,
+  type ProviderRoutePin,
   type SessionCommand,
 } from "./commands";
 import type { SessionEventProposal } from "./events";
@@ -11,7 +13,33 @@ export type SessionEffectProposal =
   | { kind: "speaker.resume"; generationId: number }
   | { kind: "speaker.flush"; generationId: number; reason: string }
   | { kind: "generation.abort"; generationId: number; reason: string }
-  | { kind: "model.start"; turnId: string; generationId: number };
+  | {
+      kind: "provider.asr.start";
+      requestId: string;
+      candidateId: string;
+      routeId: string;
+      providerId: string;
+      inputRef: string;
+    }
+  | {
+      kind: "provider.model.start";
+      requestId: string;
+      turnId: string;
+      generationId: number;
+      routeId: string;
+      providerId: string;
+      contextRef: string;
+    }
+  | {
+      kind: "provider.tts.start";
+      requestId: string;
+      turnId: string;
+      generationId: number;
+      utteranceId: string;
+      routeId: string;
+      providerId: string;
+      textRef: string;
+    };
 
 export interface SessionDecision {
   accepted: boolean;
@@ -475,6 +503,53 @@ export function decideSessionCommand(
       );
     }
 
+    case "asr.start": {
+      if (
+        !state.speechCandidate ||
+        state.speechCandidate.candidateId !== command.payload.candidateId
+      ) {
+        return reject("speech_candidate_mismatch");
+      }
+      if (
+        state.providerRequests[command.payload.requestId] ||
+        providerRouteConflicts(state, command.payload.route)
+      ) {
+        return reject("provider_identity_conflict");
+      }
+      return accept(
+        [
+          event({
+            kind: "provider.route_pinned",
+            actor: "session",
+            privacyClass: "metadata",
+            payload: { ...command.payload.route },
+          }),
+          event({
+            kind: "provider.effect_requested",
+            actor: "session",
+            privacyClass: "content_ref",
+            payload: {
+              requestId: command.payload.requestId,
+              routeId: command.payload.route.routeId,
+              kind: "asr",
+              candidateId: command.payload.candidateId,
+              inputRef: command.payload.inputRef,
+            },
+          }),
+        ],
+        [
+          {
+            kind: "provider.asr.start",
+            requestId: command.payload.requestId,
+            candidateId: command.payload.candidateId,
+            routeId: command.payload.route.routeId,
+            providerId: command.payload.route.providerId,
+            inputRef: command.payload.inputRef,
+          },
+        ],
+      );
+    }
+
     case "generation.start": {
       if (
         state.turn.activeTurnId !== command.payload.turnId ||
@@ -486,6 +561,12 @@ export function decideSessionCommand(
       }
       if (state.generation.status === "active") {
         return reject("generation_already_active");
+      }
+      if (
+        state.providerRequests[command.payload.requestId] ||
+        providerRouteConflicts(state, command.payload.route)
+      ) {
+        return reject("provider_identity_conflict");
       }
       const reservedAfterCancel =
         state.generation.status === "idle" &&
@@ -502,6 +583,14 @@ export function decideSessionCommand(
       return accept(
         [
           event({
+            kind: "provider.route_pinned",
+            actor: "session",
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            generationId,
+            payload: { ...command.payload.route },
+          }),
+          event({
             kind: "generation.started",
             actor: "session",
             privacyClass: "metadata",
@@ -509,12 +598,29 @@ export function decideSessionCommand(
             generationId,
             payload: {},
           }),
+          event({
+            kind: "provider.effect_requested",
+            actor: "session",
+            privacyClass: "content_ref",
+            turnId: command.payload.turnId,
+            generationId,
+            payload: {
+              requestId: command.payload.requestId,
+              routeId: command.payload.route.routeId,
+              kind: "model",
+              contextRef: command.payload.contextRef,
+            },
+          }),
         ],
         [
           {
-            kind: "model.start",
+            kind: "provider.model.start",
+            requestId: command.payload.requestId,
             turnId: command.payload.turnId,
             generationId,
+            routeId: command.payload.route.routeId,
+            providerId: command.payload.route.providerId,
+            contextRef: command.payload.contextRef,
           },
         ],
       );
@@ -570,8 +676,33 @@ export function decideSessionCommand(
       ) {
         return reject("stale_generation");
       }
+      if (
+        state.providerRequests[command.payload.requestId] ||
+        providerRouteConflicts(state, command.payload.route)
+      ) {
+        return reject("provider_identity_conflict");
+      }
+      if (
+        !Object.values(state.providerRequests).some(
+          (request) =>
+            request.kind === "model" &&
+            request.generationId === command.payload.generationId &&
+            (request.status === "streaming" ||
+              request.status === "completed"),
+        )
+      ) {
+        return reject("model_output_unavailable");
+      }
       return accept(
         [
+          event({
+            kind: "provider.route_pinned",
+            actor: "session",
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            generationId: command.payload.generationId,
+            payload: { ...command.payload.route },
+          }),
           event({
             kind: "utterance.planned",
             actor: command.actor,
@@ -587,9 +718,119 @@ export function decideSessionCommand(
                 : {}),
             },
           }),
+          event({
+            kind: "provider.effect_requested",
+            actor: "session",
+            privacyClass: "content_ref",
+            turnId: command.payload.turnId,
+            generationId: command.payload.generationId,
+            utteranceId: command.payload.utteranceId,
+            payload: {
+              requestId: command.payload.requestId,
+              routeId: command.payload.route.routeId,
+              kind: "tts",
+              textRef: command.payload.textRef,
+            },
+          }),
+        ],
+        [
+          {
+            kind: "provider.tts.start",
+            requestId: command.payload.requestId,
+            turnId: command.payload.turnId,
+            generationId: command.payload.generationId,
+            utteranceId: command.payload.utteranceId,
+            routeId: command.payload.route.routeId,
+            providerId: command.payload.route.providerId,
+            textRef: command.payload.textRef,
+          },
+        ],
+      );
+
+    case "provider.output": {
+      const request = state.providerRequests[command.payload.requestId];
+      if (!request || request.routeId !== command.payload.routeId) {
+        return reject("provider_request_mismatch");
+      }
+      if (command.actor !== providerActor(request.kind)) {
+        return reject("provider_actor_mismatch");
+      }
+      if (
+        request.status !== "requested" &&
+        request.status !== "streaming"
+      ) {
+        return reject("provider_request_terminal");
+      }
+      if (command.payload.sequence !== request.lastSequence + 1) {
+        return reject("provider_output_sequence_mismatch");
+      }
+      if (!providerOutputMatches(request.kind, command.payload.outputKind)) {
+        return reject("provider_output_kind_mismatch");
+      }
+      if (
+        (request.kind === "model" || request.kind === "tts") &&
+        (request.generationId !== state.generation.currentId ||
+          state.generation.status !== "active")
+      ) {
+        return reject("stale_generation");
+      }
+      if (
+        command.payload.outputKind === "model_delta" &&
+        command.payload.final
+      ) {
+        return reject("invalid_provider_final_marker");
+      }
+      if (
+        command.payload.outputKind === "model_final" &&
+        !command.payload.final
+      ) {
+        return reject("invalid_provider_final_marker");
+      }
+      return accept(
+        [
+          event({
+            kind: "provider.output_observed",
+            actor: command.actor,
+            privacyClass: "content_ref",
+            turnId: request.turnId ?? undefined,
+            generationId: request.generationId ?? undefined,
+            utteranceId: request.utteranceId ?? undefined,
+            payload: command.payload,
+          }),
         ],
         [],
       );
+    }
+
+    case "provider.fail": {
+      const request = state.providerRequests[command.payload.requestId];
+      if (!request || request.routeId !== command.payload.routeId) {
+        return reject("provider_request_mismatch");
+      }
+      if (command.actor !== providerActor(request.kind)) {
+        return reject("provider_actor_mismatch");
+      }
+      if (
+        request.status !== "requested" &&
+        request.status !== "streaming"
+      ) {
+        return reject("provider_request_terminal");
+      }
+      return accept(
+        [
+          event({
+            kind: "provider.effect_failed",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: request.turnId ?? undefined,
+            generationId: request.generationId ?? undefined,
+            utteranceId: request.utteranceId ?? undefined,
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+    }
 
     case "playback.started":
       if (
@@ -744,4 +985,35 @@ function accept(
 
 function reject(reason: string): SessionDecision {
   return { accepted: false, reason, events: [], effects: [] };
+}
+
+function providerRouteConflicts(
+  state: SessionProjection,
+  route: ProviderRoutePin,
+): boolean {
+  if (state.providerRoutes[route.routeId]) return true;
+  return Object.values(state.providerRoutes).some(
+    (existing) => existing.pinKey === route.pinKey,
+  );
+}
+
+function providerOutputMatches(
+  kind: ProviderRouteKind,
+  outputKind:
+    | "asr_revision"
+    | "model_delta"
+    | "model_final"
+    | "tts_audio",
+): boolean {
+  if (kind === "asr") return outputKind === "asr_revision";
+  if (kind === "model") {
+    return outputKind === "model_delta" || outputKind === "model_final";
+  }
+  return outputKind === "tts_audio";
+}
+
+function providerActor(
+  kind: ProviderRouteKind,
+): "asr" | "model" | "tts" {
+  return kind;
 }

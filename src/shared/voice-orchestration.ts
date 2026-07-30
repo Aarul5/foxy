@@ -2,6 +2,7 @@ export interface VoiceFeatureFlags {
   v3ShadowSession: boolean;
   v3ContinuousMedia: boolean;
   v3SemanticTurn: boolean;
+  v3ProviderEffects: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -22,6 +23,7 @@ export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3ShadowSession: false,
   v3ContinuousMedia: false,
   v3SemanticTurn: false,
+  v3ProviderEffects: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,

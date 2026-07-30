@@ -104,7 +104,7 @@ function deferred() {
   const supervisorErrors = [];
 
   const staleInput = {
-    kind: "model.start",
+    kind: "provider.model.start",
     turnId: "turn-stale",
     generationId: 0,
   };
@@ -114,18 +114,18 @@ function deferred() {
     reason: "confirmed_interruption",
   };
   const lateInput = {
-    kind: "model.start",
+    kind: "provider.model.start",
     turnId: "turn-late",
     generationId: 1,
   };
   const cancelInput = {
-    kind: "model.start",
+    kind: "provider.model.start",
     turnId: "turn-cancel",
     generationId: 2,
   };
   const recoveryRequestedInput = { kind: "device.start_capture" };
   const recoveryRunningInput = {
-    kind: "model.start",
+    kind: "provider.model.start",
     turnId: "turn-recovery",
     generationId: 4,
   };
@@ -154,7 +154,7 @@ function deferred() {
     now: () => now,
     runners: [
       {
-        kind: "model.start",
+        kind: "provider.model.start",
         generationPolicy: "current",
         async run(input, { signal }) {
           runnerCalls.push(input.turnId);

@@ -3,9 +3,10 @@ import type {
   PrivacyMode,
   TurnActionPermission,
   TurnIntentClassification,
+  ProviderRouteKind,
 } from "./commands";
 
-export const SESSION_PROJECTOR_VERSION = "v3.1.0";
+export const SESSION_PROJECTOR_VERSION = "v3.2.0";
 
 export type SessionLifecycle =
   | "new"
@@ -58,6 +59,30 @@ export interface HeardUtteranceProjection {
   stopped: boolean;
 }
 
+export interface ProviderRouteProjection {
+  routeId: string;
+  pinKey: string;
+  kind: ProviderRouteKind;
+  providerId: string;
+  profileId: string | null;
+  locality: "local" | "cloud";
+  policyHash: string;
+}
+
+export interface ProviderRequestProjection {
+  requestId: string;
+  routeId: string;
+  kind: ProviderRouteKind;
+  status: "requested" | "streaming" | "completed" | "failed" | "canceled";
+  turnId: string | null;
+  generationId: number | null;
+  candidateId: string | null;
+  utteranceId: string | null;
+  lastSequence: number;
+  lastResultRef: string | null;
+  failureCategory: string | null;
+}
+
 export interface SessionProjection {
   projectorVersion: typeof SESSION_PROJECTOR_VERSION;
   sessionId: string;
@@ -105,6 +130,8 @@ export interface SessionProjection {
       }
     >
   >;
+  providerRoutes: Readonly<Record<string, ProviderRouteProjection>>;
+  providerRequests: Readonly<Record<string, ProviderRequestProjection>>;
   heardByUtterance: Readonly<Record<string, HeardUtteranceProjection>>;
   lastInterruption:
     | null
@@ -153,6 +180,8 @@ export function initialSessionProjection(sessionId: string): SessionProjection {
       highestAcknowledgedSample: 0,
     },
     plannedUtterances: {},
+    providerRoutes: {},
+    providerRequests: {},
     heardByUtterance: {},
     lastInterruption: null,
     invariantViolationCount: 0,

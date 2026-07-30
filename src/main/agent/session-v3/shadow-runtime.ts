@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import type Database from "better-sqlite3";
 import type { AuthoritativeVoiceState } from "../../../shared/voice-orchestration";
-import type { SessionCommand } from "./commands";
+import type { ProviderRoutePin, SessionCommand } from "./commands";
 import { EffectSupervisor } from "./effect-supervisor";
 import { SqliteSessionEventStore } from "./event-store";
 import { SessionActor } from "./session-actor";
@@ -323,10 +323,35 @@ export class VoiceV3ShadowRuntime {
       }
       await this.dispatch(
         "generation.start",
-        { turnId: state.turn.activeTurnId as string },
+        {
+          turnId: state.turn.activeTurnId as string,
+          requestId: modelRequestIdFor(observation),
+          contextRef: contentRefFor(observation),
+          route: shadowRoute(
+            "model",
+            modelRequestIdFor(observation),
+          ),
+        },
         "session",
         observation.traceId,
       );
+      state = this.actor.getSnapshot();
+      const request = state.providerRequests[modelRequestIdFor(observation)];
+      if (request?.status === "requested") {
+        await this.dispatch(
+          "provider.output",
+          {
+            requestId: request.requestId,
+            routeId: request.routeId,
+            outputKind: "model_delta",
+            sequence: 0,
+            resultRef: `shadow-model-output-${observation.turnId}-${observation.generation}`,
+            final: false,
+          },
+          "model",
+          observation.traceId,
+        );
+      }
     }
   }
 
@@ -357,6 +382,11 @@ export class VoiceV3ShadowRuntime {
           textHash: createHash("sha256")
             .update(utteranceId)
             .digest("hex"),
+          requestId: `shadow-tts-request-${state.turn.activeTurnId}-${state.generation.currentId}`,
+          route: shadowRoute(
+            "tts",
+            `shadow-tts-request-${state.turn.activeTurnId}-${state.generation.currentId}`,
+          ),
         },
         "tts",
         observation.traceId,
@@ -641,6 +671,28 @@ function contentRefFor(
 
 function utteranceIdFor(turnId: string, generationId: number): string {
   return `shadow-utterance-${turnId}-${generationId}`;
+}
+
+function modelRequestIdFor(
+  observation: LegacyVoiceShadowObservation,
+): string {
+  return `shadow-model-request-${observation.turnId}-${observation.generation}`;
+}
+
+function shadowRoute(
+  kind: ProviderRoutePin["kind"],
+  scopeId: string,
+): ProviderRoutePin {
+  return {
+    routeId: `shadow-${kind}-route-${scopeId}`,
+    pinKey: `shadow-${kind}-pin-${scopeId}`,
+    kind,
+    providerId: `shadow-${kind}-provider`,
+    locality: "local",
+    policyHash: createHash("sha256")
+      .update(`foxy-v3-shadow:${kind}`)
+      .digest("hex"),
+  };
 }
 
 function safeTraceId(value: string, fallback: number): string {

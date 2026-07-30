@@ -441,7 +441,9 @@ function deterministicId(
 function defaultEffectDeadlineMs(
   kind: SessionEffectProposal["kind"],
 ): number {
-  if (kind === "model.start") return 120_000;
+  if (kind === "provider.model.start") return 120_000;
+  if (kind === "provider.asr.start") return 90_000;
+  if (kind === "provider.tts.start") return 60_000;
   if (kind === "device.start_capture" || kind === "device.stop_capture") {
     return 5_000;
   }

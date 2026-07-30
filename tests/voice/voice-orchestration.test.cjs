@@ -5,7 +5,7 @@ const {
 } = loadTs("src/shared/voice-orchestration.ts");
 
 const keys = Object.keys(DEFAULT_VOICE_FEATURE_FLAGS);
-eq(keys.length, 13, "all thirteen rollout gates are represented");
+eq(keys.length, 14, "all fourteen rollout gates are represented");
 ok(
   keys.every((key) => DEFAULT_VOICE_FEATURE_FLAGS[key] === false),
   "every rollout gate defaults off",
