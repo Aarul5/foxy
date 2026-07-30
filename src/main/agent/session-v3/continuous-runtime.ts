@@ -1,0 +1,487 @@
+import type Database from "better-sqlite3";
+import type { VoiceV3AcousticEvidence } from "../../../shared/voice-orchestration";
+import { EffectSupervisor } from "./effect-supervisor";
+import { SqliteSessionEventStore } from "./event-store";
+import type { SessionCommand } from "./commands";
+import { SessionActor } from "./session-actor";
+import type { SessionProjection } from "./state";
+import {
+  toSemanticAcousticFrame,
+} from "../voice/turn/acoustic-evidence";
+import {
+  BaselineSemanticTurnDetector,
+} from "../voice/turn/baseline-semantic-turn-detector";
+import {
+  IntentAdjudicator,
+  type CommittedTurnIntentEvidence,
+} from "../voice/turn/intent-adjudicator";
+import type {
+  SemanticTranscriptRevision,
+  SemanticTurnSignal,
+} from "../voice/turn/semantic-turn-detector";
+
+export interface VoiceV3ContinuousTranscriptObservation {
+  revision: SemanticTranscriptRevision;
+  transcript: string;
+  foregroundInteraction: boolean;
+  continuationObserved: boolean;
+  nonLexical: boolean;
+  recentAssistantPromptMs?: number;
+}
+
+export interface VoiceV3ContinuousDiagnostic {
+  kind: "semantic_signal" | "intent_decision" | "error";
+  sessionId: string;
+  sessionOffset: number;
+  candidateId?: string;
+  signal?: SemanticTurnSignal["kind"];
+  classification?: string;
+  actionPermission?: string;
+  category: string;
+}
+
+export interface VoiceV3ContinuousRuntimeOptions {
+  dbPath: string;
+  sessionId: string;
+  policyVersion: string;
+  now?: () => number;
+  monotonicNow?: () => number;
+  createId?: () => string;
+  onDiagnostic?: (diagnostic: VoiceV3ContinuousDiagnostic) => void;
+}
+
+/**
+ * Default-off continuous semantic runtime. It makes VAD/endpoint/intent
+ * decisions through the durable actor while all device/provider effects remain
+ * disabled. W07 can attach provider runners after these contracts are proven.
+ */
+export class VoiceV3ContinuousRuntime {
+  private commandSequence = 0;
+  private lastMonotonicMs = 0;
+  private chain: Promise<void> = Promise.resolve();
+  private closing = false;
+  private lastMediaEpoch: number | null = null;
+  private lastDeviceEpoch: number | null = null;
+  private lastSourceSampleEnd = 0;
+  private readonly detector: BaselineSemanticTurnDetector;
+  private readonly adjudicator = new IntentAdjudicator();
+  private readonly transcripts = new Map<
+    string,
+    VoiceV3ContinuousTranscriptObservation
+  >();
+
+  private constructor(
+    private readonly options: VoiceV3ContinuousRuntimeOptions,
+    private readonly db: Database.Database,
+    private readonly supervisor: EffectSupervisor,
+    private readonly actor: SessionActor,
+  ) {
+    let candidateSequence = 0;
+    this.detector = new BaselineSemanticTurnDetector(
+      options.createId ??
+        (() => `candidate-${++candidateSequence}`),
+    );
+  }
+
+  static async open(
+    options: VoiceV3ContinuousRuntimeOptions,
+  ): Promise<VoiceV3ContinuousRuntime> {
+    const { openAgentDb } = require("../db") as typeof import("../db");
+    const opened = openAgentDb(options.dbPath);
+    try {
+      return await VoiceV3ContinuousRuntime.attach(options, opened.db);
+    } catch (error) {
+      opened.db.close();
+      throw error;
+    }
+  }
+
+  static async attach(
+    options: VoiceV3ContinuousRuntimeOptions,
+    db: Database.Database,
+  ): Promise<VoiceV3ContinuousRuntime> {
+    const store = new SqliteSessionEventStore(db);
+    const supervisor = new EffectSupervisor({
+      store,
+      runners: [],
+      now: options.now,
+    });
+    const actor = await SessionActor.create({
+      sessionId: options.sessionId,
+      policyVersion: options.policyVersion,
+      policySnapshotId: options.policyVersion,
+      store,
+      effects: supervisor,
+      effectMode: "disabled",
+      now: options.now,
+    });
+    const runtime = new VoiceV3ContinuousRuntime(
+      options,
+      db,
+      supervisor,
+      actor,
+    );
+    await runtime.dispatch(
+      "session.open",
+      {
+        privacyMode: "engaged",
+        listeningMode: "continuous",
+        policySnapshotId: options.policyVersion,
+      },
+      "system",
+      "continuous-open",
+    );
+    return runtime;
+  }
+
+  observeAcoustic(evidence: VoiceV3AcousticEvidence): Promise<void> {
+    return this.enqueue(async () => {
+      if (evidence.sessionId !== this.options.sessionId) {
+        throw new Error("continuous acoustic session mismatch");
+      }
+      await this.reconcileMediaIdentity(evidence);
+      if (this.actor.getSnapshot().capture !== "live") {
+        await this.dispatch(
+          "capture.started",
+          {
+            deviceEpoch: evidence.deviceEpoch,
+            sourceSample: evidence.sourceSampleStart,
+          },
+          "renderer",
+          `acoustic-${evidence.mediaEpoch}-${evidence.sourceSampleStart}`,
+        );
+      }
+      await this.applySignals(
+        this.detector.observeFrame(toSemanticAcousticFrame(evidence)),
+        `acoustic-${evidence.mediaEpoch}-${evidence.sourceSampleStart}`,
+      );
+      this.lastSourceSampleEnd = evidence.sourceSampleEnd;
+    });
+  }
+
+  observeTranscript(
+    observation: VoiceV3ContinuousTranscriptObservation,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      validateTranscriptObservation(observation);
+      this.transcripts.set(observation.revision.candidateId, {
+        ...observation,
+        revision: { ...observation.revision },
+      });
+      await this.applySignals(
+        this.detector.observeTranscript(observation.revision),
+        `transcript-${observation.revision.revisionId}`,
+      );
+    });
+  }
+
+  snapshot(): SessionProjection {
+    return this.actor.getSnapshot();
+  }
+
+  async dispose(): Promise<void> {
+    if (this.closing) {
+      await this.chain;
+      return;
+    }
+    this.closing = true;
+    await this.chain;
+    await this.applySignals(this.detector.reset(), "continuous-dispose");
+    const state = this.actor.getSnapshot();
+    if (state.lifecycle === "open" || state.lifecycle === "recovering") {
+      await this.dispatch(
+        "session.close",
+        { reason: "continuous_runtime_disabled" },
+        "system",
+        "continuous-close",
+      );
+      await this.dispatch(
+        "session.closed",
+        { reason: "continuous_runtime_disabled" },
+        "system",
+        "continuous-closed",
+      );
+    }
+    await this.actor.drain();
+    await this.actor.dispose();
+    await this.supervisor.dispose();
+    this.transcripts.clear();
+    this.db.close();
+  }
+
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    if (this.closing) {
+      return Promise.reject(new Error("V3 continuous runtime is closing"));
+    }
+    const operation = this.chain.then(work);
+    this.chain = operation.then(
+      () => undefined,
+      (error) => {
+        this.diagnostic("error", {
+          category:
+            error instanceof Error
+              ? error.message.slice(0, 120)
+              : "unknown_semantic_error",
+        });
+      },
+    );
+    return operation;
+  }
+
+  private async reconcileMediaIdentity(
+    evidence: VoiceV3AcousticEvidence,
+  ): Promise<void> {
+    const changed =
+      this.lastMediaEpoch !== evidence.mediaEpoch ||
+      this.lastDeviceEpoch !== evidence.deviceEpoch;
+    if (changed) {
+      await this.applySignals(
+        this.detector.reset(),
+        `media-reset-${evidence.mediaEpoch}-${evidence.deviceEpoch}`,
+      );
+      this.lastMediaEpoch = evidence.mediaEpoch;
+      this.lastDeviceEpoch = evidence.deviceEpoch;
+      this.lastSourceSampleEnd = evidence.sourceSampleStart;
+      return;
+    }
+    if (evidence.sourceSampleStart < this.lastSourceSampleEnd) {
+      throw new Error("stale semantic acoustic evidence");
+    }
+  }
+
+  private async applySignals(
+    signals: SemanticTurnSignal[],
+    traceId: string,
+  ): Promise<void> {
+    for (const signal of signals) {
+      this.diagnostic("semantic_signal", {
+        candidateId: signal.candidateId,
+        signal: signal.kind,
+        category:
+          "reason" in signal ? String(signal.reason) : signal.kind,
+      });
+      switch (signal.kind) {
+        case "speech_candidate_started":
+          await this.dispatch(
+            "speech.candidate.start",
+            {
+              candidateId: signal.candidateId,
+              deviceEpoch: signal.deviceEpoch,
+              sourceSample: signal.sourceSample,
+              echoRisk: signal.echoRisk,
+            },
+            "vad",
+            traceId,
+          );
+          break;
+        case "endpoint_candidate":
+          await this.dispatch(
+            "endpoint.candidate",
+            {
+              candidateId: signal.candidateId,
+              ...(signal.transcriptRevisionId
+                ? {
+                    transcriptRevisionId:
+                      signal.transcriptRevisionId,
+                  }
+                : {}),
+              confidence: signal.confidence,
+            },
+            "turn_detector",
+            traceId,
+          );
+          break;
+        case "endpoint_revoked":
+          await this.dispatch(
+            "endpoint.revoke",
+            {
+              candidateId: signal.candidateId,
+              reason: signal.reason,
+            },
+            "turn_detector",
+            traceId,
+          );
+          break;
+        case "endpoint_committed":
+          await this.commitTurn(signal, traceId);
+          break;
+        case "candidate_discarded":
+          await this.discardCandidate(signal, traceId);
+          break;
+      }
+    }
+  }
+
+  private async commitTurn(
+    signal: Extract<SemanticTurnSignal, { kind: "endpoint_committed" }>,
+    traceId: string,
+  ): Promise<void> {
+    let state = this.actor.getSnapshot();
+    if (!state.endpointCandidate) {
+      await this.dispatch(
+        "endpoint.candidate",
+        {
+          candidateId: signal.candidateId,
+          transcriptRevisionId: signal.transcriptRevisionId,
+          confidence: 1,
+        },
+        "turn_detector",
+        traceId,
+      );
+    }
+    const turnId = `turn-${signal.candidateId}`;
+    await this.dispatch(
+      "endpoint.commit",
+      {
+        candidateId: signal.candidateId,
+        turnId,
+        transcriptRevisionId: signal.transcriptRevisionId,
+        contentRef: signal.contentRef,
+      },
+      "turn_detector",
+      traceId,
+    );
+    const transcript = this.transcripts.get(signal.candidateId);
+    if (!transcript) {
+      throw new Error("committed semantic turn lacks transcript evidence");
+    }
+    const decision = this.adjudicator.adjudicate({
+      decisionId: `decision-${signal.candidateId}`,
+      committed: true,
+      transcript: transcript.transcript,
+      transcriptStable:
+        transcript.revision.final ||
+        transcript.revision.stability >= 0.85,
+      overlap: signal.overlap,
+      speechDurationMs: signal.speechDurationMs,
+      continuationObserved: transcript.continuationObserved,
+      nonLexical: transcript.nonLexical,
+      echoRisk: state.speechCandidate?.overlap
+        ? "uncertain"
+        : "low",
+      engagedSession: true,
+      foregroundInteraction: transcript.foregroundInteraction,
+      recentAssistantPromptMs: transcript.recentAssistantPromptMs,
+      directedSpeechConfidence:
+        transcript.revision.directedSpeechConfidence,
+      explicitCommandConfidence:
+        transcript.revision.explicitCommandConfidence,
+      language: transcript.revision.language,
+    } satisfies CommittedTurnIntentEvidence);
+    await this.dispatch(
+      "intent.adjudicate",
+      {
+        turnId,
+        ...decision,
+      },
+      "turn_detector",
+      traceId,
+    );
+    this.transcripts.delete(signal.candidateId);
+    this.diagnostic("intent_decision", {
+      candidateId: signal.candidateId,
+      classification: decision.classification,
+      actionPermission: decision.actionPermission,
+      category: decision.reason,
+    });
+  }
+
+  private async discardCandidate(
+    signal: Extract<SemanticTurnSignal, { kind: "candidate_discarded" }>,
+    traceId: string,
+  ): Promise<void> {
+    let state = this.actor.getSnapshot();
+    if (
+      state.endpointCandidate?.candidateId === signal.candidateId
+    ) {
+      await this.dispatch(
+        "endpoint.revoke",
+        {
+          candidateId: signal.candidateId,
+          reason: signal.reason,
+        },
+        "turn_detector",
+        traceId,
+      );
+      state = this.actor.getSnapshot();
+    }
+    if (state.speechCandidate?.candidateId === signal.candidateId) {
+      await this.dispatch(
+        "speech.candidate.end",
+        {
+          candidateId: signal.candidateId,
+          reason: signal.reason,
+        },
+        "turn_detector",
+        traceId,
+      );
+    }
+    this.transcripts.delete(signal.candidateId);
+  }
+
+  private async dispatch(
+    kind: SessionCommand["kind"],
+    payload: SessionCommand["payload"],
+    actor: SessionCommand["actor"],
+    traceId: string,
+  ): Promise<void> {
+    const now = (this.options.now ?? Date.now)();
+    const monotonic = Math.max(
+      this.lastMonotonicMs,
+      (this.options.monotonicNow ?? this.options.now ?? Date.now)(),
+    );
+    this.lastMonotonicMs = monotonic;
+    const command = {
+      schemaVersion: 3,
+      commandId: `continuous-command-${++this.commandSequence}`,
+      sessionId: this.options.sessionId,
+      traceId: safeId(traceId, this.commandSequence),
+      policyVersion: this.options.policyVersion,
+      actor,
+      kind,
+      monotonicMs: monotonic,
+      occurredAt: now,
+      payload,
+    } as SessionCommand;
+    const result = await this.actor.dispatch(command);
+    if (!result.accepted) {
+      throw new Error(`Continuous command rejected: ${result.reason}`);
+    }
+  }
+
+  private diagnostic(
+    kind: VoiceV3ContinuousDiagnostic["kind"],
+    value: Omit<
+      VoiceV3ContinuousDiagnostic,
+      "kind" | "sessionId" | "sessionOffset"
+    >,
+  ): void {
+    this.options.onDiagnostic?.({
+      kind,
+      sessionId: this.options.sessionId,
+      sessionOffset: this.actor.getSnapshot().lastOffset,
+      ...value,
+    });
+  }
+}
+
+function validateTranscriptObservation(
+  observation: VoiceV3ContinuousTranscriptObservation,
+): void {
+  if (
+    !observation ||
+    typeof observation.transcript !== "string" ||
+    observation.transcript.length > 16_000 ||
+    typeof observation.foregroundInteraction !== "boolean" ||
+    typeof observation.continuationObserved !== "boolean" ||
+    typeof observation.nonLexical !== "boolean"
+  ) {
+    throw new Error("Invalid continuous transcript observation");
+  }
+}
+
+function safeId(value: string, fallback: number): string {
+  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
+    ? value
+    : `continuous-trace-${fallback}`;
+}

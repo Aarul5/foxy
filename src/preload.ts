@@ -16,6 +16,7 @@ import type {
   VoiceV3DeviceAck,
   VoiceV3DeviceCommand,
   VoiceV3PrivacyMode,
+  VoiceV3AcousticEvidence,
 } from "./shared/voice-orchestration";
 
 contextBridge.exposeInMainWorld("foxy", {
@@ -287,6 +288,8 @@ contextBridge.exposeInMainWorld("foxy", {
   },
   voiceV3DeviceAck: (ack: VoiceV3DeviceAck) =>
     ipcRenderer.send(IPC.VOICE_V3_DEVICE_ACK, ack),
+  voiceV3AcousticEvidence: (evidence: VoiceV3AcousticEvidence) =>
+    ipcRenderer.send(IPC.VOICE_V3_ACOUSTIC_EVIDENCE, evidence),
   voiceV3SetPrivacy: (
     privacyMode: VoiceV3PrivacyMode,
   ): Promise<VoiceV3DeviceCommand> =>

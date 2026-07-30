@@ -4,6 +4,7 @@ import type { VoiceDiagnostics } from "../observability";
 export type VoiceRolloutSignal =
   | "v3-shadow-divergence"
   | "v3-media-privacy"
+  | "v3-semantic-safety"
   | "state-violation"
   | "credential-privacy"
   | "post-cancel-output"
@@ -32,6 +33,7 @@ export interface VoiceRollbackRecord {
 const DEFAULT_THRESHOLDS: Record<VoiceRolloutSignal, number> = {
   "v3-shadow-divergence": 1,
   "v3-media-privacy": 1,
+  "v3-semantic-safety": 1,
   "state-violation": 1,
   "credential-privacy": 1,
   "post-cancel-output": 2,
@@ -44,6 +46,7 @@ const DEFAULT_THRESHOLDS: Record<VoiceRolloutSignal, number> = {
 const AFFECTED_FLAGS: Record<VoiceRolloutSignal, Array<keyof VoiceFeatureFlags>> = {
   "v3-shadow-divergence": ["v3ShadowSession"],
   "v3-media-privacy": ["v3ContinuousMedia"],
+  "v3-semantic-safety": ["v3SemanticTurn"],
   "state-violation": ["eventOrchestration"],
   "credential-privacy": ["cloudStt", "cloudTts", "autoProviderSelection"],
   "post-cancel-output": [

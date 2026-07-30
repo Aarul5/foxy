@@ -65,5 +65,14 @@ ok(
   !flags.v3ContinuousMedia && flags.audioWorkletCapture,
   "media rollback preserves the legacy capture fallback",
 );
+const semanticRollback = controller.record(
+  "v3-semantic-safety",
+  "unsafe ambient classification",
+);
+eq(
+  semanticRollback.disabledFlags,
+  ["v3SemanticTurn"],
+  "semantic safety anomaly disables only V3 semantic adjudication",
+);
 
 report("rollout-controller");

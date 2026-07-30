@@ -153,5 +153,45 @@ throws(
   /sourceSample/,
   "negative media positions are rejected",
 );
+const intentCommand = {
+  ...openCommand,
+  commandId: "command-intent",
+  actor: "turn_detector",
+  kind: "intent.adjudicate",
+  payload: {
+    turnId: "turn-1",
+    decisionId: "decision-1",
+    classification: "conversation",
+    confidence: 0.92,
+    reason: "engaged_explicit_command",
+    explicitCommand: true,
+    actionPermission: "candidate_only",
+  },
+};
+validateSessionCommand(intentCommand);
+throws(
+  () =>
+    validateSessionCommand({
+      ...intentCommand,
+      payload: {
+        ...intentCommand.payload,
+        classification: "control",
+      },
+    }),
+  /requires exactly one control/,
+  "control intent cannot omit its bounded control operation",
+);
+throws(
+  () =>
+    validateSessionCommand({
+      ...intentCommand,
+      payload: {
+        ...intentCommand.payload,
+        actionPermission: "execute",
+      },
+    }),
+  /action permission/,
+  "intent adjudication cannot directly authorize execution",
+);
 
 report("v3-event-contracts");

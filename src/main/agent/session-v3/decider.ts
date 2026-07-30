@@ -427,12 +427,62 @@ export function decideSessionCommand(
       );
     }
 
+    case "intent.adjudicate": {
+      if (
+        state.turn.activeTurnId !== command.payload.turnId ||
+        state.turn.phase !== "committed" ||
+        state.turn.intent.status !== "pending"
+      ) {
+        return reject("turn_not_pending_adjudication");
+      }
+      if (
+        command.payload.actionPermission === "candidate_only" &&
+        (command.payload.classification !== "conversation" ||
+          command.payload.explicitCommand !== true ||
+          command.payload.confidence < 0.75)
+      ) {
+        return reject("unsafe_action_permission");
+      }
+      const terminal =
+        command.payload.classification !== "conversation";
+      return accept(
+        [
+          event({
+            kind: "intent.adjudicated",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: command.payload.turnId,
+            payload: command.payload,
+          }),
+          ...(terminal
+            ? [
+                event({
+                  kind: "turn.completed",
+                  actor: "session",
+                  privacyClass: "metadata",
+                  turnId: command.payload.turnId,
+                  payload: {
+                    reason: `intent_${command.payload.classification}`,
+                  },
+                }),
+              ]
+            : []),
+        ],
+        command.payload.classification === "control" &&
+          command.payload.control === "mute"
+          ? [{ kind: "device.stop_capture", reason: "spoken_mute_control" }]
+          : [],
+      );
+    }
+
     case "generation.start": {
       if (
         state.turn.activeTurnId !== command.payload.turnId ||
-        state.turn.phase !== "committed"
+        state.turn.phase !== "committed" ||
+        state.turn.intent.status !== "adjudicated" ||
+        state.turn.intent.classification !== "conversation"
       ) {
-        return reject("turn_not_committed");
+        return reject("turn_not_adjudicated_for_conversation");
       }
       if (state.generation.status === "active") {
         return reject("generation_already_active");

@@ -18,6 +18,7 @@ import type {
   VoiceTogglePayload,
   VoiceV3DeviceAck,
   VoiceV3DeviceCommand,
+  VoiceV3AcousticEvidence,
 } from "../shared/voice-orchestration";
 
 declare global {
@@ -439,6 +440,9 @@ function MascotApp() {
     // push-to-talk flows. The main process sends a default-off authoritative
     // command; this renderer edge enforces privacy before any audio egress.
     let voiceDeviceController: VoiceDeviceController | null = null;
+    let voiceDeviceVad:
+      | import("./voice/local-vad").LocalVoiceActivityClassifier
+      | null = null;
     let voiceDeviceLoading: Promise<VoiceDeviceController> | null = null;
     let activeVoiceDeviceCommand: VoiceV3DeviceCommand | null = null;
     let latestVoiceDeviceSequence = 0;
@@ -473,20 +477,68 @@ function MascotApp() {
     const ensureVoiceDevice = (): Promise<VoiceDeviceController> => {
       if (!voiceDeviceLoading) {
         voiceDeviceLoading = import("./voice").then(
-          ({ VoiceDeviceController, sharedMicrophoneAudioEdge }) => {
+          ({
+            LocalVoiceActivityClassifier,
+            VoiceDeviceController,
+            sharedMicrophoneAudioEdge,
+          }) => {
+            voiceDeviceVad = new LocalVoiceActivityClassifier();
             const controller = new VoiceDeviceController({
               edge: sharedMicrophoneAudioEdge,
-              // W05 owns transport and privacy only. W06 will attach the local
-              // semantic-turn adapter; raw frames do not cross IPC here.
               onLocalFrame: () => {},
-              onEngagedFrame: () => {},
+              onEngagedFrame: (owned) => {
+                const command = activeVoiceDeviceCommand;
+                if (
+                  !command ||
+                  command.desired !== "open" ||
+                  command.privacyMode !== "engaged" ||
+                  command.sessionId !== owned.sessionId
+                ) {
+                  return;
+                }
+                let speechProbability = 0;
+                try {
+                  speechProbability =
+                    voiceDeviceVad?.classify(owned.frame.data) ?? 0;
+                } catch {
+                  voiceDeviceVad?.reset();
+                }
+                const assistantSpeaking =
+                  voiceStateRef.current === "speaking";
+                const evidence: VoiceV3AcousticEvidence = {
+                  schemaVersion: 3,
+                  sessionId: owned.sessionId,
+                  mediaEpoch: owned.mediaEpoch,
+                  deviceEpoch: owned.deviceEpoch,
+                  sourceSampleStart: owned.sourceSampleStart,
+                  sourceSampleEnd: owned.sourceSampleEnd,
+                  durationMs: owned.frame.durationMs,
+                  rms: owned.frame.rms,
+                  speechProbability,
+                  // Render-reference correlation is added in W09. Until then,
+                  // overlap is never called low-risk.
+                  echoRisk: assistantSpeaking ? "uncertain" : "low",
+                  assistantSpeaking,
+                  occurredAtMs: Date.now(),
+                };
+                window.foxy.voiceV3AcousticEvidence(evidence);
+              },
               onState: acknowledgeVoiceDeviceState,
-              onEvent: (event) =>
+              onEvent: (event) => {
+                if (
+                  event.type === "device-change" ||
+                  event.type === "device-removed" ||
+                  event.type === "permission-revoked" ||
+                  event.type === "processor-error"
+                ) {
+                  voiceDeviceVad?.reset();
+                }
                 window.foxy.voiceBehaviorEvent({
                   name: "v3.device_edge_event",
                   occurredAtMs: Date.now(),
                   attributes: { eventType: event.type },
-                }),
+                });
+              },
             });
             if (voiceDeviceDisposed) controller.kill("renderer-unmounted");
             voiceDeviceController = controller;

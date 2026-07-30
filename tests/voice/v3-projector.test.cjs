@@ -145,6 +145,55 @@ state = mustCommit(
 ).state;
 eq(state.turn.phase, "committed", "semantic endpoint commits one user turn");
 eq(state.turn.contentRef, "content:turn-1", "projection stores a content reference");
+eq(state.turn.intent.status, "pending", "committed turn waits for intent adjudication");
+
+const unsafeIntent = commitDecision(
+  state,
+  command(
+    "intent.adjudicate",
+    {
+      turnId: "turn-1",
+      decisionId: "decision-unsafe",
+      classification: "conversation",
+      confidence: 0.6,
+      reason: "weak_command_evidence",
+      explicitCommand: false,
+      actionPermission: "candidate_only",
+    },
+    { actor: "turn_detector" },
+  ),
+  eventLog,
+);
+eq(
+  [unsafeIntent.decision.accepted, unsafeIntent.decision.reason],
+  [false, "unsafe_action_permission"],
+  "actor rejects action-candidate permission without explicit high-confidence intent",
+);
+
+result = mustCommit(
+  state,
+  command(
+    "intent.adjudicate",
+    {
+      turnId: "turn-1",
+      decisionId: "decision-1",
+      classification: "conversation",
+      confidence: 0.94,
+      reason: "engaged_explicit_command",
+      explicitCommand: true,
+      actionPermission: "candidate_only",
+    },
+    { actor: "turn_detector" },
+  ),
+  eventLog,
+);
+state = result.state;
+eq(state.turn.intent.status, "adjudicated", "intent decision is authoritative state");
+eq(
+  state.turn.intent.actionPermission,
+  "candidate_only",
+  "an explicit command permits only a later bounded action candidate",
+);
 
 result = mustCommit(
   state,

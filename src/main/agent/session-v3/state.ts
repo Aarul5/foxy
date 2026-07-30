@@ -1,6 +1,11 @@
-import type { FloorOwner, PrivacyMode } from "./commands";
+import type {
+  FloorOwner,
+  PrivacyMode,
+  TurnActionPermission,
+  TurnIntentClassification,
+} from "./commands";
 
-export const SESSION_PROJECTOR_VERSION = "v3.0.0";
+export const SESSION_PROJECTOR_VERSION = "v3.1.0";
 
 export type SessionLifecycle =
   | "new"
@@ -69,6 +74,15 @@ export interface SessionProjection {
     phase: TurnPhase;
     transcriptRevisionId: string | null;
     contentRef: string | null;
+    intent: {
+      status: "none" | "pending" | "adjudicated";
+      decisionId: string | null;
+      classification: TurnIntentClassification | null;
+      confidence: number | null;
+      explicitCommand: boolean;
+      actionPermission: TurnActionPermission;
+      control: "mute" | "stop" | null;
+    };
   };
   generation: {
     currentId: number;
@@ -120,6 +134,7 @@ export function initialSessionProjection(sessionId: string): SessionProjection {
       phase: "none",
       transcriptRevisionId: null,
       contentRef: null,
+      intent: emptyTurnIntent(),
     },
     generation: {
       currentId: 0,
@@ -141,5 +156,17 @@ export function initialSessionProjection(sessionId: string): SessionProjection {
     heardByUtterance: {},
     lastInterruption: null,
     invariantViolationCount: 0,
+  };
+}
+
+export function emptyTurnIntent(): SessionProjection["turn"]["intent"] {
+  return {
+    status: "none",
+    decisionId: null,
+    classification: null,
+    confidence: null,
+    explicitCommand: false,
+    actionPermission: "forbidden",
+    control: null,
   };
 }

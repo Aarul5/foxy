@@ -22,6 +22,7 @@ export const SESSION_EVENT_KINDS = [
   "floor.changed",
   "turn.opened",
   "turn.user_committed",
+  "intent.adjudicated",
   "turn.completed",
   "turn.canceled",
   "generation.started",

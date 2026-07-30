@@ -1,6 +1,7 @@
 export interface VoiceFeatureFlags {
   v3ShadowSession: boolean;
   v3ContinuousMedia: boolean;
+  v3SemanticTurn: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -20,6 +21,7 @@ export interface VoiceFeatureFlags {
 export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3ShadowSession: false,
   v3ContinuousMedia: false,
+  v3SemanticTurn: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,
@@ -86,6 +88,22 @@ export interface VoiceV3DeviceAck {
   highestSourceSample: number;
   occurredAtMs: number;
   errorCategory?: VoiceV3DeviceErrorCategory;
+}
+
+/** Content-free local acoustic features; no PCM or transcript crosses here. */
+export interface VoiceV3AcousticEvidence {
+  schemaVersion: 3;
+  sessionId: string;
+  mediaEpoch: number;
+  deviceEpoch: number;
+  sourceSampleStart: number;
+  sourceSampleEnd: number;
+  durationMs: number;
+  rms: number;
+  speechProbability: number;
+  echoRisk: "low" | "uncertain" | "high";
+  assistantSpeaking: boolean;
+  occurredAtMs: number;
 }
 
 /** Temporary cross-process identity carried while the event bus is phased in. */

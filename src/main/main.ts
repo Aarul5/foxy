@@ -50,6 +50,7 @@ import type {
   VoiceBehaviorEventPayload,
   VoiceV3DeviceAck,
   VoiceV3DeviceCommand,
+  VoiceV3AcousticEvidence,
 } from "../shared/voice-orchestration";
 import { sanitizeVoiceBehaviorEvent } from "./agent/voice/observability/voice-behavior-audit";
 
@@ -791,6 +792,9 @@ app.whenReady().then(() => {
       !voiceV3MediaShuttingDown &&
       (settingsManager.get("voiceEnabled") ?? false) &&
       settingsManager.get("voiceFeatureFlags").v3ContinuousMedia === true;
+    let syncVoiceV3ContinuousRuntime: (
+      command: VoiceV3DeviceCommand,
+    ) => Promise<void> = async () => {};
     const publishVoiceV3DeviceCommand = (
       command: VoiceV3DeviceCommand,
     ): VoiceV3DeviceCommand => {
@@ -802,6 +806,7 @@ app.whenReady().then(() => {
         privacyMode: command.privacyMode,
         reason: command.reason,
       });
+      void syncVoiceV3ContinuousRuntime(command);
       return command;
     };
     const syncVoiceV3Media = (reason = "settings-sync") =>
@@ -881,6 +886,144 @@ app.whenReady().then(() => {
     ipcMain.handle(IPC.VOICE_V3_PRIVACY_SET, voiceV3PrivacySetHandler);
     ipcMain.handle(IPC.VOICE_V3_KILL, voiceV3KillHandler);
     ipcMain.on(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
+    type VoiceV3ContinuousRuntimeHandle = {
+      observeAcoustic(evidence: VoiceV3AcousticEvidence): Promise<void>;
+      dispose(): Promise<void>;
+    };
+    let voiceV3ContinuousRuntime: VoiceV3ContinuousRuntimeHandle | null = null;
+    let voiceV3ContinuousSessionId: string | null = null;
+    let voiceV3ContinuousTransition: Promise<void> = Promise.resolve();
+    let voiceV3ContinuousShuttingDown = false;
+    const voiceV3SemanticEligible = (command: VoiceV3DeviceCommand) => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      if (
+        flags.v3SemanticTurn === true &&
+        flags.v3ContinuousMedia !== true
+      ) {
+        voiceRollout.record(
+          "v3-semantic-safety",
+          "semantic turn dependency missing",
+        );
+        return false;
+      }
+      return (
+        !voiceV3ContinuousShuttingDown &&
+        flags.v3SemanticTurn === true &&
+        command.desired === "open" &&
+        command.privacyMode === "engaged" &&
+        !!command.sessionId
+      );
+    };
+    syncVoiceV3ContinuousRuntime = (
+      command: VoiceV3DeviceCommand,
+    ): Promise<void> => {
+      voiceV3ContinuousTransition = voiceV3ContinuousTransition.then(
+        async () => {
+          const eligible = voiceV3SemanticEligible(command);
+          if (
+            eligible &&
+            voiceV3ContinuousRuntime &&
+            voiceV3ContinuousSessionId === command.sessionId
+          ) {
+            return;
+          }
+          const prior = voiceV3ContinuousRuntime;
+          voiceV3ContinuousRuntime = null;
+          voiceV3ContinuousSessionId = null;
+          if (prior) {
+            try {
+              await prior.dispose();
+            } catch (error) {
+              audit.appError("V3 continuous runtime failed to stop", {
+                category:
+                  error instanceof Error ? error.name : "unknown_error",
+              });
+            }
+          }
+          if (!eligible || !command.sessionId) return;
+          try {
+            const { VoiceV3ContinuousRuntime } = require(
+              "./agent/session-v3/continuous-runtime"
+            ) as typeof import("./agent/session-v3/continuous-runtime");
+            const { AGENT_DB_FILENAME } = require("./agent/db");
+            const runtime = await VoiceV3ContinuousRuntime.open({
+              dbPath: path.join(app.getPath("userData"), AGENT_DB_FILENAME),
+              sessionId: command.sessionId,
+              policyVersion: "foxy-v3-semantic-v1",
+              createId: randomUUID,
+              onDiagnostic: (diagnostic) => {
+                audit.voice("v3.semantic", diagnostic);
+                if (diagnostic.kind === "error") {
+                  voiceDiagnostics.recordAnomaly("state");
+                  voiceRollout.record(
+                    "v3-semantic-safety",
+                    diagnostic.category,
+                  );
+                }
+              },
+            });
+            const current = voiceV3MediaPolicy.current();
+            if (
+              !voiceV3SemanticEligible(current) ||
+              current.sessionId !== command.sessionId
+            ) {
+              await runtime.dispose();
+              return;
+            }
+            voiceV3ContinuousRuntime = runtime;
+            voiceV3ContinuousSessionId = command.sessionId;
+          } catch (error) {
+            audit.appError("V3 continuous runtime failed to start", {
+              category:
+                error instanceof Error ? error.name : "unknown_error",
+            });
+            voiceRollout.record(
+              "v3-semantic-safety",
+              "continuous-runtime-start-failed",
+            );
+          }
+        },
+      );
+      return voiceV3ContinuousTransition;
+    };
+    const {
+      sanitizeVoiceV3AcousticEvidence,
+    } = require("./agent/voice/turn/acoustic-evidence") as typeof import("./agent/voice/turn/acoustic-evidence");
+    const voiceV3AcousticHandler = (_event: unknown, value: unknown) => {
+      const evidence = sanitizeVoiceV3AcousticEvidence(value) as
+        | VoiceV3AcousticEvidence
+        | undefined;
+      if (!evidence) {
+        audit.voice("v3.acoustic_rejected", { category: "invalid-schema" });
+        voiceRollout.record(
+          "v3-semantic-safety",
+          "invalid acoustic evidence",
+        );
+        return;
+      }
+      const expected = voiceV3MediaPolicy.current();
+      if (
+        !voiceV3SemanticEligible(expected) ||
+        evidence.sessionId !== expected.sessionId
+      ) {
+        return;
+      }
+      const runtime = voiceV3ContinuousRuntime;
+      if (!runtime || voiceV3ContinuousSessionId !== evidence.sessionId) {
+        return;
+      }
+      void runtime.observeAcoustic(evidence).catch((error: unknown) => {
+        audit.appError("V3 semantic evidence failed", {
+          category:
+            error instanceof Error ? error.name : "unknown_error",
+        });
+        voiceRollout.record(
+          "v3-semantic-safety",
+          "semantic-evidence-failed",
+        );
+      });
+    };
+    ipcMain.on(IPC.VOICE_V3_ACOUSTIC_EVIDENCE, voiceV3AcousticHandler);
     const voiceProviderSelector = new VoiceProviderSelector();
     const profileCircuits = new ProfileProviderCircuitBreaker();
     const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
@@ -3487,6 +3630,7 @@ app.whenReady().then(() => {
       voiceV3ShadowShuttingDown = true;
       void syncVoiceV3ShadowRuntime();
       voiceV3MediaShuttingDown = true;
+      voiceV3ContinuousShuttingDown = true;
       publishVoiceV3DeviceCommand(
         voiceV3MediaPolicy.kill("application-before-quit"),
       );
@@ -3494,6 +3638,10 @@ app.whenReady().then(() => {
       ipcMain.removeHandler(IPC.VOICE_V3_PRIVACY_SET);
       ipcMain.removeHandler(IPC.VOICE_V3_KILL);
       ipcMain.removeListener(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
+      ipcMain.removeListener(
+        IPC.VOICE_V3_ACOUSTIC_EVIDENCE,
+        voiceV3AcousticHandler,
+      );
     });
   } catch (err) {
     audit.appError("voice core init failed", { error: String(err) });

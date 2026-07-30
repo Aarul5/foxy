@@ -16,6 +16,12 @@ export type OverlapClassification =
   | "backchannel"
   | "interruption"
   | "noise";
+export type TurnIntentClassification =
+  | "conversation"
+  | "control"
+  | "backchannel"
+  | "ignore";
+export type TurnActionPermission = "forbidden" | "candidate_only";
 
 interface CommandBase<TKind extends string, TPayload> {
   schemaVersion: typeof SESSION_COMMAND_SCHEMA_VERSION;
@@ -94,6 +100,19 @@ export type SessionCommand =
         reason: string;
       }
     >
+  | CommandBase<
+      "intent.adjudicate",
+      {
+        turnId: string;
+        decisionId: string;
+        classification: TurnIntentClassification;
+        confidence: number;
+        reason: string;
+        explicitCommand: boolean;
+        actionPermission: TurnActionPermission;
+        control?: "mute" | "stop";
+      }
+    >
   | CommandBase<"generation.start", { turnId: string }>
   | CommandBase<
       "generation.cancel",
@@ -164,6 +183,7 @@ const COMMAND_KINDS = new Set<SessionCommand["kind"]>([
   "endpoint.revoke",
   "endpoint.commit",
   "overlap.classify",
+  "intent.adjudicate",
   "generation.start",
   "generation.cancel",
   "utterance.plan",
@@ -304,6 +324,48 @@ function validateCommandPayload(command: SessionCommand): void {
         throw new Error("Invalid V3 session command overlap classification");
       }
       assertReason(command.payload.reason);
+      break;
+    case "intent.adjudicate":
+      assertId(command.payload.turnId, "turnId");
+      assertId(command.payload.decisionId, "decisionId");
+      if (
+        command.payload.classification !== "conversation" &&
+        command.payload.classification !== "control" &&
+        command.payload.classification !== "backchannel" &&
+        command.payload.classification !== "ignore"
+      ) {
+        throw new Error("Invalid V3 turn intent classification");
+      }
+      if (
+        !Number.isFinite(command.payload.confidence) ||
+        command.payload.confidence < 0 ||
+        command.payload.confidence > 1
+      ) {
+        throw new Error("Invalid V3 turn intent confidence");
+      }
+      assertReason(command.payload.reason);
+      if (typeof command.payload.explicitCommand !== "boolean") {
+        throw new Error("Invalid V3 explicit command evidence");
+      }
+      if (
+        command.payload.actionPermission !== "forbidden" &&
+        command.payload.actionPermission !== "candidate_only"
+      ) {
+        throw new Error("Invalid V3 action permission");
+      }
+      if (
+        command.payload.control !== undefined &&
+        command.payload.control !== "mute" &&
+        command.payload.control !== "stop"
+      ) {
+        throw new Error("Invalid V3 control intent");
+      }
+      if (
+        (command.payload.classification === "control") !==
+        (command.payload.control !== undefined)
+      ) {
+        throw new Error("V3 control intent requires exactly one control");
+      }
       break;
     case "generation.start":
       assertId(command.payload.turnId, "turnId");

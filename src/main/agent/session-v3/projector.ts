@@ -4,6 +4,7 @@ import {
   type StoredSessionEvent,
 } from "./events";
 import {
+  emptyTurnIntent,
   initialSessionProjection,
   type SessionProjection,
 } from "./state";
@@ -186,6 +187,7 @@ export function projectSessionEvent(
           phase: "listening",
           transcriptRevisionId: null,
           contentRef: null,
+          intent: emptyTurnIntent(),
         },
         floor: "user",
       };
@@ -203,8 +205,50 @@ export function projectSessionEvent(
             "transcriptRevisionId",
           ),
           contentRef: readId(event.payload.contentRef, "contentRef"),
+          intent: {
+            ...emptyTurnIntent(),
+            status: "pending",
+          },
         },
         floor: "none",
+      };
+      break;
+    }
+    case "intent.adjudicated": {
+      assertTurn(state, event);
+      assertState(
+        state.turn.phase === "committed" &&
+          state.turn.intent.status === "pending",
+        "intent adjudication requires a pending committed turn",
+        event,
+      );
+      next = {
+        ...next,
+        turn: {
+          ...state.turn,
+          intent: {
+            status: "adjudicated",
+            decisionId: readId(event.payload.decisionId, "decisionId"),
+            classification: readTurnIntentClassification(
+              event.payload.classification,
+            ),
+            confidence: readProbability(
+              event.payload.confidence,
+              "intent confidence",
+            ),
+            explicitCommand: readBoolean(
+              event.payload.explicitCommand,
+              "explicitCommand",
+            ),
+            actionPermission: readActionPermission(
+              event.payload.actionPermission,
+            ),
+            control:
+              event.payload.control === undefined
+                ? null
+                : readControl(event.payload.control),
+          },
+        },
       };
       break;
     }
@@ -687,6 +731,55 @@ function readNonNegativeInteger(value: unknown, field: string): number {
     throw new SessionProjectionError(`Invalid ${field}`);
   }
   return value as number;
+}
+
+function readProbability(value: unknown, field: string): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  ) {
+    throw new SessionProjectionError(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function readBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new SessionProjectionError(`Invalid ${field}`);
+  }
+  return value;
+}
+
+function readTurnIntentClassification(
+  value: unknown,
+): NonNullable<SessionProjection["turn"]["intent"]["classification"]> {
+  if (
+    value !== "conversation" &&
+    value !== "control" &&
+    value !== "backchannel" &&
+    value !== "ignore"
+  ) {
+    throw new SessionProjectionError("Invalid turn intent classification");
+  }
+  return value;
+}
+
+function readActionPermission(
+  value: unknown,
+): SessionProjection["turn"]["intent"]["actionPermission"] {
+  if (value !== "forbidden" && value !== "candidate_only") {
+    throw new SessionProjectionError("Invalid turn action permission");
+  }
+  return value;
+}
+
+function readControl(value: unknown): "mute" | "stop" {
+  if (value !== "mute" && value !== "stop") {
+    throw new SessionProjectionError("Invalid turn control");
+  }
+  return value;
 }
 
 function assertState(

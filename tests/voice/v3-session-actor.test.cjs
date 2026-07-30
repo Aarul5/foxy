@@ -269,6 +269,21 @@ function deferred() {
     );
     await actor.dispatch(endpointCommitCommand);
     await actor.dispatch(
+      command(
+        "intent.adjudicate",
+        {
+          turnId: "turn-1",
+          decisionId: "decision-1",
+          classification: "conversation",
+          confidence: 0.95,
+          reason: "engaged_explicit_command",
+          explicitCommand: true,
+          actionPermission: "candidate_only",
+        },
+        { actor: "turn_detector" },
+      ),
+    );
+    await actor.dispatch(
       command("generation.start", { turnId: "turn-1" }),
     );
     await modelStarted.promise;

@@ -304,6 +304,23 @@ export class VoiceV3ShadowRuntime {
     }
     state = this.actor.getSnapshot();
     if (state.turn.phase === "committed") {
+      if (state.turn.intent.status === "pending") {
+        await this.dispatch(
+          "intent.adjudicate",
+          {
+            turnId: state.turn.activeTurnId as string,
+            decisionId: `shadow-decision-${observation.turnId}`,
+            classification: "conversation",
+            confidence: 1,
+            reason: "legacy_committed_turn",
+            explicitCommand: false,
+            actionPermission: "forbidden",
+          },
+          "turn_detector",
+          observation.traceId,
+        );
+        state = this.actor.getSnapshot();
+      }
       await this.dispatch(
         "generation.start",
         { turnId: state.turn.activeTurnId as string },
