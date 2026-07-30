@@ -192,6 +192,50 @@ const chunk = (turnId, seq, final = false, overrides = {}) => ({
   eq(pcm.sources.length, 1, "aligned PCM is converted to a schedulable AudioBuffer");
   ok(pcm.sources[0].buffer.duration > 0, "PCM buffer carries deterministic duration");
 
+  const acknowledged = fakeContext();
+  const acknowledgements = [];
+  const acknowledgedSpeaker = new BoundedWebAudioSpeaker({
+    contextFactory: () => acknowledged.context,
+    lowWaterMs: 0,
+    setTimer: (fn) => { fn(); return 1; },
+    clearTimer: () => {},
+    setProgressInterval: () => 1,
+    clearProgressInterval: () => {},
+  });
+  const v3Identity = {
+    sessionId: "session-speaker-1",
+    turnId: "turn-1",
+    generationId: 1,
+    utteranceId: "utterance-1",
+    chunkSequence: 0,
+    sourceSampleRate: 24_000,
+    sourceSampleStart: 0,
+    sourceSampleCount: 2_880,
+    contentHash: "c".repeat(64),
+    deviceEpoch: 2,
+  };
+  const ackCallbacks = {
+    onPlaybackAcknowledgement: (value) => acknowledgements.push(value),
+  };
+  acknowledgedSpeaker.enqueue(
+    chunk(7, 0, false, { v3Identity }),
+    ackCallbacks,
+  );
+  acknowledgedSpeaker.enqueue(chunk(7, 1, true), ackCallbacks);
+  await flushTasks();
+  acknowledged.context.currentTime = 1.2;
+  acknowledged.sources[0].end();
+  eq(
+    acknowledgements.map((item) => item.type),
+    ["started", "progress", "stopped"],
+    "speaker reports start, monotonic sample progress, and final stop",
+  );
+  eq(
+    acknowledgements.at(-1).highestContiguousSample,
+    2_880,
+    "natural source completion acknowledges the exact source range",
+  );
+
   report("bounded-speaker");
 })().catch((error) => {
   console.error(error);

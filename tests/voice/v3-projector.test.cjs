@@ -333,6 +333,7 @@ result = mustCommit(
       generationId: 0,
       textRef: "text:utterance-1",
       textHash: "a".repeat(64),
+      textLength: 20,
       totalSamples: 1_000,
       requestId: "tts-request-1",
       route: route("tts", "utterance-1"),
@@ -350,12 +351,56 @@ eq(
 state = mustCommit(
   state,
   command(
+    "utterance.align",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      alignmentId: "alignment-1",
+      precision: "exact",
+      segments: [
+        { textStart: 0, textEnd: 10, sampleStart: 0, sampleEnd: 500 },
+        {
+          textStart: 10,
+          textEnd: 20,
+          sampleStart: 500,
+          sampleEnd: 1_000,
+        },
+      ],
+    },
+    { actor: "tts", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+state = mustCommit(
+  state,
+  command(
+    "audio.schedule",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      chunkSequence: 0,
+      sourceSampleRate: 24_000,
+      sourceSampleStart: 0,
+      sourceSampleCount: 1_000,
+      contentHash: "c".repeat(64),
+    },
+    { actor: "tts", observedGenerationId: 0 },
+  ),
+  eventLog,
+).state;
+state = mustCommit(
+  state,
+  command(
     "playback.started",
     {
       utteranceId: "utterance-1",
       generationId: 0,
       deviceEpoch: 1,
       sourceSample: 0,
+      ackSequence: 0,
+      chunkSequence: 0,
+      contentHash: "c".repeat(64),
+      confidence: "scheduler_estimate",
     },
     { actor: "speaker", observedGenerationId: 0 },
   ),
@@ -370,6 +415,10 @@ state = mustCommit(
       generationId: 0,
       deviceEpoch: 1,
       highestContiguousSample: 400,
+      ackSequence: 1,
+      chunkSequence: 0,
+      contentHash: "c".repeat(64),
+      confidence: "device_ack",
     },
     { actor: "speaker", observedGenerationId: 0 },
   ),
@@ -379,6 +428,52 @@ eq(
   state.heardByUtterance["utterance-1"].highestContiguousSample,
   400,
   "actual device acknowledgment establishes heard state",
+);
+const wrongPlaybackHash = commitDecision(
+  state,
+  command(
+    "playback.progress",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      deviceEpoch: 1,
+      highestContiguousSample: 450,
+      ackSequence: 2,
+      chunkSequence: 0,
+      contentHash: "d".repeat(64),
+      confidence: "device_ack",
+    },
+    { actor: "speaker", observedGenerationId: 0 },
+  ),
+  eventLog,
+);
+eq(
+  [wrongPlaybackHash.decision.accepted, wrongPlaybackHash.decision.reason],
+  [false, "playback_schedule_mismatch"],
+  "speaker acknowledgment hash must match scheduled audio",
+);
+const regressedPlayback = commitDecision(
+  state,
+  command(
+    "playback.progress",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      deviceEpoch: 1,
+      highestContiguousSample: 399,
+      ackSequence: 2,
+      chunkSequence: 0,
+      contentHash: "c".repeat(64),
+      confidence: "device_ack",
+    },
+    { actor: "speaker", observedGenerationId: 0 },
+  ),
+  eventLog,
+);
+eq(
+  [regressedPlayback.decision.accepted, regressedPlayback.decision.reason],
+  [false, "playback_progress_regressed"],
+  "speaker acknowledgment sample progress cannot regress",
 );
 
 state = mustCommit(
@@ -478,6 +573,59 @@ eq(
   state.providerRequests["tts-request-1"].status,
   "canceled",
   "generation cancellation terminalizes live TTS requests",
+);
+state = mustCommit(
+  state,
+  command(
+    "playback.stopped",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      deviceEpoch: 1,
+      highestContiguousSample: 400,
+      ackSequence: 2,
+      chunkSequence: 0,
+      contentHash: "c".repeat(64),
+      confidence: "unknown",
+      reason: "confirmed_interruption",
+    },
+    { actor: "speaker" },
+  ),
+  eventLog,
+).state;
+eq(
+  state.heardByUtterance["utterance-1"].confidence,
+  "device_ack",
+  "unknown final position cannot erase the last confirmed progress confidence",
+);
+result = mustCommit(
+  state,
+  command(
+    "playback.reconcile",
+    {
+      utteranceId: "utterance-1",
+      generationId: 0,
+      highestContiguousSample: 400,
+      confirmedThroughSample: 400,
+      heardTextEnd: 0,
+      unheardRef: "unheard-ref-1",
+      confidence: "device_ack",
+      reason: "confirmed_interruption",
+    },
+    { actor: "session" },
+  ),
+  eventLog,
+);
+state = result.state;
+eq(
+  result.decision.events.map((item) => item.kind),
+  ["conversation.assistant_unheard_recorded"],
+  "history repair commits no text beyond a fully heard alignment segment",
+);
+eq(
+  state.assistantHistory["utterance-1"].status,
+  "unheard",
+  "projection records interrupted generated text as unheard",
 );
 
 const stale = decideSessionCommand(

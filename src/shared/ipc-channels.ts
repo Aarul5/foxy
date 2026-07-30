@@ -60,6 +60,7 @@ export const IPC = {
   VOICE_V3_DEVICE_GET: "voice:v3-device-get", // renderer → main (rehydrate after window recreation)
   VOICE_V3_DEVICE_ACK: "voice:v3-device-ack", // renderer → main (content-free actual device state)
   VOICE_V3_ACOUSTIC_EVIDENCE: "voice:v3-acoustic-evidence", // renderer → main (content-free VAD features)
+  VOICE_V3_PLAYBACK_ACK: "voice:v3-playback-ack", // renderer → main (content-free output sample progress)
   VOICE_V3_PRIVACY_SET: "voice:v3-privacy-set", // renderer → main (explicit privacy control)
   VOICE_V3_KILL: "voice:v3-kill", // renderer → main (fail-closed session kill)
   AUTOSTART_GET: "autostart:get", // renderer → main (OS login-item truth)

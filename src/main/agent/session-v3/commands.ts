@@ -34,6 +34,18 @@ export interface ProviderRoutePin {
   policyHash: string;
 }
 
+export type PlaybackAckConfidence =
+  | "device_ack"
+  | "scheduler_estimate"
+  | "unknown";
+
+export interface TtsAlignmentSegment {
+  textStart: number;
+  textEnd: number;
+  sampleStart: number;
+  sampleEnd: number;
+}
+
 interface CommandBase<TKind extends string, TPayload> {
   schemaVersion: typeof SESSION_COMMAND_SCHEMA_VERSION;
   commandId: string;
@@ -154,9 +166,32 @@ export type SessionCommand =
         generationId: number;
         textRef: string;
         textHash: string;
+        textLength: number;
         totalSamples?: number;
         requestId: string;
         route: ProviderRoutePin;
+      }
+    >
+  | CommandBase<
+      "utterance.align",
+      {
+        utteranceId: string;
+        generationId: number;
+        alignmentId: string;
+        precision: "exact" | "coarse" | "unknown";
+        segments: TtsAlignmentSegment[];
+      }
+    >
+  | CommandBase<
+      "audio.schedule",
+      {
+        utteranceId: string;
+        generationId: number;
+        chunkSequence: number;
+        sourceSampleRate: number;
+        sourceSampleStart: number;
+        sourceSampleCount: number;
+        contentHash: string;
       }
     >
   | CommandBase<
@@ -193,6 +228,10 @@ export type SessionCommand =
         generationId: number;
         deviceEpoch: number;
         sourceSample: number;
+        ackSequence: number;
+        chunkSequence: number;
+        contentHash: string;
+        confidence: PlaybackAckConfidence;
       }
     >
   | CommandBase<
@@ -202,6 +241,10 @@ export type SessionCommand =
         generationId: number;
         deviceEpoch: number;
         highestContiguousSample: number;
+        ackSequence: number;
+        chunkSequence: number;
+        contentHash: string;
+        confidence: PlaybackAckConfidence;
       }
     >
   | CommandBase<
@@ -211,6 +254,24 @@ export type SessionCommand =
         generationId: number;
         deviceEpoch: number;
         highestContiguousSample: number;
+        ackSequence: number;
+        chunkSequence: number;
+        contentHash: string;
+        confidence: PlaybackAckConfidence;
+        reason: string;
+      }
+    >
+  | CommandBase<
+      "playback.reconcile",
+      {
+        utteranceId: string;
+        generationId: number;
+        highestContiguousSample: number;
+        confirmedThroughSample: number;
+        heardTextEnd: number;
+        prefixRef?: string;
+        unheardRef?: string;
+        confidence: PlaybackAckConfidence;
         reason: string;
       }
     >
@@ -245,11 +306,14 @@ const COMMAND_KINDS = new Set<SessionCommand["kind"]>([
   "generation.start",
   "generation.cancel",
   "utterance.plan",
+  "utterance.align",
+  "audio.schedule",
   "provider.output",
   "provider.fail",
   "playback.started",
   "playback.progress",
   "playback.stopped",
+  "playback.reconcile",
   "generation.complete",
   "turn.complete",
   "generation.canceled",
@@ -448,6 +512,10 @@ function validateCommandPayload(command: SessionCommand): void {
       assertId(command.payload.utteranceId, "utteranceId");
       assertNonNegativeInteger(command.payload.generationId, "generationId");
       assertId(command.payload.textRef, "textRef");
+      assertNonNegativeInteger(command.payload.textLength, "textLength");
+      if (command.payload.textLength === 0) {
+        throw new Error("Invalid V3 utterance text length");
+      }
       if (!/^[a-f0-9]{64}$/.test(command.payload.textHash)) {
         throw new Error("Invalid V3 session command textHash");
       }
@@ -456,6 +524,54 @@ function validateCommandPayload(command: SessionCommand): void {
       }
       assertId(command.payload.requestId, "requestId");
       assertProviderRoute(command.payload.route, "tts");
+      break;
+    case "utterance.align":
+      assertId(command.payload.utteranceId, "utteranceId");
+      assertNonNegativeInteger(command.payload.generationId, "generationId");
+      assertId(command.payload.alignmentId, "alignmentId");
+      if (
+        command.payload.precision !== "exact" &&
+        command.payload.precision !== "coarse" &&
+        command.payload.precision !== "unknown"
+      ) {
+        throw new Error("Invalid V3 TTS alignment precision");
+      }
+      assertAlignmentSegments(command.payload.segments);
+      if (
+        command.payload.precision === "unknown" &&
+        command.payload.segments.length
+      ) {
+        throw new Error("Unknown V3 TTS alignment cannot include segments");
+      }
+      break;
+    case "audio.schedule":
+      assertId(command.payload.utteranceId, "utteranceId");
+      assertNonNegativeInteger(command.payload.generationId, "generationId");
+      assertNonNegativeInteger(command.payload.chunkSequence, "chunkSequence");
+      assertNonNegativeInteger(
+        command.payload.sourceSampleRate,
+        "sourceSampleRate",
+      );
+      if (
+        command.payload.sourceSampleRate < 8_000 ||
+        command.payload.sourceSampleRate > 96_000
+      ) {
+        throw new Error("Invalid V3 scheduled audio sample rate");
+      }
+      assertNonNegativeInteger(
+        command.payload.sourceSampleStart,
+        "sourceSampleStart",
+      );
+      assertNonNegativeInteger(
+        command.payload.sourceSampleCount,
+        "sourceSampleCount",
+      );
+      if (command.payload.sourceSampleCount === 0) {
+        throw new Error("Invalid V3 scheduled audio sample count");
+      }
+      if (!/^[a-f0-9]{64}$/.test(command.payload.contentHash)) {
+        throw new Error("Invalid V3 scheduled audio content hash");
+      }
       break;
     case "provider.output":
       assertId(command.payload.requestId, "requestId");
@@ -508,12 +624,30 @@ function validateCommandPayload(command: SessionCommand): void {
       assertNonNegativeInteger(command.payload.generationId, "generationId");
       assertNonNegativeInteger(command.payload.deviceEpoch, "deviceEpoch");
       assertNonNegativeInteger(command.payload.sourceSample, "sourceSample");
+      assertPlaybackAckIdentity(command.payload);
       break;
     case "playback.progress":
       assertPlaybackProgressPayload(command.payload);
       break;
     case "playback.stopped":
       assertPlaybackProgressPayload(command.payload);
+      assertReason(command.payload.reason);
+      break;
+    case "playback.reconcile":
+      assertId(command.payload.utteranceId, "utteranceId");
+      assertNonNegativeInteger(command.payload.generationId, "generationId");
+      assertNonNegativeInteger(
+        command.payload.highestContiguousSample,
+        "highestContiguousSample",
+      );
+      assertNonNegativeInteger(
+        command.payload.confirmedThroughSample,
+        "confirmedThroughSample",
+      );
+      assertNonNegativeInteger(command.payload.heardTextEnd, "heardTextEnd");
+      assertOptionalId(command.payload.prefixRef, "prefixRef");
+      assertOptionalId(command.payload.unheardRef, "unheardRef");
+      assertPlaybackConfidence(command.payload.confidence);
       assertReason(command.payload.reason);
       break;
     case "generation.complete":
@@ -536,6 +670,10 @@ function assertPlaybackProgressPayload(payload: {
   generationId: number;
   deviceEpoch: number;
   highestContiguousSample: number;
+  ackSequence: number;
+  chunkSequence: number;
+  contentHash: string;
+  confidence: PlaybackAckConfidence;
 }): void {
   assertId(payload.utteranceId, "utteranceId");
   assertNonNegativeInteger(payload.generationId, "generationId");
@@ -544,6 +682,31 @@ function assertPlaybackProgressPayload(payload: {
     payload.highestContiguousSample,
     "highestContiguousSample",
   );
+  assertPlaybackAckIdentity(payload);
+}
+
+function assertPlaybackAckIdentity(payload: {
+  ackSequence: number;
+  chunkSequence: number;
+  contentHash: string;
+  confidence: PlaybackAckConfidence;
+}): void {
+  assertNonNegativeInteger(payload.ackSequence, "ackSequence");
+  assertNonNegativeInteger(payload.chunkSequence, "chunkSequence");
+  if (!/^[a-f0-9]{64}$/.test(payload.contentHash)) {
+    throw new Error("Invalid V3 playback content hash");
+  }
+  assertPlaybackConfidence(payload.confidence);
+}
+
+function assertPlaybackConfidence(value: unknown): void {
+  if (
+    value !== "device_ack" &&
+    value !== "scheduler_estimate" &&
+    value !== "unknown"
+  ) {
+    throw new Error("Invalid V3 playback acknowledgment confidence");
+  }
 }
 
 function assertPrivacyMode(value: unknown): asserts value is PrivacyMode {
@@ -597,5 +760,32 @@ function assertProviderRoute(
   }
   if (!/^[a-f0-9]{64}$/.test(route.policyHash)) {
     throw new Error("Invalid V3 provider route policy hash");
+  }
+}
+
+function assertAlignmentSegments(value: unknown): void {
+  if (!Array.isArray(value) || value.length > 512) {
+    throw new Error("Invalid V3 TTS alignment segments");
+  }
+  let priorTextEnd = 0;
+  let priorSampleEnd = 0;
+  for (const segment of value) {
+    if (!segment || typeof segment !== "object" || Array.isArray(segment)) {
+      throw new Error("Invalid V3 TTS alignment segment");
+    }
+    assertNonNegativeInteger(segment.textStart, "alignment.textStart");
+    assertNonNegativeInteger(segment.textEnd, "alignment.textEnd");
+    assertNonNegativeInteger(segment.sampleStart, "alignment.sampleStart");
+    assertNonNegativeInteger(segment.sampleEnd, "alignment.sampleEnd");
+    if (
+      segment.textStart < priorTextEnd ||
+      segment.sampleStart < priorSampleEnd ||
+      segment.textEnd <= segment.textStart ||
+      segment.sampleEnd <= segment.sampleStart
+    ) {
+      throw new Error("Invalid V3 TTS alignment ordering");
+    }
+    priorTextEnd = segment.textEnd;
+    priorSampleEnd = segment.sampleEnd;
   }
 }

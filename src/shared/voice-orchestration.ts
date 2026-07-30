@@ -3,6 +3,7 @@ export interface VoiceFeatureFlags {
   v3ContinuousMedia: boolean;
   v3SemanticTurn: boolean;
   v3ProviderEffects: boolean;
+  v3HeardState: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -24,6 +25,7 @@ export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3ContinuousMedia: false,
   v3SemanticTurn: false,
   v3ProviderEffects: false,
+  v3HeardState: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,
@@ -106,6 +108,43 @@ export interface VoiceV3AcousticEvidence {
   echoRisk: "low" | "uncertain" | "high";
   assistantSpeaking: boolean;
   occurredAtMs: number;
+}
+
+export type VoiceV3PlaybackAckConfidence =
+  | "device_ack"
+  | "scheduler_estimate"
+  | "unknown";
+
+export interface VoiceV3ScheduledAudioIdentity {
+  sessionId: string;
+  turnId: string;
+  generationId: number;
+  utteranceId: string;
+  chunkSequence: number;
+  sourceSampleRate: number;
+  sourceSampleStart: number;
+  sourceSampleCount: number;
+  contentHash: string;
+  deviceEpoch: number;
+}
+
+/** Content-free renderer report of samples that reached the output graph. */
+export interface VoiceV3PlaybackAcknowledgement {
+  schemaVersion: 3;
+  acknowledgementId: string;
+  acknowledgementSequence: number;
+  type: "started" | "progress" | "stopped";
+  sessionId: string;
+  turnId: string;
+  generationId: number;
+  utteranceId: string;
+  chunkSequence: number;
+  deviceEpoch: number;
+  contentHash: string;
+  highestContiguousSample: number;
+  confidence: VoiceV3PlaybackAckConfidence;
+  occurredAtMs: number;
+  reason?: string;
 }
 
 /** Temporary cross-process identity carried while the event bus is phased in. */

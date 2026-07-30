@@ -39,6 +39,8 @@ export const SESSION_EVENT_KINDS = [
   "interruption.confirmed",
   "interruption.false_positive",
   "utterance.planned",
+  "utterance.aligned",
+  "audio.chunk_scheduled",
   "playback.started",
   "playback.progress",
   "playback.stopped",

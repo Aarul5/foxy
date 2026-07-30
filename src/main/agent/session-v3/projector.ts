@@ -588,6 +588,10 @@ export function projectSessionEvent(
             generationId,
             textRef: readId(event.payload.textRef, "textRef"),
             textHash: readHash(event.payload.textHash, "textHash"),
+            textLength: readPositiveInteger(
+              event.payload.textLength,
+              "textLength",
+            ),
             totalSamples:
               event.payload.totalSamples === undefined
                 ? null
@@ -600,9 +604,125 @@ export function projectSessionEvent(
       };
       break;
     }
+    case "utterance.aligned": {
+      const utteranceId = requireEventUtterance(event);
+      const planned = state.plannedUtterances[utteranceId];
+      assertState(!!planned, "alignment requires planned utterance", event);
+      assertState(
+        !state.utteranceAlignments[utteranceId],
+        "utterance alignment is immutable",
+        event,
+      );
+      const precision = readAlignmentPrecision(event.payload.precision);
+      const segments = readAlignmentSegments(event.payload.segments);
+      assertState(
+        precision !== "unknown" || segments.length === 0,
+        "unknown alignment cannot include segments",
+        event,
+      );
+      assertState(
+        segments.every(
+          (segment) =>
+            segment.textEnd <= planned.textLength &&
+            (planned.totalSamples === null ||
+              segment.sampleEnd <= planned.totalSamples),
+        ),
+        "alignment exceeds planned utterance bounds",
+        event,
+      );
+      next = {
+        ...next,
+        utteranceAlignments: {
+          ...state.utteranceAlignments,
+          [utteranceId]: {
+            alignmentId: readId(
+              event.payload.alignmentId,
+              "alignmentId",
+            ),
+            precision,
+            segments,
+          },
+        },
+      };
+      break;
+    }
+    case "audio.chunk_scheduled": {
+      const utteranceId = requireEventUtterance(event);
+      const planned = state.plannedUtterances[utteranceId];
+      assertState(!!planned, "scheduled audio requires utterance", event);
+      const previous = state.scheduledAudio[utteranceId];
+      const chunkSequence = readNonNegativeInteger(
+        event.payload.chunkSequence,
+        "chunkSequence",
+      );
+      const sourceSampleRate = readPositiveInteger(
+        event.payload.sourceSampleRate,
+        "sourceSampleRate",
+      );
+      const sourceSampleStart = readNonNegativeInteger(
+        event.payload.sourceSampleStart,
+        "sourceSampleStart",
+      );
+      const sourceSampleCount = readPositiveInteger(
+        event.payload.sourceSampleCount,
+        "sourceSampleCount",
+      );
+      assertState(
+        chunkSequence === (previous?.chunks.length ?? 0),
+        "scheduled audio sequence must be contiguous",
+        event,
+      );
+      assertState(
+        sourceSampleStart === (previous?.contiguousEndSample ?? 0),
+        "scheduled audio samples must be contiguous",
+        event,
+      );
+      assertState(
+        !previous || previous.sourceSampleRate === sourceSampleRate,
+        "scheduled audio sample rate cannot change",
+        event,
+      );
+      const contiguousEndSample = sourceSampleStart + sourceSampleCount;
+      assertState(
+        Number.isSafeInteger(contiguousEndSample) &&
+          (planned.totalSamples === null ||
+            contiguousEndSample <= planned.totalSamples),
+        "scheduled audio exceeds planned utterance",
+        event,
+      );
+      next = {
+        ...next,
+        scheduledAudio: {
+          ...state.scheduledAudio,
+          [utteranceId]: {
+            sourceSampleRate,
+            contiguousEndSample,
+            chunks: [
+              ...(previous?.chunks ?? []),
+              {
+                chunkSequence,
+                sourceSampleRate,
+                sourceSampleStart,
+                sourceSampleCount,
+                contentHash: readHash(
+                  event.payload.contentHash,
+                  "contentHash",
+                ),
+              },
+            ],
+          },
+        },
+      };
+      break;
+    }
     case "playback.started": {
       const utteranceId = requireEventUtterance(event);
       const generationId = requireEventGeneration(event);
+      assertState(
+        state.playback.status !== "playing",
+        "playback start cannot replace active playback",
+        event,
+      );
       assertState(
         generationId === state.generation.currentId &&
           state.generation.status === "active",
@@ -612,6 +732,12 @@ export function projectSessionEvent(
       assertState(
         !!state.plannedUtterances[utteranceId],
         "playback requires planned utterance",
+        event,
+      );
+      const ackChunk = requireScheduledAckChunk(state, event);
+      assertState(
+        readNonNegativeInteger(event.payload.ackSequence, "ackSequence") === 0,
+        "playback start must use acknowledgment sequence zero",
         event,
       );
       next = {
@@ -629,6 +755,11 @@ export function projectSessionEvent(
             "sourceSample",
           ),
           highestAcknowledgedSample: 0,
+          highestDeviceAcknowledgedSample: 0,
+          lastAckSequence: 0,
+          confidence: readPlaybackConfidence(event.payload.confidence),
+          chunkSequence: ackChunk.chunkSequence,
+          contentHash: ackChunk.contentHash,
         },
         floor: "assistant",
       };
@@ -636,6 +767,16 @@ export function projectSessionEvent(
     }
     case "playback.progress": {
       assertPlaybackIdentity(state, event);
+      const ackChunk = requireScheduledAckChunk(state, event);
+      const ackSequence = readNonNegativeInteger(
+        event.payload.ackSequence,
+        "ackSequence",
+      );
+      assertState(
+        ackSequence === state.playback.lastAckSequence + 1,
+        "playback acknowledgment sequence must be contiguous",
+        event,
+      );
       const highest = readNonNegativeInteger(
         event.payload.highestContiguousSample,
         "highestContiguousSample",
@@ -646,11 +787,28 @@ export function projectSessionEvent(
         event,
       );
       assertWithinPlannedLength(state, event, highest);
+      const confidence = readPlaybackConfidence(event.payload.confidence);
       next = {
         ...next,
         playback: {
           ...state.playback,
           highestAcknowledgedSample: highest,
+          highestDeviceAcknowledgedSample:
+            confidence === "device_ack"
+              ? Math.max(
+                  state.playback.highestDeviceAcknowledgedSample,
+                  highest,
+                )
+              : state.playback.highestDeviceAcknowledgedSample,
+          lastAckSequence: ackSequence,
+          confidence: playbackConfidenceAtSample(
+            state.playback.highestAcknowledgedSample,
+            state.playback.confidence,
+            highest,
+            confidence,
+          ),
+          chunkSequence: ackChunk.chunkSequence,
+          contentHash: ackChunk.contentHash,
         },
       };
       break;
@@ -666,6 +824,16 @@ export function projectSessionEvent(
         event.payload.highestContiguousSample,
         "highestContiguousSample",
       );
+      const scheduled = state.scheduledAudio[utteranceId];
+      assertState(
+        !!scheduled && highest <= scheduled.contiguousEndSample,
+        "heard range exceeds scheduled audio",
+        event,
+      );
+      const ackSequence = readNonNegativeInteger(
+        event.payload.ackSequence,
+        "ackSequence",
+      );
       const previous = state.heardByUtterance[utteranceId];
       if (previous) {
         assertState(
@@ -679,8 +847,14 @@ export function projectSessionEvent(
           "heard range must not regress",
           event,
         );
+        assertState(
+          ackSequence === previous.lastAckSequence + 1,
+          "heard range acknowledgment sequence must be contiguous",
+          event,
+        );
       }
       assertWithinPlannedLength(state, event, highest);
+      const confidence = readPlaybackConfidence(event.payload.confidence);
       next = {
         ...next,
         heardByUtterance: {
@@ -689,7 +863,26 @@ export function projectSessionEvent(
             generationId,
             deviceEpoch,
             highestContiguousSample: highest,
+            highestDeviceAcknowledgedSample:
+              confidence === "device_ack"
+                ? Math.max(
+                    previous?.highestDeviceAcknowledgedSample ?? 0,
+                    highest,
+                  )
+                : previous?.highestDeviceAcknowledgedSample ?? 0,
+            acknowledgedAtMs: event.occurredAt,
+            confidence: playbackConfidenceAtSample(
+              previous?.highestContiguousSample ?? 0,
+              previous?.confidence ?? "unknown",
+              highest,
+              confidence,
+            ),
+            lastAckSequence: readNonNegativeInteger(
+              ackSequence,
+              "ackSequence",
+            ),
             stopped: previous?.stopped ?? false,
+            stopReason: previous?.stopReason ?? null,
           },
         },
       };
@@ -697,6 +890,16 @@ export function projectSessionEvent(
     }
     case "playback.stopped": {
       assertPlaybackIdentity(state, event);
+      const ackChunk = requireScheduledAckChunk(state, event);
+      const ackSequence = readNonNegativeInteger(
+        event.payload.ackSequence,
+        "ackSequence",
+      );
+      assertState(
+        ackSequence === state.playback.lastAckSequence + 1,
+        "final playback acknowledgment sequence must be contiguous",
+        event,
+      );
       const highest = readNonNegativeInteger(
         event.payload.highestContiguousSample,
         "highestContiguousSample",
@@ -707,12 +910,32 @@ export function projectSessionEvent(
         event,
       );
       assertWithinPlannedLength(state, event, highest);
+      const confidence = readPlaybackConfidence(event.payload.confidence);
+      const previousHeard = event.utteranceId
+        ? state.heardByUtterance[event.utteranceId]
+        : undefined;
       next = {
         ...next,
         playback: {
           ...state.playback,
           status: "stopped",
           highestAcknowledgedSample: highest,
+          highestDeviceAcknowledgedSample:
+            confidence === "device_ack"
+              ? Math.max(
+                  state.playback.highestDeviceAcknowledgedSample,
+                  highest,
+                )
+              : state.playback.highestDeviceAcknowledgedSample,
+          lastAckSequence: ackSequence,
+          confidence: playbackConfidenceAtSample(
+            state.playback.highestAcknowledgedSample,
+            state.playback.confidence,
+            highest,
+            confidence,
+          ),
+          chunkSequence: ackChunk.chunkSequence,
+          contentHash: ackChunk.contentHash,
         },
         heardByUtterance: {
           ...state.heardByUtterance,
@@ -725,7 +948,26 @@ export function projectSessionEvent(
                     "deviceEpoch",
                   ),
                   highestContiguousSample: highest,
+                  highestDeviceAcknowledgedSample:
+                    confidence === "device_ack"
+                      ? Math.max(
+                          previousHeard?.highestDeviceAcknowledgedSample ?? 0,
+                          highest,
+                        )
+                      : previousHeard?.highestDeviceAcknowledgedSample ?? 0,
+                  acknowledgedAtMs: event.occurredAt,
+                  confidence: playbackConfidenceAtSample(
+                    previousHeard?.highestContiguousSample ?? 0,
+                    previousHeard?.confidence ?? "unknown",
+                    highest,
+                    confidence,
+                  ),
+                  lastAckSequence: ackSequence,
                   stopped: true,
+                  stopReason: readBoundedReason(
+                    event.payload.reason,
+                    "stopReason",
+                  ),
                 },
               }
             : {}),
@@ -735,8 +977,91 @@ export function projectSessionEvent(
       break;
     }
     case "conversation.assistant_prefix_committed":
-    case "conversation.assistant_unheard_recorded":
+    case "conversation.assistant_unheard_recorded": {
+      const utteranceId = requireEventUtterance(event);
+      const planned = state.plannedUtterances[utteranceId];
+      assertState(!!planned, "history repair requires utterance", event);
+      const alignment = state.utteranceAlignments[utteranceId];
+      const heard = state.heardByUtterance[utteranceId];
+      assertState(
+        !!alignment && !!heard && heard.stopped,
+        "history repair requires stopped heard state and alignment",
+        event,
+      );
+      const heardTextEnd = readNonNegativeInteger(
+        event.payload.heardTextEnd,
+        "heardTextEnd",
+      );
+      assertState(
+        heardTextEnd <= planned.textLength,
+        "heard text exceeds utterance",
+        event,
+      );
+      const highestContiguousSample = readNonNegativeInteger(
+        event.payload.highestContiguousSample,
+        "highestContiguousSample",
+      );
+      const confirmedThroughSample = readNonNegativeInteger(
+        event.payload.confirmedThroughSample,
+        "confirmedThroughSample",
+      );
+      const confidence = readPlaybackConfidence(event.payload.confidence);
+      assertState(
+        highestContiguousSample === heard.highestContiguousSample &&
+          confirmedThroughSample ===
+            heard.highestDeviceAcknowledgedSample &&
+          confidence === heard.confidence &&
+          heardTextEnd ===
+            projectedHeardTextEnd(planned, alignment, heard),
+        "history repair does not match authoritative heard state",
+        event,
+      );
+      assertState(
+        (heardTextEnd > 0) ===
+          (event.payload.prefixRef !== undefined) &&
+          (heardTextEnd < planned.textLength) ===
+            (event.payload.unheardRef !== undefined),
+        "history repair references do not match heard boundary",
+        event,
+      );
+      next = {
+        ...next,
+        assistantHistory: {
+          ...state.assistantHistory,
+          [utteranceId]: {
+            turnId: planned.turnId,
+            generationId: planned.generationId,
+            utteranceId,
+            sourceTextRef: planned.textRef,
+            sourceTextHash: planned.textHash,
+            textLength: planned.textLength,
+            heardTextEnd,
+            heardPrefixRef:
+              event.payload.prefixRef === undefined
+                ? null
+                : readId(event.payload.prefixRef, "prefixRef"),
+            unheardRef:
+              event.payload.unheardRef === undefined
+                ? null
+                : readId(event.payload.unheardRef, "unheardRef"),
+            highestContiguousSample,
+            confirmedThroughSample,
+            confidence,
+            status:
+              heardTextEnd === planned.textLength
+                ? "heard"
+                : heardTextEnd === 0
+                  ? "unheard"
+                  : "interrupted",
+            reason: readBoundedReason(
+              event.payload.reason,
+              "historyReason",
+            ),
+          },
+        },
+      };
       break;
+    }
     case "invariant.violated":
       next = {
         ...next,
@@ -831,7 +1156,32 @@ function clearedPlayback(status: "idle" | "stopped") {
     deviceEpoch: null,
     startedAtSample: null,
     highestAcknowledgedSample: 0,
+    highestDeviceAcknowledgedSample: 0,
+    lastAckSequence: -1,
+    confidence: "unknown",
+    chunkSequence: null,
+    contentHash: null,
   } as const;
+}
+
+function requireScheduledAckChunk(
+  state: SessionProjection,
+  event: StoredSessionEvent,
+) {
+  const utteranceId = requireEventUtterance(event);
+  const schedule = state.scheduledAudio[utteranceId];
+  const chunkSequence = readNonNegativeInteger(
+    event.payload.chunkSequence,
+    "chunkSequence",
+  );
+  const chunk = schedule?.chunks[chunkSequence];
+  assertState(!!chunk, "playback acknowledgment requires scheduled chunk", event);
+  assertState(
+    readHash(event.payload.contentHash, "contentHash") === chunk.contentHash,
+    "playback acknowledgment content hash mismatch",
+    event,
+  );
+  return chunk;
 }
 
 function requireEventTurn(event: StoredSessionEvent): string {
@@ -892,6 +1242,14 @@ function readNonNegativeInteger(value: unknown, field: string): number {
     throw new SessionProjectionError(`Invalid ${field}`);
   }
   return value as number;
+}
+
+function readPositiveInteger(value: unknown, field: string): number {
+  const parsed = readNonNegativeInteger(value, field);
+  if (parsed === 0) {
+    throw new SessionProjectionError(`Invalid ${field}`);
+  }
+  return parsed;
 }
 
 function readProbability(value: unknown, field: string): number {
@@ -984,6 +1342,127 @@ function providerOutputMatches(
 function readProviderLocality(value: unknown): "local" | "cloud" {
   if (value !== "local" && value !== "cloud") {
     throw new SessionProjectionError("Invalid provider locality");
+  }
+  return value;
+}
+
+function readPlaybackConfidence(
+  value: unknown,
+): "device_ack" | "scheduler_estimate" | "unknown" {
+  if (
+    value !== "device_ack" &&
+    value !== "scheduler_estimate" &&
+    value !== "unknown"
+  ) {
+    throw new SessionProjectionError(
+      "Invalid playback acknowledgment confidence",
+    );
+  }
+  return value;
+}
+
+function playbackConfidenceAtSample(
+  priorSample: number,
+  priorConfidence: "device_ack" | "scheduler_estimate" | "unknown",
+  nextSample: number,
+  nextConfidence: "device_ack" | "scheduler_estimate" | "unknown",
+): "device_ack" | "scheduler_estimate" | "unknown" {
+  if (nextSample > priorSample) return nextConfidence;
+  const rank = {
+    unknown: 0,
+    scheduler_estimate: 1,
+    device_ack: 2,
+  } as const;
+  return rank[nextConfidence] > rank[priorConfidence]
+    ? nextConfidence
+    : priorConfidence;
+}
+
+function readAlignmentPrecision(
+  value: unknown,
+): "exact" | "coarse" | "unknown" {
+  if (value !== "exact" && value !== "coarse" && value !== "unknown") {
+    throw new SessionProjectionError("Invalid TTS alignment precision");
+  }
+  return value;
+}
+
+function readAlignmentSegments(
+  value: unknown,
+): Array<{
+  textStart: number;
+  textEnd: number;
+  sampleStart: number;
+  sampleEnd: number;
+}> {
+  if (!Array.isArray(value) || value.length > 512) {
+    throw new SessionProjectionError("Invalid TTS alignment segments");
+  }
+  let priorTextEnd = 0;
+  let priorSampleEnd = 0;
+  return value.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new SessionProjectionError("Invalid TTS alignment segment");
+    }
+    const segment = raw as Record<string, unknown>;
+    const parsed = {
+      textStart: readNonNegativeInteger(segment.textStart, "textStart"),
+      textEnd: readPositiveInteger(segment.textEnd, "textEnd"),
+      sampleStart: readNonNegativeInteger(
+        segment.sampleStart,
+        "sampleStart",
+      ),
+      sampleEnd: readPositiveInteger(segment.sampleEnd, "sampleEnd"),
+    };
+    if (
+      parsed.textStart < priorTextEnd ||
+      parsed.sampleStart < priorSampleEnd ||
+      parsed.textEnd <= parsed.textStart ||
+      parsed.sampleEnd <= parsed.sampleStart
+    ) {
+      throw new SessionProjectionError("Invalid TTS alignment ordering");
+    }
+    priorTextEnd = parsed.textEnd;
+    priorSampleEnd = parsed.sampleEnd;
+    return parsed;
+  });
+}
+
+function projectedHeardTextEnd(
+  planned: SessionProjection["plannedUtterances"][string],
+  alignment: SessionProjection["utteranceAlignments"][string],
+  heard: SessionProjection["heardByUtterance"][string],
+): number {
+  const confirmed = Math.min(
+    heard.highestDeviceAcknowledgedSample,
+    planned.totalSamples ?? heard.highestDeviceAcknowledgedSample,
+  );
+  if (
+    alignment.precision === "unknown" ||
+    alignment.segments.length === 0
+  ) {
+    return heard.stopped &&
+      heard.confidence === "device_ack" &&
+      planned.totalSamples !== null &&
+      confirmed === planned.totalSamples
+      ? planned.textLength
+      : 0;
+  }
+  let textEnd = 0;
+  for (const segment of alignment.segments) {
+    if (segment.sampleEnd > confirmed) break;
+    textEnd = segment.textEnd;
+  }
+  return Math.min(textEnd, planned.textLength);
+}
+
+function readBoundedReason(value: unknown, field: string): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.length > 256
+  ) {
+    throw new SessionProjectionError(`Invalid ${field}`);
   }
   return value;
 }

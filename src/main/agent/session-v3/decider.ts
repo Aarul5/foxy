@@ -6,6 +6,7 @@ import {
 } from "./commands";
 import type { SessionEventProposal } from "./events";
 import type { SessionProjection } from "./state";
+import { calculateHeardTextEnd } from "./heard-state";
 
 export type SessionEffectProposal =
   | { kind: "device.start_capture" }
@@ -713,6 +714,7 @@ export function decideSessionCommand(
             payload: {
               textRef: command.payload.textRef,
               textHash: command.payload.textHash,
+              textLength: command.payload.textLength,
               ...(command.payload.totalSamples !== undefined
                 ? { totalSamples: command.payload.totalSamples }
                 : {}),
@@ -746,6 +748,93 @@ export function decideSessionCommand(
           },
         ],
       );
+
+    case "utterance.align": {
+      const planned = state.plannedUtterances[command.payload.utteranceId];
+      if (
+        !planned ||
+        planned.generationId !== command.payload.generationId ||
+        command.payload.generationId !== state.generation.currentId
+      ) {
+        return reject("utterance_not_planned");
+      }
+      if (state.utteranceAlignments[command.payload.utteranceId]) {
+        return reject("utterance_alignment_exists");
+      }
+      if (
+        command.payload.segments.some(
+          (segment) =>
+            segment.textEnd > planned.textLength ||
+            (planned.totalSamples !== null &&
+              segment.sampleEnd > planned.totalSamples),
+        )
+      ) {
+        return reject("utterance_alignment_out_of_bounds");
+      }
+      return accept(
+        [
+          event({
+            kind: "utterance.aligned",
+            actor: command.actor,
+            privacyClass: "metadata",
+            turnId: planned.turnId,
+            generationId: planned.generationId,
+            utteranceId: command.payload.utteranceId,
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+    }
+
+    case "audio.schedule": {
+      const planned = state.plannedUtterances[command.payload.utteranceId];
+      const previous = state.scheduledAudio[command.payload.utteranceId];
+      if (
+        command.actor !== "tts" ||
+        !planned ||
+        !state.utteranceAlignments[command.payload.utteranceId] ||
+        planned.generationId !== command.payload.generationId ||
+        command.payload.generationId !== state.generation.currentId ||
+        state.generation.status !== "active"
+      ) {
+        return reject("scheduled_audio_not_authorized");
+      }
+      if (
+        command.payload.chunkSequence !==
+          (previous?.chunks.length ?? 0) ||
+        command.payload.sourceSampleStart !==
+          (previous?.contiguousEndSample ?? 0) ||
+        (previous &&
+          previous.sourceSampleRate !==
+            command.payload.sourceSampleRate)
+      ) {
+        return reject("scheduled_audio_not_contiguous");
+      }
+      const end =
+        command.payload.sourceSampleStart +
+        command.payload.sourceSampleCount;
+      if (
+        !Number.isSafeInteger(end) ||
+        (planned.totalSamples !== null && end > planned.totalSamples)
+      ) {
+        return reject("scheduled_audio_out_of_bounds");
+      }
+      return accept(
+        [
+          event({
+            kind: "audio.chunk_scheduled",
+            actor: "tts",
+            privacyClass: "metadata",
+            turnId: planned.turnId,
+            generationId: planned.generationId,
+            utteranceId: command.payload.utteranceId,
+            payload: command.payload,
+          }),
+        ],
+        [],
+      );
+    }
 
     case "provider.output": {
       const request = state.providerRequests[command.payload.requestId];
@@ -834,6 +923,8 @@ export function decideSessionCommand(
 
     case "playback.started":
       if (
+        command.actor !== "speaker" ||
+        state.playback.status === "playing" ||
         command.payload.generationId !== state.generation.currentId ||
         state.generation.status !== "active"
       ) {
@@ -841,6 +932,18 @@ export function decideSessionCommand(
       }
       if (!state.plannedUtterances[command.payload.utteranceId]) {
         return reject("utterance_not_planned");
+      }
+      if (
+        command.payload.ackSequence !== 0 ||
+        !scheduledPlaybackIdentityMatches(
+          state,
+          command.payload.utteranceId,
+          command.payload.chunkSequence,
+          command.payload.contentHash,
+          command.payload.sourceSample,
+        )
+      ) {
+        return reject("playback_schedule_mismatch");
       }
       return accept(
         [
@@ -854,6 +957,10 @@ export function decideSessionCommand(
             payload: {
               deviceEpoch: command.payload.deviceEpoch,
               sourceSample: command.payload.sourceSample,
+              ackSequence: command.payload.ackSequence,
+              chunkSequence: command.payload.chunkSequence,
+              contentHash: command.payload.contentHash,
+              confidence: command.payload.confidence,
             },
           }),
         ],
@@ -863,12 +970,26 @@ export function decideSessionCommand(
     case "playback.progress":
     case "playback.stopped": {
       if (
+        command.actor !== "speaker" ||
         state.playback.status !== "playing" ||
         command.payload.utteranceId !== state.playback.utteranceId ||
         command.payload.generationId !== state.playback.generationId ||
         command.payload.deviceEpoch !== state.playback.deviceEpoch
       ) {
         return reject("stale_playback_identity");
+      }
+      if (
+        command.payload.ackSequence !==
+          state.playback.lastAckSequence + 1 ||
+        !scheduledPlaybackIdentityMatches(
+          state,
+          command.payload.utteranceId,
+          command.payload.chunkSequence,
+          command.payload.contentHash,
+          command.payload.highestContiguousSample,
+        )
+      ) {
+        return reject("playback_schedule_mismatch");
       }
       if (
         command.payload.highestContiguousSample <
@@ -890,6 +1011,10 @@ export function decideSessionCommand(
           deviceEpoch: command.payload.deviceEpoch,
           highestContiguousSample:
             command.payload.highestContiguousSample,
+          ackSequence: command.payload.ackSequence,
+          chunkSequence: command.payload.chunkSequence,
+          contentHash: command.payload.contentHash,
+          confidence: command.payload.confidence,
         },
       });
       const heard = event({
@@ -899,6 +1024,8 @@ export function decideSessionCommand(
           deviceEpoch: command.payload.deviceEpoch,
           highestContiguousSample:
             command.payload.highestContiguousSample,
+          ackSequence: command.payload.ackSequence,
+          confidence: command.payload.confidence,
         },
       });
       if (command.kind === "playback.progress") {
@@ -906,13 +1033,95 @@ export function decideSessionCommand(
       }
       return accept(
         [
-          progress,
           heard,
           event({
             ...shared,
             kind: "playback.stopped",
             payload: command.payload,
           }),
+        ],
+        [],
+      );
+    }
+
+    case "playback.reconcile": {
+      const planned = state.plannedUtterances[command.payload.utteranceId];
+      const alignment =
+        state.utteranceAlignments[command.payload.utteranceId];
+      const heard = state.heardByUtterance[command.payload.utteranceId];
+      if (
+        command.actor !== "session" ||
+        !planned ||
+        !alignment ||
+        !heard ||
+        !heard.stopped ||
+        planned.generationId !== command.payload.generationId
+      ) {
+        return reject("heard_state_not_reconcilable");
+      }
+      if (state.assistantHistory[command.payload.utteranceId]) {
+        return reject("heard_state_already_reconciled");
+      }
+      const expectedTextEnd = calculateHeardTextEnd(
+        planned,
+        alignment,
+        heard,
+      );
+      if (
+        command.payload.highestContiguousSample !==
+          heard.highestContiguousSample ||
+        command.payload.confirmedThroughSample !==
+          heard.highestDeviceAcknowledgedSample ||
+        command.payload.heardTextEnd !== expectedTextEnd ||
+        command.payload.confidence !== heard.confidence ||
+        (expectedTextEnd > 0) !== !!command.payload.prefixRef ||
+        (expectedTextEnd < planned.textLength) !==
+          !!command.payload.unheardRef ||
+        (!!command.payload.prefixRef &&
+          command.payload.prefixRef === command.payload.unheardRef)
+      ) {
+        return reject("heard_state_reconciliation_mismatch");
+      }
+      const payload = {
+        heardTextEnd: expectedTextEnd,
+        highestContiguousSample: heard.highestContiguousSample,
+        confirmedThroughSample: heard.highestDeviceAcknowledgedSample,
+        confidence: heard.confidence,
+        reason: command.payload.reason,
+        ...(command.payload.prefixRef
+          ? { prefixRef: command.payload.prefixRef }
+          : {}),
+        ...(command.payload.unheardRef
+          ? { unheardRef: command.payload.unheardRef }
+          : {}),
+      };
+      const shared = {
+        actor: "session" as const,
+        privacyClass: "content_ref" as const,
+        turnId: planned.turnId,
+        generationId: planned.generationId,
+        utteranceId: command.payload.utteranceId,
+      };
+      return accept(
+        [
+          ...(expectedTextEnd > 0
+            ? [
+                event({
+                  ...shared,
+                  kind: "conversation.assistant_prefix_committed",
+                  payload,
+                }),
+              ]
+            : []),
+          ...(expectedTextEnd < planned.textLength
+            ? [
+                event({
+                  ...shared,
+                  kind: "conversation.assistant_unheard_recorded",
+                  payload,
+                }),
+              ]
+            : []),
         ],
         [],
       );
@@ -1016,4 +1225,20 @@ function providerActor(
   kind: ProviderRouteKind,
 ): "asr" | "model" | "tts" {
   return kind;
+}
+
+function scheduledPlaybackIdentityMatches(
+  state: SessionProjection,
+  utteranceId: string,
+  chunkSequence: number,
+  contentHash: string,
+  sourceSample: number,
+): boolean {
+  const chunk = state.scheduledAudio[utteranceId]?.chunks[chunkSequence];
+  if (!chunk || chunk.contentHash !== contentHash) return false;
+  const end = chunk.sourceSampleStart + chunk.sourceSampleCount;
+  return (
+    sourceSample >= chunk.sourceSampleStart &&
+    sourceSample <= end
+  );
 }

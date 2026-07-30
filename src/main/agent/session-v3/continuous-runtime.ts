@@ -1,5 +1,8 @@
 import type Database from "better-sqlite3";
-import type { VoiceV3AcousticEvidence } from "../../../shared/voice-orchestration";
+import type {
+  VoiceV3AcousticEvidence,
+  VoiceV3PlaybackAcknowledgement,
+} from "../../../shared/voice-orchestration";
 import { EffectSupervisor } from "./effect-supervisor";
 import { SqliteSessionEventStore } from "./event-store";
 import type { SessionCommand } from "./commands";
@@ -19,6 +22,11 @@ import type {
   SemanticTranscriptRevision,
   SemanticTurnSignal,
 } from "../voice/turn/semantic-turn-detector";
+import {
+  buildPlaybackReconciliation,
+  deterministicHeardContentReferences,
+  type HeardContentReferenceStore,
+} from "./heard-state";
 
 export interface VoiceV3ContinuousTranscriptObservation {
   revision: SemanticTranscriptRevision;
@@ -47,6 +55,7 @@ export interface VoiceV3ContinuousRuntimeOptions {
   now?: () => number;
   monotonicNow?: () => number;
   createId?: () => string;
+  heardContentReferences?: HeardContentReferenceStore;
   onDiagnostic?: (diagnostic: VoiceV3ContinuousDiagnostic) => void;
 }
 
@@ -171,6 +180,84 @@ export class VoiceV3ContinuousRuntime {
       await this.applySignals(
         this.detector.observeTranscript(observation.revision),
         `transcript-${observation.revision.revisionId}`,
+      );
+    });
+  }
+
+  observePlaybackAcknowledgement(
+    acknowledgement: VoiceV3PlaybackAcknowledgement,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      if (acknowledgement.sessionId !== this.options.sessionId) {
+        throw new Error("continuous playback session mismatch");
+      }
+      const state = this.actor.getSnapshot();
+      const planned =
+        state.plannedUtterances[acknowledgement.utteranceId];
+      if (
+        !planned ||
+        planned.turnId !== acknowledgement.turnId ||
+        planned.generationId !== acknowledgement.generationId
+      ) {
+        throw new Error("continuous playback utterance mismatch");
+      }
+      const common = {
+        utteranceId: acknowledgement.utteranceId,
+        generationId: acknowledgement.generationId,
+        deviceEpoch: acknowledgement.deviceEpoch,
+        ackSequence: acknowledgement.acknowledgementSequence,
+        chunkSequence: acknowledgement.chunkSequence,
+        contentHash: acknowledgement.contentHash,
+        confidence: acknowledgement.confidence,
+      };
+      if (acknowledgement.type === "started") {
+        await this.dispatch(
+          "playback.started",
+          {
+            ...common,
+            sourceSample: acknowledgement.highestContiguousSample,
+          },
+          "speaker",
+          acknowledgement.acknowledgementId,
+        );
+        return;
+      }
+      if (acknowledgement.type === "progress") {
+        await this.dispatch(
+          "playback.progress",
+          {
+            ...common,
+            highestContiguousSample:
+              acknowledgement.highestContiguousSample,
+          },
+          "speaker",
+          acknowledgement.acknowledgementId,
+        );
+        return;
+      }
+      await this.dispatch(
+        "playback.stopped",
+        {
+          ...common,
+          highestContiguousSample:
+            acknowledgement.highestContiguousSample,
+          reason: acknowledgement.reason ?? "unknown",
+        },
+        "speaker",
+        acknowledgement.acknowledgementId,
+      );
+      const repaired = await buildPlaybackReconciliation(
+        this.actor.getSnapshot(),
+        acknowledgement.utteranceId,
+        acknowledgement.reason ?? "unknown",
+        this.options.heardContentReferences ??
+          deterministicHeardContentReferences,
+      );
+      await this.dispatch(
+        "playback.reconcile",
+        repaired,
+        "session",
+        `${acknowledgement.acknowledgementId}:repair`,
       );
     });
   }

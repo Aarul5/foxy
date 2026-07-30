@@ -51,6 +51,7 @@ import type {
   VoiceV3DeviceAck,
   VoiceV3DeviceCommand,
   VoiceV3AcousticEvidence,
+  VoiceV3PlaybackAcknowledgement,
 } from "../shared/voice-orchestration";
 import { sanitizeVoiceBehaviorEvent } from "./agent/voice/observability/voice-behavior-audit";
 
@@ -888,6 +889,9 @@ app.whenReady().then(() => {
     ipcMain.on(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
     type VoiceV3ContinuousRuntimeHandle = {
       observeAcoustic(evidence: VoiceV3AcousticEvidence): Promise<void>;
+      observePlaybackAcknowledgement(
+        acknowledgement: VoiceV3PlaybackAcknowledgement,
+      ): Promise<void>;
       dispose(): Promise<void>;
     };
     let voiceV3ContinuousRuntime: VoiceV3ContinuousRuntimeHandle | null = null;
@@ -905,6 +909,16 @@ app.whenReady().then(() => {
           "semantic turn dependency missing",
         );
         return false;
+      }
+      if (
+        flags.v3HeardState === true &&
+        (flags.v3SemanticTurn !== true ||
+          flags.v3ProviderEffects !== true)
+      ) {
+        voiceRollout.record(
+          "v3-heard-state",
+          "heard-state dependency missing",
+        );
       }
       return (
         !voiceV3ContinuousShuttingDown &&
@@ -1024,6 +1038,52 @@ app.whenReady().then(() => {
       });
     };
     ipcMain.on(IPC.VOICE_V3_ACOUSTIC_EVIDENCE, voiceV3AcousticHandler);
+    const {
+      sanitizeVoiceV3PlaybackAcknowledgement,
+    } = require("./agent/voice/playback/v3-playback-ack") as typeof import("./agent/voice/playback/v3-playback-ack");
+    const voiceV3PlaybackAckHandler = (_event: unknown, value: unknown) => {
+      const acknowledgement =
+        sanitizeVoiceV3PlaybackAcknowledgement(value);
+      if (!acknowledgement) {
+        audit.voice("v3.playback_ack_rejected", {
+          category: "invalid-schema",
+        });
+        voiceRollout.record(
+          "v3-heard-state",
+          "invalid playback acknowledgment",
+        );
+        return;
+      }
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const expected = voiceV3MediaPolicy.current();
+      if (
+        flags.v3HeardState !== true ||
+        flags.v3SemanticTurn !== true ||
+        expected.sessionId !== acknowledgement.sessionId
+      ) {
+        return;
+      }
+      const runtime = voiceV3ContinuousRuntime;
+      if (
+        !runtime ||
+        voiceV3ContinuousSessionId !== acknowledgement.sessionId
+      ) {
+        return;
+      }
+      void runtime
+        .observePlaybackAcknowledgement(acknowledgement)
+        .catch((error: unknown) => {
+          audit.appError("V3 playback acknowledgment failed", {
+            category:
+              error instanceof Error ? error.name : "unknown_error",
+          });
+          voiceRollout.record(
+            "v3-heard-state",
+            "playback-acknowledgment-failed",
+          );
+        });
+    };
+    ipcMain.on(IPC.VOICE_V3_PLAYBACK_ACK, voiceV3PlaybackAckHandler);
     const voiceProviderSelector = new VoiceProviderSelector();
     const profileCircuits = new ProfileProviderCircuitBreaker();
     const voiceRolloutAudioHandler = (_event: unknown, value: unknown) => {
@@ -3641,6 +3701,10 @@ app.whenReady().then(() => {
       ipcMain.removeListener(
         IPC.VOICE_V3_ACOUSTIC_EVIDENCE,
         voiceV3AcousticHandler,
+      );
+      ipcMain.removeListener(
+        IPC.VOICE_V3_PLAYBACK_ACK,
+        voiceV3PlaybackAckHandler,
       );
     });
   } catch (err) {

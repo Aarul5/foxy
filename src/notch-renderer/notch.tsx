@@ -335,6 +335,8 @@ function MascotApp() {
                 console.log(`[VOICE:speaker] event=${metric.type}`);
                 if (metric.type === "render-reference" && metric.value)
                   duplexGovernor?.observeRenderReference(metric.value as never);
+                if (metric.type === "playback-ack" && metric.value)
+                  window.foxy.voiceV3PlaybackAck(metric.value);
                 if (metric.type === "complete" || metric.type === "flush")
                   duplexGovernor?.reset(metric.type);
                 if (

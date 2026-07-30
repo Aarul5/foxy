@@ -2,6 +2,7 @@
 // without DOM Audio. The Tts class drives actual playback from it.
 // SpeechChunk deliberately omits outOfBand: that's caller-side delivery
 // metadata the controller checks BEFORE queuing (controller.onPlayChunk).
+import type { VoiceV3ScheduledAudioIdentity } from "../../shared/voice-orchestration";
 
 export interface SpeechChunk {
   turnId: number;
@@ -22,6 +23,7 @@ export interface SpeechChunk {
   segmentId?: string;
   segmentSequence?: number;
   segmentFinal?: boolean;
+  v3Identity?: VoiceV3ScheduledAudioIdentity;
 }
 
 export type PushResult = "reset" | "queued" | "stale" | "duplicate";

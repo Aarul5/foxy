@@ -382,6 +382,8 @@ export class VoiceV3ShadowRuntime {
           textHash: createHash("sha256")
             .update(utteranceId)
             .digest("hex"),
+          textLength: 20,
+          totalSamples: 1_000,
           requestId: `shadow-tts-request-${state.turn.activeTurnId}-${state.generation.currentId}`,
           route: shadowRoute(
             "tts",
@@ -393,6 +395,41 @@ export class VoiceV3ShadowRuntime {
       );
       state = this.actor.getSnapshot();
     }
+    if (!state.utteranceAlignments[utteranceId]) {
+      await this.dispatch(
+        "utterance.align",
+        {
+          utteranceId,
+          generationId: state.generation.currentId,
+          alignmentId: `shadow-alignment-${state.generation.currentId}`,
+          precision: "unknown",
+          segments: [],
+        },
+        "tts",
+        observation.traceId,
+      );
+      state = this.actor.getSnapshot();
+    }
+    if (!state.scheduledAudio[utteranceId]) {
+      await this.dispatch(
+        "audio.schedule",
+        {
+          utteranceId,
+          generationId: state.generation.currentId,
+          chunkSequence: 0,
+          sourceSampleRate: 24_000,
+          sourceSampleStart: 0,
+          sourceSampleCount: 1_000,
+          contentHash: createHash("sha256")
+            .update(`shadow-audio-${utteranceId}`)
+            .digest("hex"),
+        },
+        "tts",
+        observation.traceId,
+      );
+      state = this.actor.getSnapshot();
+    }
+    const scheduled = state.scheduledAudio[utteranceId].chunks[0];
     await this.dispatch(
       "playback.started",
       {
@@ -400,6 +437,10 @@ export class VoiceV3ShadowRuntime {
         generationId: state.generation.currentId,
         deviceEpoch: 0,
         sourceSample: 0,
+        ackSequence: 0,
+        chunkSequence: scheduled.chunkSequence,
+        contentHash: scheduled.contentHash,
+        confidence: "scheduler_estimate",
       },
       "speaker",
       observation.traceId,
@@ -473,6 +514,10 @@ export class VoiceV3ShadowRuntime {
           deviceEpoch: state.playback.deviceEpoch,
           highestContiguousSample:
             state.playback.highestAcknowledgedSample,
+          ackSequence: state.playback.lastAckSequence + 1,
+          chunkSequence: state.playback.chunkSequence as number,
+          contentHash: state.playback.contentHash as string,
+          confidence: "unknown",
           reason: "legacy_idle",
         },
         "speaker",

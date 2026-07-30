@@ -1,4 +1,6 @@
 import { ChunkQueue, type PushResult, type SpeechChunk } from "./chunk-queue";
+import type { VoiceV3PlaybackAcknowledgement } from "../../shared/voice-orchestration";
+import { PlaybackAcknowledger } from "./playback-acknowledger";
 
 interface AudioParamLike {
   setValueAtTime(value: number, time: number): void;
@@ -53,6 +55,9 @@ export interface SpeakerCallbacks {
     durationMs: number;
     rms: number;
   }) => void;
+  onPlaybackAcknowledgement?: (
+    value: VoiceV3PlaybackAcknowledgement,
+  ) => void;
 }
 
 export interface BoundedSpeakerOptions {
@@ -63,6 +68,8 @@ export interface BoundedSpeakerOptions {
   crossfadeMs?: number;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
+  setProgressInterval?: typeof setInterval;
+  clearProgressInterval?: typeof clearInterval;
   now?: () => number;
 }
 
@@ -85,6 +92,8 @@ export class BoundedWebAudioSpeaker {
   private audibleTimer: ReturnType<typeof setTimeout> | null = null;
   private firstAudible = false;
   private completionReported = false;
+  private acknowledger: PlaybackAcknowledger | null = null;
+  private progressTimer: ReturnType<typeof setInterval> | null = null;
   private underruns = 0;
   private droppedForCapacity = 0;
   private flushCount = 0;
@@ -107,6 +116,7 @@ export class BoundedWebAudioSpeaker {
     const result = this.queue.push(chunk);
     if (result === "stale" || result === "duplicate") return result;
     if (result === "reset") {
+      this.stopAcknowledgement("generation_replaced", "scheduler_estimate");
       this.epoch++;
       this.decoding = false;
       this.stopScheduled(true);
@@ -121,8 +131,9 @@ export class BoundedWebAudioSpeaker {
     return result;
   }
 
-  flush(): SpeakerMetrics {
+  flush(reason = "flush"): SpeakerMetrics {
     this.flushCount++;
+    this.stopAcknowledgement(reason, "scheduler_estimate");
     this.epoch++;
     this.queue.clear();
     this.queuedBytes = 0;
@@ -234,15 +245,29 @@ export class BoundedWebAudioSpeaker {
       gain.gain.linearRampToValueAtTime(0, endAt);
     }
     source.onended = () => {
+      if (chunk.v3Identity) {
+        this.acknowledger?.completeChunk(
+          chunk.v3Identity.chunkSequence,
+          context.currentTime,
+        );
+      }
       this.active.delete(source);
       this.activeGains.delete(source);
       if (epoch !== this.epoch) return;
       void this.pump();
       this.maybeComplete();
     };
+    this.scheduledUntil = Math.max(this.scheduledUntil, endAt);
+    if (chunk.v3Identity) {
+      this.scheduleAcknowledgement(
+        chunk.v3Identity,
+        startAt,
+        decoded.duration,
+        context,
+      );
+    }
     this.active.add(source);
     this.activeGains.set(source, gain);
-    this.scheduledUntil = Math.max(this.scheduledUntil, endAt);
     this.callbacks.onRenderReference?.({
       turnId: chunk.turnId,
       generation: chunk.generation ?? 0,
@@ -271,6 +296,7 @@ export class BoundedWebAudioSpeaker {
       this.queue.isDone()
     ) {
       this.completionReported = true;
+      this.stopAcknowledgement("complete", "device_ack");
       this.callbacks.onComplete?.();
     }
   }
@@ -290,6 +316,55 @@ export class BoundedWebAudioSpeaker {
     }
     this.active.clear();
     this.activeGains.clear();
+  }
+
+  private scheduleAcknowledgement(
+    identity: NonNullable<SpeechChunk["v3Identity"]>,
+    startAtSeconds: number,
+    durationSeconds: number,
+    context: AudioContextLike,
+  ): void {
+    if (!this.acknowledger) {
+      this.acknowledger = new PlaybackAcknowledger({
+        now: this.options.now,
+        emit: (acknowledgement) =>
+          this.callbacks.onPlaybackAcknowledgement?.(acknowledgement),
+      });
+    }
+    this.acknowledger.schedule(
+      identity,
+      startAtSeconds,
+      durationSeconds,
+    );
+    if (!this.progressTimer) {
+      this.progressTimer = (
+        this.options.setProgressInterval ?? setInterval
+      )(() => {
+        this.acknowledger?.tick(
+          context.currentTime,
+          "scheduler_estimate",
+        );
+      }, 75);
+    }
+  }
+
+  private stopAcknowledgement(
+    reason: string,
+    confidence: "device_ack" | "scheduler_estimate" | "unknown",
+  ): void {
+    if (this.progressTimer) {
+      (this.options.clearProgressInterval ?? clearInterval)(
+        this.progressTimer,
+      );
+      this.progressTimer = null;
+    }
+    const context = this.context;
+    this.acknowledger?.stop(
+      context?.currentTime ?? 0,
+      reason,
+      confidence,
+    );
+    this.acknowledger = null;
   }
 
   private getContext(): AudioContextLike {

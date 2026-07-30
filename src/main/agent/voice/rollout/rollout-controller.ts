@@ -6,6 +6,7 @@ export type VoiceRolloutSignal =
   | "v3-media-privacy"
   | "v3-semantic-safety"
   | "v3-provider-safety"
+  | "v3-heard-state"
   | "state-violation"
   | "credential-privacy"
   | "post-cancel-output"
@@ -36,6 +37,7 @@ const DEFAULT_THRESHOLDS: Record<VoiceRolloutSignal, number> = {
   "v3-media-privacy": 1,
   "v3-semantic-safety": 1,
   "v3-provider-safety": 1,
+  "v3-heard-state": 1,
   "state-violation": 1,
   "credential-privacy": 1,
   "post-cancel-output": 2,
@@ -50,6 +52,7 @@ const AFFECTED_FLAGS: Record<VoiceRolloutSignal, Array<keyof VoiceFeatureFlags>>
   "v3-media-privacy": ["v3ContinuousMedia"],
   "v3-semantic-safety": ["v3SemanticTurn"],
   "v3-provider-safety": ["v3ProviderEffects"],
+  "v3-heard-state": ["v3HeardState"],
   "state-violation": ["eventOrchestration"],
   "credential-privacy": ["cloudStt", "cloudTts", "autoProviderSelection"],
   "post-cancel-output": [

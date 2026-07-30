@@ -4,9 +4,11 @@ import type {
   TurnActionPermission,
   TurnIntentClassification,
   ProviderRouteKind,
+  PlaybackAckConfidence,
+  TtsAlignmentSegment,
 } from "./commands";
 
-export const SESSION_PROJECTOR_VERSION = "v3.2.0";
+export const SESSION_PROJECTOR_VERSION = "v3.3.0";
 
 export type SessionLifecycle =
   | "new"
@@ -50,13 +52,60 @@ export interface PlaybackProjection {
   deviceEpoch: number | null;
   startedAtSample: number | null;
   highestAcknowledgedSample: number;
+  highestDeviceAcknowledgedSample: number;
+  lastAckSequence: number;
+  confidence: PlaybackAckConfidence;
+  chunkSequence: number | null;
+  contentHash: string | null;
 }
 
 export interface HeardUtteranceProjection {
   generationId: number;
   deviceEpoch: number;
   highestContiguousSample: number;
+  highestDeviceAcknowledgedSample: number;
+  acknowledgedAtMs: number;
+  confidence: PlaybackAckConfidence;
+  lastAckSequence: number;
   stopped: boolean;
+  stopReason: string | null;
+}
+
+export interface UtteranceAlignmentProjection {
+  alignmentId: string;
+  precision: "exact" | "coarse" | "unknown";
+  segments: ReadonlyArray<TtsAlignmentSegment>;
+}
+
+export interface ScheduledAudioChunkProjection {
+  chunkSequence: number;
+  sourceSampleRate: number;
+  sourceSampleStart: number;
+  sourceSampleCount: number;
+  contentHash: string;
+}
+
+export interface ScheduledAudioProjection {
+  sourceSampleRate: number;
+  contiguousEndSample: number;
+  chunks: ReadonlyArray<ScheduledAudioChunkProjection>;
+}
+
+export interface AssistantHistoryProjection {
+  turnId: string;
+  generationId: number;
+  utteranceId: string;
+  sourceTextRef: string;
+  sourceTextHash: string;
+  textLength: number;
+  heardTextEnd: number;
+  heardPrefixRef: string | null;
+  unheardRef: string | null;
+  highestContiguousSample: number;
+  confirmedThroughSample: number;
+  confidence: PlaybackAckConfidence;
+  status: "heard" | "interrupted" | "unheard";
+  reason: string;
 }
 
 export interface ProviderRouteProjection {
@@ -126,13 +175,19 @@ export interface SessionProjection {
         generationId: number;
         textRef: string;
         textHash: string;
+        textLength: number;
         totalSamples: number | null;
       }
     >
   >;
+  utteranceAlignments: Readonly<
+    Record<string, UtteranceAlignmentProjection>
+  >;
+  scheduledAudio: Readonly<Record<string, ScheduledAudioProjection>>;
   providerRoutes: Readonly<Record<string, ProviderRouteProjection>>;
   providerRequests: Readonly<Record<string, ProviderRequestProjection>>;
   heardByUtterance: Readonly<Record<string, HeardUtteranceProjection>>;
+  assistantHistory: Readonly<Record<string, AssistantHistoryProjection>>;
   lastInterruption:
     | null
     | {
@@ -178,11 +233,19 @@ export function initialSessionProjection(sessionId: string): SessionProjection {
       deviceEpoch: null,
       startedAtSample: null,
       highestAcknowledgedSample: 0,
+      highestDeviceAcknowledgedSample: 0,
+      lastAckSequence: -1,
+      confidence: "unknown",
+      chunkSequence: null,
+      contentHash: null,
     },
     plannedUtterances: {},
+    utteranceAlignments: {},
+    scheduledAudio: {},
     providerRoutes: {},
     providerRequests: {},
     heardByUtterance: {},
+    assistantHistory: {},
     lastInterruption: null,
     invariantViolationCount: 0,
   };

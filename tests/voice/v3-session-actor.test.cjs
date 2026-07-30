@@ -332,9 +332,45 @@ function route(kind, scope) {
           generationId: 0,
           textRef: "text:utterance-1",
           textHash: "a".repeat(64),
+          textLength: 20,
           totalSamples: 1_000,
           requestId: "tts-request-1",
           route: route("tts", "utterance-1"),
+        },
+        { actor: "tts", observedGenerationId: 0 },
+      ),
+    );
+    await actor.dispatch(
+      command(
+        "utterance.align",
+        {
+          utteranceId: "utterance-1",
+          generationId: 0,
+          alignmentId: "alignment-1",
+          precision: "exact",
+          segments: [
+            {
+              textStart: 0,
+              textEnd: 20,
+              sampleStart: 0,
+              sampleEnd: 1_000,
+            },
+          ],
+        },
+        { actor: "tts", observedGenerationId: 0 },
+      ),
+    );
+    await actor.dispatch(
+      command(
+        "audio.schedule",
+        {
+          utteranceId: "utterance-1",
+          generationId: 0,
+          chunkSequence: 0,
+          sourceSampleRate: 24_000,
+          sourceSampleStart: 0,
+          sourceSampleCount: 1_000,
+          contentHash: "c".repeat(64),
         },
         { actor: "tts", observedGenerationId: 0 },
       ),
@@ -347,6 +383,10 @@ function route(kind, scope) {
           generationId: 0,
           deviceEpoch: 1,
           sourceSample: 0,
+          ackSequence: 0,
+          chunkSequence: 0,
+          contentHash: "c".repeat(64),
+          confidence: "scheduler_estimate",
         },
         { actor: "speaker", observedGenerationId: 0 },
       ),

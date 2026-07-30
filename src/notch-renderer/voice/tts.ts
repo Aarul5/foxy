@@ -5,7 +5,12 @@ import { BoundedWebAudioSpeaker } from "./bounded-speaker";
 export interface TtsOptions {
   unifiedSpeakerEnabled?: () => boolean;
   onUnifiedMetric?: (metric: {
-    type: "first-audible" | "complete" | "flush" | "render-reference";
+    type:
+      | "first-audible"
+      | "complete"
+      | "flush"
+      | "render-reference"
+      | "playback-ack";
     value?: unknown;
   }) => void;
 }
@@ -50,6 +55,11 @@ export class Tts {
         onRenderReference: (value) =>
           this.options.onUnifiedMetric?.({
             type: "render-reference",
+            value,
+          }),
+        onPlaybackAcknowledgement: (value) =>
+          this.options.onUnifiedMetric?.({
+            type: "playback-ack",
             value,
           }),
       });

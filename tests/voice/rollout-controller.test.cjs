@@ -83,5 +83,14 @@ eq(
   ["v3ProviderEffects"],
   "provider safety anomaly disables only actor-owned provider effects",
 );
+const heardRollback = controller.record(
+  "v3-heard-state",
+  "playback acknowledgment identity mismatch",
+);
+eq(
+  heardRollback.disabledFlags,
+  ["v3HeardState"],
+  "heard-state anomaly disables only playback reconciliation",
+);
 
 report("rollout-controller");
