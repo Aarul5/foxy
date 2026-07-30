@@ -446,6 +446,37 @@ export class SqliteActionJournal {
     return this.requireOutbox(outboxId);
   }
 
+  releaseOutbox(
+    outboxId: string,
+    owner: string,
+    now: number,
+    availableAt: number,
+  ): StoredActionOutbox {
+    assertId(outboxId, "outboxId");
+    assertId(owner, "outbox owner");
+    assertEpoch(now, "now");
+    assertEpoch(availableAt, "availableAt");
+    if (availableAt < now) {
+      throw new Error(
+        "Action outbox availability cannot precede release",
+      );
+    }
+    const updated = this.db
+      .prepare(
+        `UPDATE action_outbox
+         SET state = 'pending', available_at = ?,
+             lease_owner = NULL, lease_expires_at = NULL,
+             updated_at = ?
+         WHERE outbox_id = ? AND state = 'leased'
+           AND lease_owner = ? AND lease_expires_at > ?`,
+      )
+      .run(availableAt, now, outboxId, owner, now);
+    if (updated.changes !== 1) {
+      throw new Error("Action outbox lease is not active");
+    }
+    return this.requireOutbox(outboxId);
+  }
+
   getOutbox(outboxId: string): StoredActionOutbox | null {
     assertId(outboxId, "outboxId");
     const row = this.db
