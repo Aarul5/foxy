@@ -86,7 +86,7 @@ async function rejects(promiseFactory, pattern, message) {
   try {
     db = new Database(dbPath);
     let migration = runMigrations(db);
-    eq(migration, { from: 0, to: 4, applied: [1, 2, 3, 4] }, "fresh database applies additive migration v4");
+    eq(migration, { from: 0, to: 5, applied: [1, 2, 3, 4, 5] }, "fresh database applies additive V3 migrations");
     const tables = db
       .prepare(
         `SELECT name FROM sqlite_master
@@ -107,12 +107,12 @@ async function rejects(promiseFactory, pattern, message) {
         "session_events",
         "session_snapshots",
       ],
-      "migration v4 creates only the event-store foundation tables",
+      "event-store foundation tables remain intact after later additive migrations",
     );
     eq(
       runMigrations(db),
-      { from: 4, to: 4, applied: [] },
-      "migration v4 is idempotent",
+      { from: 5, to: 5, applied: [] },
+      "latest additive migrations are idempotent",
     );
 
     const integrityIssues = [];
@@ -288,7 +288,7 @@ async function rejects(promiseFactory, pattern, message) {
     migration = runMigrations(db);
     eq(
       migration,
-      { from: 4, to: 4, applied: [] },
+      { from: 5, to: 5, applied: [] },
       "reopen after simulated process stop needs no migration repair",
     );
     store = new SqliteSessionEventStore(db);

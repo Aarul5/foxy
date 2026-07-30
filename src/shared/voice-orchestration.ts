@@ -4,6 +4,8 @@ export interface VoiceFeatureFlags {
   v3SemanticTurn: boolean;
   v3ProviderEffects: boolean;
   v3HeardState: boolean;
+  v3ReadActions: boolean;
+  v3WriteActions: boolean;
   eventOrchestration: boolean;
   audioWorkletCapture: boolean;
   neuralVad: boolean;
@@ -26,6 +28,8 @@ export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3SemanticTurn: false,
   v3ProviderEffects: false,
   v3HeardState: false,
+  v3ReadActions: false,
+  v3WriteActions: false,
   eventOrchestration: false,
   audioWorkletCapture: false,
   neuralVad: false,

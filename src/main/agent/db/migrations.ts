@@ -319,9 +319,127 @@ CREATE INDEX idx_effect_journal_recovery
   ON effect_journal(state, updated_at);
 `;
 
+// Modality-independent action transactions. The journal is additive and
+// default-off: no action executor is registered by this migration. Exact
+// arguments/resolution data are bounded by the action layer before insert;
+// events and hashes make every state transition replayable and tamper-evident.
+const V3_ACTION_JOURNAL_SQL = `
+CREATE TABLE action_transactions (
+  transaction_id       TEXT PRIMARY KEY,
+  session_id           TEXT NOT NULL,
+  principal_id         TEXT NOT NULL,
+  source_turn_id       TEXT NOT NULL,
+  source_revision_id   TEXT NOT NULL,
+  generation_id        INTEGER NOT NULL CHECK (generation_id >= 0),
+  policy_snapshot_id   TEXT NOT NULL,
+  action_id            TEXT NOT NULL,
+  action_version       TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  risk_class           TEXT NOT NULL,
+  side_effect          TEXT NOT NULL,
+  candidate_hash       TEXT NOT NULL,
+  argument_json        TEXT,
+  argument_hash        TEXT,
+  resolved_json        TEXT,
+  resolved_hash        TEXT,
+  preview_json         TEXT,
+  preview_hash         TEXT,
+  idempotency_key      TEXT NOT NULL UNIQUE,
+  approval_modality    TEXT,
+  attempt_count        INTEGER NOT NULL DEFAULT 0,
+  commit_observed_at   INTEGER,
+  receipt_json         TEXT,
+  receipt_hash         TEXT,
+  result_json          TEXT,
+  result_hash          TEXT,
+  outcome_category     TEXT,
+  error_category       TEXT,
+  state_version        INTEGER NOT NULL DEFAULT 0,
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL,
+  deadline_at          INTEGER NOT NULL,
+  terminal_at          INTEGER
+);
+CREATE INDEX idx_action_transactions_recovery
+  ON action_transactions(state, updated_at);
+CREATE INDEX idx_action_transactions_session
+  ON action_transactions(session_id, created_at);
+
+CREATE TABLE action_journal_events (
+  transaction_id   TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  sequence         INTEGER NOT NULL,
+  previous_state   TEXT,
+  state            TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  occurred_at      INTEGER NOT NULL,
+  payload_json     TEXT NOT NULL,
+  payload_hash     TEXT NOT NULL,
+  PRIMARY KEY(transaction_id, sequence)
+);
+CREATE INDEX idx_action_journal_events_time
+  ON action_journal_events(occurred_at);
+
+CREATE TABLE action_approvals (
+  approval_id               TEXT PRIMARY KEY,
+  transaction_id            TEXT NOT NULL UNIQUE REFERENCES action_transactions(transaction_id),
+  principal_id              TEXT NOT NULL,
+  session_id                TEXT NOT NULL,
+  source_turn_id            TEXT NOT NULL,
+  generation_id             INTEGER NOT NULL,
+  policy_snapshot_id        TEXT NOT NULL,
+  action_id                 TEXT NOT NULL,
+  action_version            TEXT NOT NULL,
+  argument_hash             TEXT NOT NULL,
+  preview_hash              TEXT NOT NULL,
+  binding_hash              TEXT NOT NULL,
+  modality                  TEXT NOT NULL,
+  state                     TEXT NOT NULL,
+  preview_heard             INTEGER NOT NULL DEFAULT 0,
+  required_fields_heard     INTEGER NOT NULL DEFAULT 0,
+  visual_evidence_id        TEXT,
+  nonce_hash                TEXT NOT NULL,
+  created_at                INTEGER NOT NULL,
+  expires_at                INTEGER NOT NULL,
+  approved_at               INTEGER,
+  consumed_at               INTEGER,
+  invalidation_reason       TEXT
+);
+CREATE INDEX idx_action_approvals_expiry
+  ON action_approvals(state, expires_at);
+
+CREATE TABLE action_resource_leases (
+  resource_key       TEXT PRIMARY KEY,
+  transaction_id    TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  lease_token_hash  TEXT NOT NULL,
+  acquired_at       INTEGER NOT NULL,
+  expires_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+CREATE INDEX idx_action_resource_leases_transaction
+  ON action_resource_leases(transaction_id);
+
+CREATE TABLE action_outbox (
+  outbox_id        TEXT PRIMARY KEY,
+  transaction_id  TEXT NOT NULL REFERENCES action_transactions(transaction_id),
+  kind            TEXT NOT NULL,
+  state           TEXT NOT NULL,
+  payload_hash    TEXT NOT NULL,
+  available_at    INTEGER NOT NULL,
+  lease_owner     TEXT,
+  lease_expires_at INTEGER,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  UNIQUE(transaction_id, kind)
+);
+CREATE INDEX idx_action_outbox_ready
+  ON action_outbox(state, available_at);
+`;
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "init", up: INIT_SQL },
   { version: 2, name: "meeting_preps", up: MEETING_PREPS_SQL },
   { version: 3, name: "meeting_preps_status", up: MEETING_PREPS_STATUS_SQL },
   { version: 4, name: "v3_session_events", up: V3_SESSION_EVENTS_SQL },
+  { version: 5, name: "v3_action_journal", up: V3_ACTION_JOURNAL_SQL },
 ];
