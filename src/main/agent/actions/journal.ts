@@ -335,9 +335,18 @@ export class SqliteActionJournal {
         payloadHash,
       });
       if (input.outbox) {
-        if (next.state !== "QUEUED") {
+        if (
+          !(
+            next.state === "QUEUED" &&
+            input.outbox.kind === "execute"
+          ) &&
+          !(
+            next.state === "COMPENSATING" &&
+            input.outbox.kind === "compensate"
+          )
+        ) {
           throw new Error(
-            "Action outbox intent requires QUEUED transition",
+            "Action outbox intent does not match its transition",
           );
         }
         this.insertOutbox(
@@ -383,6 +392,7 @@ export class SqliteActionJournal {
     owner: string,
     now: number,
     leaseMs = 30_000,
+    acceptedKinds?: readonly StoredActionOutbox["kind"][],
   ): StoredActionOutbox | null {
     assertId(owner, "outbox owner");
     assertEpoch(now, "now");
@@ -390,11 +400,33 @@ export class SqliteActionJournal {
       1_000,
       Math.min(120_000, Math.floor(leaseMs)),
     );
+    const kinds = acceptedKinds
+      ? [...new Set(acceptedKinds)]
+      : undefined;
+    if (
+      kinds &&
+      (kinds.length < 1 ||
+        kinds.some(
+          (kind) =>
+            ![
+              "execute",
+              "verify",
+              "reconcile",
+              "compensate",
+            ].includes(kind),
+        ))
+    ) {
+      throw new Error("Invalid accepted action outbox kinds");
+    }
+    const kindFilter = kinds
+      ? ` AND kind IN (${kinds.map(() => "?").join(",")})`
+      : "";
     const claim = this.db.transaction(() => {
       const row = this.db
         .prepare(
           `SELECT * FROM action_outbox
            WHERE available_at <= ?
+             ${kindFilter}
              AND (
                state = 'pending' OR
                (state = 'leased' AND lease_expires_at <= ?)
@@ -402,7 +434,9 @@ export class SqliteActionJournal {
            ORDER BY available_at, created_at, outbox_id
            LIMIT 1`,
         )
-        .get(now, now) as OutboxRow | undefined;
+        .get(now, ...(kinds ?? []), now) as
+        | OutboxRow
+        | undefined;
       if (!row) return null;
       const updated = this.db
         .prepare(

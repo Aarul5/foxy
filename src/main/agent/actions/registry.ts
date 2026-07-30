@@ -129,7 +129,9 @@ function validateDescriptor(descriptor: ActionDescriptor): void {
     typeof descriptor.execute !== "function" ||
     typeof descriptor.verify !== "function" ||
     (descriptor.reconcile !== undefined &&
-      typeof descriptor.reconcile !== "function")
+      typeof descriptor.reconcile !== "function") ||
+    (descriptor.compensate !== undefined &&
+      typeof descriptor.compensate !== "function")
   ) {
     throw new Error("Invalid action descriptor");
   }
@@ -145,6 +147,14 @@ function validateDescriptor(descriptor: ActionDescriptor): void {
   ) {
     throw new Error(
       "Side-effecting action must support idempotency",
+    );
+  }
+  if (
+    descriptor.sideEffect === "reversible" &&
+    typeof descriptor.compensate !== "function"
+  ) {
+    throw new Error(
+      "Reversible action must provide a compensation operation",
     );
   }
   if (

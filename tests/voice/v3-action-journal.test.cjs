@@ -122,6 +122,14 @@ function descriptor(id, risk, sideEffect, idempotency) {
       result: { summary: "verified" },
       outcomeCategory: "test",
     }),
+    ...(sideEffect === "reversible"
+      ? {
+          compensate: async () => ({
+            status: "compensated",
+            outcomeCategory: "test_compensated",
+          }),
+        }
+      : {}),
   };
 }
 

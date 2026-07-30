@@ -210,6 +210,14 @@ function descriptor(id, risk, sideEffect) {
       },
       outcomeCategory: "receipt_verified_after_restart",
     }),
+    ...(sideEffect === "reversible"
+      ? {
+          compensate: async () => ({
+            status: "compensated",
+            outcomeCategory: "recovery_fixture_compensated",
+          }),
+        }
+      : {}),
   };
 }
 

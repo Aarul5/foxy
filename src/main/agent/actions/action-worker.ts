@@ -69,6 +69,7 @@ export class ActionWorker {
       this.options.ownerId,
       this.now(),
       this.outboxLeaseMs,
+      ["execute"],
     );
     if (!outbox) return null;
     if (outbox.kind !== "execute") {

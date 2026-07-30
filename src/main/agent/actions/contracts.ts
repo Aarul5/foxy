@@ -187,6 +187,23 @@ export type VerifiedActionResult<TResult = unknown> =
       reconciliationRequired: true;
     };
 
+export type ActionCompensationResult =
+  | {
+      status: "compensated";
+      outcomeCategory: string;
+      evidenceRef?: string;
+    }
+  | {
+      status: "failed_final";
+      outcomeCategory: string;
+      safeMessage: string;
+    }
+  | {
+      status: "unknown";
+      outcomeCategory: string;
+      reconciliationRequired: true;
+    };
+
 export interface ActionExecutionRuntime {
   signal: AbortSignal;
   deadlineAt: number;
@@ -232,6 +249,10 @@ export interface ActionDescriptor<
   reconcile?(
     receipt: ActionExecutionReceipt,
   ): Promise<VerifiedActionResult<TResult>>;
+  compensate?(
+    receipt: ActionExecutionReceipt,
+    runtime: ActionExecutionRuntime,
+  ): Promise<ActionCompensationResult>;
 }
 
 export interface ActionAutonomyBudget {
@@ -402,7 +423,7 @@ const ALLOWED_ACTION_TRANSITIONS: Readonly<
   ]),
   COMMIT_OBSERVED: new Set(["VERIFYING", "UNKNOWN"]),
   VERIFYING: new Set(["VERIFIED", "FAILED_FINAL", "UNKNOWN"]),
-  VERIFIED: new Set(),
+  VERIFIED: new Set(["COMPENSATING"]),
   FAILED_FINAL: new Set(),
   UNKNOWN: new Set([
     "VERIFYING",

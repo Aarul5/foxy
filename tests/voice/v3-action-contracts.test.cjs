@@ -117,6 +117,7 @@ const expectedTransitions = new Set([
   "VERIFYING>VERIFIED",
   "VERIFYING>FAILED_FINAL",
   "VERIFYING>UNKNOWN",
+  "VERIFIED>COMPENSATING",
   "UNKNOWN>VERIFYING",
   "UNKNOWN>FAILED_FINAL",
   "UNKNOWN>COMPENSATING",
@@ -135,10 +136,21 @@ for (const from of ACTION_TRANSACTION_STATES) {
 }
 for (const terminal of TERMINAL_ACTION_STATES) {
   ok(
-    ACTION_TRANSACTION_STATES.every(
-      (next) => !canTransitionAction(terminal, next),
-    ),
-    `${terminal} cannot silently leave terminal state`,
+    terminal === "VERIFIED"
+      ? canTransitionAction(
+          "VERIFIED",
+          "COMPENSATING",
+        ) &&
+        ACTION_TRANSACTION_STATES.every(
+          (next) =>
+            next === "COMPENSATING" ||
+            !canTransitionAction(terminal, next),
+        )
+      : ACTION_TRANSACTION_STATES.every(
+          (next) =>
+            !canTransitionAction(terminal, next),
+        ),
+    `${terminal} has only its explicit safe exit graph`,
   );
 }
 try {
@@ -203,6 +215,19 @@ try {
   ok(false, "side effect without idempotency is rejected");
 } catch {
   ok(true, "side effect without idempotency is rejected");
+}
+try {
+  new ActionRegistry().register(
+    descriptor({
+      id: "developer.no_undo",
+      risk: "reversible_write",
+      sideEffect: "reversible",
+      idempotency: "required",
+    }),
+  );
+  ok(false, "reversible descriptor without compensation is rejected");
+} catch {
+  ok(true, "reversible descriptor must provide compensation");
 }
 const immutableRegistry = new ActionRegistry();
 const mutableDescriptor = descriptor({
