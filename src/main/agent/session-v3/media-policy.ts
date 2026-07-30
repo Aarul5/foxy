@@ -10,9 +10,10 @@ export interface VoiceV3MediaPolicyOptions {
 }
 
 /**
- * Pure authority for renderer microphone commands. Settings enablement opens a
- * new engaged session, while an explicit kill remains closed until an explicit
- * engaged privacy command creates another session.
+ * Pure authority for renderer microphone commands. Rollout/settings changes
+ * only establish eligibility; a fresh explicit user gesture must engage each
+ * process launch. Once engaged, the session listens continuously without a
+ * wake-word gate. A kill remains latched until another explicit gesture.
  */
 export class VoiceV3MediaPolicy {
   private readonly now: () => number;
@@ -36,9 +37,16 @@ export class VoiceV3MediaPolicy {
       this.sessionId = null;
       return this.current();
     }
+    // Eligibility is not microphone consent. In particular, restoring a
+    // persisted rollout setting after process restart must remain muted until
+    // the user explicitly engages continuous mode.
     this.killed = false;
-    this.sessionId = this.options.createId();
-    this.command = this.build("open", "engaged", reason);
+    this.sessionId = null;
+    this.command = this.build(
+      "closed",
+      "muted",
+      `${reason}-awaiting-explicit-engage`,
+    );
     return this.current();
   }
 
@@ -47,9 +55,20 @@ export class VoiceV3MediaPolicy {
     reason = "explicit-privacy-control",
   ): VoiceV3DeviceCommand {
     if (!this.eligible) throw new Error("continuous media is disabled");
-    if (privacyMode === "engaged" && (this.killed || !this.sessionId)) {
+    if (
+      privacyMode !== "muted" &&
+      (this.killed || !this.sessionId)
+    ) {
       this.sessionId = this.options.createId();
       this.killed = false;
+    }
+    if (privacyMode === "muted" && !this.sessionId) {
+      this.command = this.build(
+        "closed",
+        "muted",
+        reason,
+      );
+      return this.current();
     }
     this.command = this.build(
       this.killed ? "closed" : "open",

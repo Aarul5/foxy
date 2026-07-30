@@ -26,6 +26,7 @@ export interface ActionWorkerOptions {
   now?: () => number;
   outboxLeaseMs?: number;
   lockRetryMs?: number;
+  mode?: "serve" | "recovery-only";
 }
 
 /**
@@ -144,6 +145,23 @@ export class ActionWorker {
       return transaction;
     }
     if (transaction.state !== "QUEUED") {
+      this.completeOutbox(outbox);
+      return transaction;
+    }
+    if (this.options.mode === "recovery-only") {
+      transaction = this.journal.transition({
+        transactionId: transaction.transactionId,
+        expectedState: "QUEUED",
+        nextState: "EXPIRED",
+        kind: "action.recovery_expired",
+        occurredAt: this.now(),
+        payload: {
+          reason: "process_restarted_before_execution",
+        },
+        patch: {
+          errorCategory: "recovery_policy_expired",
+        },
+      });
       this.completeOutbox(outbox);
       return transaction;
     }

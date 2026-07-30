@@ -74,6 +74,7 @@ export type SessionCommand =
     >
   | CommandBase<"session.close", { reason: string }>
   | CommandBase<"session.closed", { reason: string }>
+  | CommandBase<"session.recover", { reason: string }>
   | CommandBase<"privacy.set", { mode: PrivacyMode; reason: string }>
   | CommandBase<
       "capture.started",
@@ -297,6 +298,7 @@ const COMMAND_KINDS = new Set<SessionCommand["kind"]>([
   "session.open",
   "session.close",
   "session.closed",
+  "session.recover",
   "privacy.set",
   "capture.started",
   "capture.stopped",
@@ -388,6 +390,7 @@ function validateCommandPayload(command: SessionCommand): void {
       break;
     case "session.close":
     case "session.closed":
+    case "session.recover":
     case "privacy.set":
       if (command.kind === "privacy.set") {
         assertPrivacyMode(command.payload.mode);

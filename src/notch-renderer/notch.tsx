@@ -625,6 +625,12 @@ function MascotApp() {
       );
 
     const unsubVToggle = window.foxy.onVoiceToggle((payload: VoiceTogglePayload) => {
+      // A hotkey/tap is a fresh user gesture. It may explicitly engage an
+      // eligible V3 continuous session; once engaged, later turns need no
+      // wake word. Feature-off installs reject this call and keep legacy PTT.
+      void window.foxy
+        .voiceV3SetPrivacy("engaged")
+        .catch(() => {});
       void ensureVoice().then((c) => c.toggle(payload.trigger ?? "manual"));
     });
     const unsubVSpeak = window.foxy.onVoiceSpeak(

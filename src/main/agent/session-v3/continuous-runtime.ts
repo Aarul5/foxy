@@ -8,6 +8,7 @@ import { SqliteSessionEventStore } from "./event-store";
 import type { SessionCommand } from "./commands";
 import { SessionActor } from "./session-actor";
 import type { SessionProjection } from "./state";
+import type { StoredSessionEvent } from "./events";
 import {
   toSemanticAcousticFrame,
 } from "../voice/turn/acoustic-evidence";
@@ -69,6 +70,10 @@ export interface VoiceV3ContinuousRuntimeOptions {
   createId?: () => string;
   heardContentReferences?: HeardContentReferenceStore;
   onDiagnostic?: (diagnostic: VoiceV3ContinuousDiagnostic) => void;
+  onSessionEvent?: (
+    event: StoredSessionEvent,
+    state: SessionProjection,
+  ) => void | Promise<void>;
 }
 
 /**
@@ -140,6 +145,7 @@ export class VoiceV3ContinuousRuntime {
       effects: supervisor,
       effectMode: "disabled",
       now: options.now,
+      publish: options.onSessionEvent,
     });
     const runtime = new VoiceV3ContinuousRuntime(
       options,

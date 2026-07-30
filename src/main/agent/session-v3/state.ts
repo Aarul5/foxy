@@ -8,7 +8,11 @@ import type {
   TtsAlignmentSegment,
 } from "./commands";
 
-export const SESSION_PROJECTOR_VERSION = "v3.4.0";
+export const SESSION_PROJECTOR_VERSION = "v3.5.0";
+export const COMPATIBLE_SESSION_PROJECTOR_VERSIONS = new Set([
+  "v3.4.0",
+  SESSION_PROJECTOR_VERSION,
+]);
 
 export type SessionLifecycle =
   | "new"

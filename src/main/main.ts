@@ -113,7 +113,7 @@ function recomputeModel() {
   mascotEngine.setCurrentModel(all.size > 0 ? [...all].join(" · ") : null);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Initialize audit logger first
   audit.init();
   audit.appEvent("app.whenReady() fired — starting Foxy");
@@ -685,6 +685,77 @@ app.whenReady().then(() => {
         settingsManager.set("voiceFeatureFlags", flags),
       diagnostics: voiceDiagnostics,
     });
+    const {
+      VoiceV3TraceProjector,
+    } = require("./agent/voice/observability/v3-trace-projector") as typeof import("./agent/voice/observability/v3-trace-projector");
+    const voiceV3TraceProjector = new VoiceV3TraceProjector(
+      voiceDiagnostics,
+    );
+    try {
+      const {
+        openAgentDb,
+        AGENT_DB_FILENAME,
+      } = require("./agent/db") as typeof import("./agent/db");
+      const {
+        VoiceV3RecoveryCoordinator,
+      } = require("./agent/session-v3/recovery-coordinator") as typeof import("./agent/session-v3/recovery-coordinator");
+      const opened = openAgentDb(
+        path.join(app.getPath("userData"), AGENT_DB_FILENAME),
+      );
+      try {
+        const recovery = new VoiceV3RecoveryCoordinator({
+          db: opened.db,
+          onSessionEvent:
+            voiceV3TraceProjector.observeSessionEvent,
+          onActionState:
+            voiceV3TraceProjector.observeActionState,
+          onIssue: (issue) =>
+            audit.voice("v3.recovery_issue", issue),
+        });
+        const report = await recovery.recover();
+        voiceV3TraceProjector.observeRecovery(report);
+        audit.voice("v3.recovery_complete", {
+          sessionsScanned: report.sessions.scanned,
+          sessionsSafelyClosed:
+            report.sessions.safelyClosed,
+          effectsSettled: report.sessions.effectsSettled,
+          actionsScanned: report.actions.scanned,
+          preExecutionExpired:
+            report.actions.preExecutionExpired,
+          inflightMarkedUnknown:
+            report.actions.inflightMarkedUnknown,
+          receiptsVerified:
+            report.actions.receiptsVerified,
+          manualReview: report.actions.manualReview,
+          issues: report.issues.length,
+        });
+        if (report.issues.length > 0) {
+          voiceDiagnostics.recordAnomaly("state");
+          voiceRollout.record(
+            "v3-recovery",
+            "startup recovery reported an integrity issue",
+          );
+        }
+        if (report.actions.manualReview > 0) {
+          voiceRollout.record(
+            "v3-action-safety",
+            "action reconciliation requires manual review",
+          );
+        }
+      } finally {
+        opened.db.close();
+      }
+    } catch (error) {
+      audit.appError("V3 startup recovery failed", {
+        category:
+          error instanceof Error ? error.name : "unknown_error",
+      });
+      voiceDiagnostics.recordAnomaly("state");
+      voiceRollout.record(
+        "v3-recovery",
+        "startup recovery coordinator failed",
+      );
+    }
     type VoiceV3ShadowSnapshot = {
       state:
         | "idle"
@@ -825,12 +896,19 @@ app.whenReady().then(() => {
         ),
       );
     };
-    const voiceV3KillHandler = (_event: unknown, value: unknown) =>
-      publishVoiceV3DeviceCommand(
-        voiceV3MediaPolicy.kill(
-          typeof value === "string" ? value : "renderer-kill-switch",
-        ),
+    const voiceV3KillHandler = (_event: unknown, value: unknown) => {
+      const reason =
+        typeof value === "string"
+          ? value
+          : "renderer-kill-switch";
+      voiceRollout.killSwitch(
+        ["v3ContinuousMedia"],
+        reason,
       );
+      return publishVoiceV3DeviceCommand(
+        voiceV3MediaPolicy.kill(reason),
+      );
+    };
     const voiceV3DeviceAckHandler = (_event: unknown, value: unknown) => {
       const ack = sanitizeVoiceV3DeviceAck(value) as
         | VoiceV3DeviceAck
@@ -965,6 +1043,8 @@ app.whenReady().then(() => {
               sessionId: command.sessionId,
               policyVersion: "foxy-v3-semantic-v1",
               createId: randomUUID,
+              onSessionEvent:
+                voiceV3TraceProjector.observeSessionEvent,
               onDiagnostic: (diagnostic) => {
                 audit.voice("v3.semantic", diagnostic);
                 if (diagnostic.kind === "error") {
@@ -3033,6 +3113,9 @@ app.whenReady().then(() => {
     settingsManager.onChange(applyVoiceEnabled);
     let orchestrationWasEnabled = orchestrationEnabled();
     settingsManager.onChange(() => {
+      voiceRollout.reconcileDependencies(
+        "settings dependency guard",
+      );
       void syncVoiceV3ShadowRuntime();
       syncVoiceV3Media("settings-changed");
       const orchestrationIsEnabled = orchestrationEnabled();
@@ -3131,9 +3214,27 @@ app.whenReady().then(() => {
       );
       void voiceSession.handleUtterance(text);
     });
-    ipcMain.on(IPC.VOICE_SET_ENABLED, (_e: unknown, enabled: boolean) => {
+    ipcMain.on(IPC.VOICE_SET_ENABLED, (_e: unknown, enabled: unknown) => {
+      if (typeof enabled !== "boolean") {
+        audit.voice("voice.enabled_rejected", {
+          category: "invalid-schema",
+        });
+        return;
+      }
       console.log("[VOICE] voiceEnabled set to", enabled);
-      settingsManager.set("voiceEnabled", !!enabled);
+      settingsManager.set("voiceEnabled", enabled);
+      if (
+        enabled &&
+        settingsManager.get("voiceFeatureFlags")
+          .v3ContinuousMedia === true
+      ) {
+        publishVoiceV3DeviceCommand(
+          voiceV3MediaPolicy.setPrivacy(
+            "engaged",
+            "explicit-voice-enable-gesture",
+          ),
+        );
+      }
     });
 
     // Text-drive (voice replica): type a command → run the SAME brain (claude +

@@ -7,6 +7,8 @@ export type VoiceRolloutSignal =
   | "v3-semantic-safety"
   | "v3-provider-safety"
   | "v3-heard-state"
+  | "v3-action-safety"
+  | "v3-recovery"
   | "state-violation"
   | "credential-privacy"
   | "post-cancel-output"
@@ -26,7 +28,10 @@ export interface VoiceRolloutControllerOptions {
 }
 
 export interface VoiceRollbackRecord {
-  signal: VoiceRolloutSignal | "kill-switch";
+  signal:
+    | VoiceRolloutSignal
+    | "kill-switch"
+    | "dependency-guard";
   reason: string;
   disabledFlags: Array<keyof VoiceFeatureFlags>;
   occurredAtMs: number;
@@ -38,6 +43,8 @@ const DEFAULT_THRESHOLDS: Record<VoiceRolloutSignal, number> = {
   "v3-semantic-safety": 1,
   "v3-provider-safety": 1,
   "v3-heard-state": 1,
+  "v3-action-safety": 1,
+  "v3-recovery": 1,
   "state-violation": 1,
   "credential-privacy": 1,
   "post-cancel-output": 2,
@@ -53,6 +60,16 @@ const AFFECTED_FLAGS: Record<VoiceRolloutSignal, Array<keyof VoiceFeatureFlags>>
   "v3-semantic-safety": ["v3SemanticTurn"],
   "v3-provider-safety": ["v3ProviderEffects"],
   "v3-heard-state": ["v3HeardState"],
+  "v3-action-safety": ["v3ReadActions", "v3WriteActions"],
+  "v3-recovery": [
+    "v3ShadowSession",
+    "v3ContinuousMedia",
+    "v3SemanticTurn",
+    "v3ProviderEffects",
+    "v3HeardState",
+    "v3ReadActions",
+    "v3WriteActions",
+  ],
   "state-violation": ["eventOrchestration"],
   "credential-privacy": ["cloudStt", "cloudTts", "autoProviderSelection"],
   "post-cancel-output": [
@@ -66,7 +83,30 @@ const AFFECTED_FLAGS: Record<VoiceRolloutSignal, Array<keyof VoiceFeatureFlags>>
   "provider-crash": ["streamingStt", "cloudStt", "unifiedSpeaker", "cloudTts", "autoProviderSelection"],
   "echo-self-trigger": ["naturalBargeIn"],
   "slo-regression": ["autoProviderSelection"],
-  "permission-anomaly": ["structuredTools"],
+  "permission-anomaly": [
+    "structuredTools",
+    "v3ReadActions",
+    "v3WriteActions",
+  ],
+};
+
+export const VOICE_FLAG_DEPENDENCIES: Readonly<
+  Partial<
+    Record<
+      keyof VoiceFeatureFlags,
+      readonly (keyof VoiceFeatureFlags)[]
+    >
+  >
+> = {
+  v3SemanticTurn: ["v3ContinuousMedia"],
+  v3ProviderEffects: ["v3SemanticTurn"],
+  v3HeardState: ["v3ProviderEffects"],
+  v3ReadActions: ["v3SemanticTurn", "v3ProviderEffects"],
+  v3WriteActions: [
+    "v3ReadActions",
+    "v3ProviderEffects",
+    "v3HeardState",
+  ],
 };
 
 /** Local canary guard. It can only turn affected rollout flags off. */
@@ -84,7 +124,9 @@ export class VoiceRolloutController {
     this.windowMs = Math.max(10_000, options.windowMs ?? 5 * 60_000);
     this.thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
     this.cohort = stableCohort(options.installationId);
-    this.publish();
+    if (!this.reconcileDependencies("startup dependency guard")) {
+      this.publish();
+    }
   }
 
   eligible(percent: number): boolean {
@@ -115,6 +157,19 @@ export class VoiceRolloutController {
     return this.disable("kill-switch", reason, flags);
   }
 
+  reconcileDependencies(
+    reason = "rollout dependency guard",
+  ): VoiceRollbackRecord | undefined {
+    const current = this.options.getFlags();
+    const invalid = invalidEnabledFlags(current);
+    if (invalid.length === 0) return undefined;
+    return this.disable(
+      "dependency-guard",
+      reason,
+      invalid,
+    );
+  }
+
   snapshot(): {
     cohort: number;
     disabledFlags: string[];
@@ -143,7 +198,7 @@ export class VoiceRolloutController {
     const current = this.options.getFlags();
     const next = { ...current };
     const changed: Array<keyof VoiceFeatureFlags> = [];
-    for (const flag of affected) {
+    for (const flag of expandWithDependents(affected)) {
       if (next[flag] === true) {
         next[flag] = false;
         changed.push(flag);
@@ -168,6 +223,61 @@ export class VoiceRolloutController {
   private publish(): void {
     this.options.diagnostics?.setRollout(this.snapshot());
   }
+}
+
+export function invalidEnabledFlags(
+  flags: VoiceFeatureFlags,
+): Array<keyof VoiceFeatureFlags> {
+  const invalid: Array<keyof VoiceFeatureFlags> = [];
+  for (const [
+    flag,
+    dependencies,
+  ] of Object.entries(VOICE_FLAG_DEPENDENCIES) as Array<
+    [
+      keyof VoiceFeatureFlags,
+      readonly (keyof VoiceFeatureFlags)[],
+    ]
+  >) {
+    if (
+      flags[flag] === true &&
+      dependencies.some(
+        (dependency) => flags[dependency] !== true,
+      )
+    ) {
+      invalid.push(flag);
+    }
+  }
+  return invalid.sort();
+}
+
+function expandWithDependents(
+  roots: readonly (keyof VoiceFeatureFlags)[],
+): Array<keyof VoiceFeatureFlags> {
+  const expanded = new Set<keyof VoiceFeatureFlags>(roots);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [
+      dependent,
+      dependencies,
+    ] of Object.entries(VOICE_FLAG_DEPENDENCIES) as Array<
+      [
+        keyof VoiceFeatureFlags,
+        readonly (keyof VoiceFeatureFlags)[],
+      ]
+    >) {
+      if (
+        !expanded.has(dependent) &&
+        dependencies.some((dependency) =>
+          expanded.has(dependency),
+        )
+      ) {
+        expanded.add(dependent);
+        changed = true;
+      }
+    }
+  }
+  return [...expanded];
 }
 
 export function stableCohort(installationId: string): number {

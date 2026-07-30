@@ -146,6 +146,33 @@ export function decideSessionCommand(
         [],
       );
 
+    case "session.recover":
+      if (
+        state.lifecycle !== "open" &&
+        state.lifecycle !== "closing" &&
+        state.lifecycle !== "recovering" &&
+        state.lifecycle !== "faulted"
+      ) {
+        return reject("session_not_recoverable");
+      }
+      return accept(
+        [
+          event({
+            kind: "session.recovered",
+            actor: "recovery",
+            privacyClass: "metadata",
+            payload: {
+              reason: command.payload.reason,
+              previousLifecycle: state.lifecycle,
+              previousPrivacyMode: state.privacyMode,
+              previousGenerationId:
+                state.generation.currentId,
+            },
+          }),
+        ],
+        [],
+      );
+
     case "privacy.set":
       if (state.lifecycle !== "open") return reject("session_not_open");
       if (command.payload.mode === state.privacyMode) return accept([], []);

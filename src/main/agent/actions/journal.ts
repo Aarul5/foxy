@@ -477,6 +477,24 @@ export class SqliteActionJournal {
     return this.requireOutbox(outboxId);
   }
 
+  /**
+   * Startup-only lease reset. The recovery coordinator calls this before any
+   * worker is started in the new process, so an owner lost with the old
+   * process cannot delay receipt verification or ambiguity classification.
+   */
+  prepareOutboxesForRecovery(now: number): number {
+    assertEpoch(now, "now");
+    return this.db
+      .prepare(
+        `UPDATE action_outbox
+         SET state = 'pending', available_at = ?,
+             lease_owner = NULL, lease_expires_at = NULL,
+             updated_at = ?
+         WHERE state != 'done'`,
+      )
+      .run(now, now).changes;
+  }
+
   getOutbox(outboxId: string): StoredActionOutbox | null {
     assertId(outboxId, "outboxId");
     const row = this.db

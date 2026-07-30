@@ -72,7 +72,35 @@ export function projectSessionEvent(
       };
       break;
     case "session.recovered":
-      next = { ...next, lifecycle: "open" };
+      next = {
+        ...next,
+        lifecycle: "open",
+        privacyMode: "muted",
+        capture: "stopped",
+        floor: "none",
+        turn: {
+          activeTurnId: null,
+          phase: "canceled",
+          transcriptRevisionId: null,
+          contentRef: null,
+          intent: emptyTurnIntent(),
+        },
+        generation: {
+          currentId: nextGenerationAfterRecovery(
+            state.generation.currentId,
+          ),
+          status: "idle",
+          activeTurnId: null,
+          lastCanceledId: state.generation.currentId,
+        },
+        speechCandidate: null,
+        endpointCandidate: null,
+        playback: clearedPlayback("stopped"),
+        providerRequests: recoveredProviderRequests(
+          state.providerRequests,
+        ),
+        lastInterruption: null,
+      };
       break;
     case "session.faulted":
       next = {
@@ -1329,6 +1357,37 @@ function readControl(value: unknown): "mute" | "stop" {
     throw new SessionProjectionError("Invalid turn control");
   }
   return value;
+}
+
+function nextGenerationAfterRecovery(current: number): number {
+  if (
+    !Number.isSafeInteger(current) ||
+    current < 0 ||
+    current >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new SessionProjectionError(
+      "session recovery cannot advance generation",
+    );
+  }
+  return current + 1;
+}
+
+function recoveredProviderRequests(
+  requests: SessionProjection["providerRequests"],
+): SessionProjection["providerRequests"] {
+  return Object.fromEntries(
+    Object.entries(requests).map(([requestId, request]) => [
+      requestId,
+      request.status === "requested" ||
+      request.status === "streaming"
+        ? {
+            ...request,
+            status: "canceled" as const,
+            failureCategory: "process_restarted",
+          }
+        : request,
+    ]),
+  );
 }
 
 function readInterruptionMode(

@@ -117,6 +117,12 @@ export interface SessionEventStore {
     sessionId: string,
     projectorVersion: string,
   ): Promise<SessionSnapshot | null>;
+  upgradeProjectorVersion(
+    sessionId: string,
+    expectedVersion: string,
+    nextVersion: string,
+    updatedAt: number,
+  ): Promise<StoredSession>;
   listRecoverableSessions(): Promise<StoredSession[]>;
   listNonterminalEffects(sessionId: string): Promise<StoredEffect[]>;
   markEffectStarted(effectId: string, startedAt: number): Promise<StoredEffect>;
@@ -564,6 +570,44 @@ export class SqliteSessionEventStore implements SessionEventStore {
       )
       .all() as SessionRow[];
     return rows.map(sessionFromRow);
+  }
+
+  async upgradeProjectorVersion(
+    sessionId: string,
+    expectedVersion: string,
+    nextVersion: string,
+    updatedAt: number,
+  ): Promise<StoredSession> {
+    assertIdentifier(sessionId, "session id");
+    assertIdentifier(expectedVersion, "expected projector version");
+    assertIdentifier(nextVersion, "next projector version");
+    assertEpoch(updatedAt, "updatedAt");
+    const current = this.requireSession(sessionId);
+    if (current.projectorVersion === nextVersion) return current;
+    if (current.projectorVersion !== expectedVersion) {
+      throw new Error(
+        "V3 session projector version changed during recovery",
+      );
+    }
+    const effectiveTime = Math.max(updatedAt, current.updatedAt);
+    const updated = this.db
+      .prepare(
+        `UPDATE agent_sessions
+         SET projector_version = ?, updated_at = ?
+         WHERE id = ? AND projector_version = ?`,
+      )
+      .run(
+        nextVersion,
+        effectiveTime,
+        sessionId,
+        expectedVersion,
+      );
+    if (updated.changes !== 1) {
+      throw new Error(
+        "V3 session projector upgrade lost its compare-and-set",
+      );
+    }
+    return this.requireSession(sessionId);
   }
 
   async listNonterminalEffects(sessionId: string): Promise<StoredEffect[]> {

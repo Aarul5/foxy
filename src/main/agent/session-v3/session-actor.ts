@@ -30,6 +30,7 @@ import {
 } from "./projector";
 import {
   initialSessionProjection,
+  COMPATIBLE_SESSION_PROJECTOR_VERSIONS,
   SESSION_PROJECTOR_VERSION,
   type SessionProjection,
 } from "./state";
@@ -100,13 +101,25 @@ export class SessionActor {
     if (session.schemaVersion !== SESSION_EVENT_SCHEMA_VERSION) {
       throw new Error("Unsupported recovered V3 session schema");
     }
-    if (session.projectorVersion !== SESSION_PROJECTOR_VERSION) {
+    if (
+      !COMPATIBLE_SESSION_PROJECTOR_VERSIONS.has(
+        session.projectorVersion,
+      )
+    ) {
       throw new Error("Unsupported recovered V3 projector version");
     }
     const events = await readAllEvents(options.store, options.sessionId);
     const state = replaySessionEvents(options.sessionId, events);
     if (state.lastOffset !== session.lastOffset) {
       throw new Error("Recovered V3 session offset diverged from event log");
+    }
+    if (session.projectorVersion !== SESSION_PROJECTOR_VERSION) {
+      await options.store.upgradeProjectorVersion(
+        options.sessionId,
+        session.projectorVersion,
+        SESSION_PROJECTOR_VERSION,
+        Math.max((options.now ?? Date.now)(), session.updatedAt),
+      );
     }
     await options.effects.recoverNonterminal(options.sessionId);
     return new SessionActor(options, state);

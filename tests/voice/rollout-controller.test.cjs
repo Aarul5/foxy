@@ -58,39 +58,89 @@ const mediaRollback = controller.record(
 );
 eq(
   mediaRollback.disabledFlags,
-  ["v3ContinuousMedia"],
-  "privacy anomaly disables only continuous V3 media ownership",
+  [
+    "v3ContinuousMedia",
+    "v3SemanticTurn",
+    "v3ProviderEffects",
+    "v3HeardState",
+  ],
+  "privacy anomaly disables continuous V3 media and every still-enabled dependent",
 );
 ok(
   !flags.v3ContinuousMedia && flags.audioWorkletCapture,
   "media rollback preserves the legacy capture fallback",
 );
+Object.assign(flags, {
+  v3ContinuousMedia: true,
+  v3SemanticTurn: true,
+  v3ProviderEffects: true,
+  v3HeardState: true,
+  v3ReadActions: true,
+  v3WriteActions: true,
+});
 const semanticRollback = controller.record(
   "v3-semantic-safety",
   "unsafe ambient classification",
 );
-eq(
-  semanticRollback.disabledFlags,
-  ["v3SemanticTurn"],
-  "semantic safety anomaly disables only V3 semantic adjudication",
+ok(
+  semanticRollback.disabledFlags.includes("v3SemanticTurn") &&
+    semanticRollback.disabledFlags.includes("v3ProviderEffects") &&
+    semanticRollback.disabledFlags.includes("v3ReadActions") &&
+    semanticRollback.disabledFlags.includes("v3WriteActions"),
+  "semantic safety anomaly cascades through provider and action dependents",
 );
+Object.assign(flags, {
+  v3SemanticTurn: true,
+  v3ProviderEffects: true,
+  v3HeardState: true,
+  v3ReadActions: true,
+  v3WriteActions: true,
+});
 const providerRollback = controller.record(
   "v3-provider-safety",
   "provider output crossed a generation boundary",
 );
-eq(
-  providerRollback.disabledFlags,
-  ["v3ProviderEffects"],
-  "provider safety anomaly disables only actor-owned provider effects",
+ok(
+  providerRollback.disabledFlags.includes("v3ProviderEffects") &&
+    providerRollback.disabledFlags.includes("v3HeardState") &&
+    providerRollback.disabledFlags.includes("v3ReadActions") &&
+    providerRollback.disabledFlags.includes("v3WriteActions"),
+  "provider safety anomaly cascades through heard-state and action dependents",
 );
+Object.assign(flags, {
+  v3ProviderEffects: true,
+  v3HeardState: true,
+  v3ReadActions: true,
+  v3WriteActions: true,
+});
 const heardRollback = controller.record(
   "v3-heard-state",
   "playback acknowledgment identity mismatch",
 );
+ok(
+  heardRollback.disabledFlags.includes("v3HeardState") &&
+    heardRollback.disabledFlags.includes("v3WriteActions"),
+  "heard-state anomaly also disables write autonomy that depends on heard confirmation",
+);
+
+let invalidFlags = {
+  ...DEFAULT_VOICE_FEATURE_FLAGS,
+  v3HeardState: true,
+  v3WriteActions: true,
+};
+const guarded = new VoiceRolloutController({
+  installationId: "dependency-guard",
+  getFlags: () => ({ ...invalidFlags }),
+  setFlags: (next) => { invalidFlags = { ...next }; },
+});
+ok(
+  !invalidFlags.v3HeardState && !invalidFlags.v3WriteActions,
+  "startup dependency guard turns invalid child flags off and never enables parents",
+);
 eq(
-  heardRollback.disabledFlags,
-  ["v3HeardState"],
-  "heard-state anomaly disables only playback reconciliation",
+  guarded.lastRollbackRecord().signal,
+  "dependency-guard",
+  "dependency correction is explicit in rollback history",
 );
 
 report("rollout-controller");

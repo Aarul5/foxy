@@ -14,15 +14,19 @@ const policy = new VoiceV3MediaPolicy({
 
 eq(policy.current().desired, "closed", "continuous media starts fail-closed");
 const opened = policy.sync(true, "enabled");
-eq(opened.desired, "open", "explicit settings enable opens a session");
-eq(opened.privacyMode, "engaged", "enabled session listens continuously");
-ok(opened.sessionId, "open media command has an authoritative session id");
+eq(opened.desired, "closed", "rollout eligibility alone stays fail-closed");
+eq(opened.privacyMode, "muted", "startup restore cannot imply microphone consent");
+eq(opened.sessionId, null, "eligibility creates no session before a fresh gesture");
 eq(
   policy.sync(true).commandId,
   opened.commandId,
   "idempotent settings sync does not churn device commands",
 );
 
+const explicitlyEngaged = policy.setPrivacy("engaged");
+eq(explicitlyEngaged.desired, "open", "fresh user gesture opens an engaged session");
+eq(explicitlyEngaged.privacyMode, "engaged", "engaged session listens continuously");
+ok(explicitlyEngaged.sessionId, "engaged media command has an authoritative session id");
 const local = policy.setPrivacy("local_monitor");
 eq(local.desired, "open", "local monitor retains device ownership");
 eq(local.privacyMode, "local_monitor", "local monitor is explicit");
@@ -41,14 +45,21 @@ eq(
 const restarted = policy.setPrivacy("engaged");
 eq(restarted.desired, "open", "explicit engage clears the kill latch");
 ok(
-  restarted.sessionId !== opened.sessionId,
+  restarted.sessionId !== explicitlyEngaged.sessionId,
   "restart after kill creates a new session identity",
 );
 
 const disabled = policy.sync(false, "flag-disabled");
 eq(disabled.desired, "closed", "rollout disable closes continuous media");
 eq(disabled.sessionId, restarted.sessionId, "close command identifies the stopped session");
-eq(policy.sync(true).sessionId !== restarted.sessionId, true, "re-enable starts a fresh session");
+const reeligible = policy.sync(true);
+eq(reeligible.sessionId, null, "re-enable still awaits a fresh gesture");
+eq(reeligible.desired, "closed", "persisted eligibility cannot auto-resume capture");
+eq(
+  policy.setPrivacy("engaged").sessionId !== restarted.sessionId,
+  true,
+  "explicit engage after re-enable starts a fresh session",
+);
 
 eq(parseVoiceV3PrivacyMode("engaged"), "engaged", "known privacy mode parses");
 eq(parseVoiceV3PrivacyMode("always-on"), undefined, "unknown privacy mode is rejected");

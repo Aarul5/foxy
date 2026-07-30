@@ -75,6 +75,48 @@ export interface VoiceDiagnosticsSnapshot {
     lastRollbackReason?: string;
     lastRollbackAtMs?: number;
   };
+  v3: {
+    session?: {
+      sessionId: string;
+      traceId: string;
+      eventKind: string;
+      sessionOffset: number;
+      lifecycle: string;
+      privacyMode: string;
+      capture: string;
+      floor: string;
+      turnPhase: string;
+      generationId: number;
+      generationStatus: string;
+      playbackStatus: string;
+      highestAcknowledgedSample: number;
+    };
+    action?: {
+      actionId: string;
+      actionVersion: string;
+      state: string;
+      riskClass: string;
+      sideEffect: string;
+      attemptCount: number;
+      outcomeCategory?: string;
+      errorCategory?: string;
+    };
+    recovery?: {
+      sessionsScanned: number;
+      sessionsSafelyClosed: number;
+      effectsSettled: number;
+      actionsScanned: number;
+      preExecutionExpired: number;
+      inflightMarkedUnknown: number;
+      receiptsVerified: number;
+      manualReview: number;
+      issueCount: number;
+      elapsedMs: number;
+    };
+    sessionEvents: number;
+    actionTransitions: number;
+    recoveries: number;
+  };
 }
 
 interface MutableProviderState extends DiagnosticsProviderState {
@@ -119,6 +161,11 @@ export class VoiceDiagnostics {
     postCancelDrops: 0,
   };
   private rollout: VoiceDiagnosticsSnapshot["rollout"];
+  private v3: VoiceDiagnosticsSnapshot["v3"] = {
+    sessionEvents: 0,
+    actionTransitions: 0,
+    recoveries: 0,
+  };
 
   constructor(options: VoiceDiagnosticsOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -304,6 +351,75 @@ export class VoiceDiagnostics {
       : undefined;
   }
 
+  recordV3Session(value: NonNullable<
+    VoiceDiagnosticsSnapshot["v3"]["session"]
+  >): void {
+    this.v3.sessionEvents += 1;
+    this.v3.session = {
+      sessionId: safeIdentifier(value.sessionId),
+      traceId: safeIdentifier(value.traceId),
+      eventKind: safeIdentifier(value.eventKind),
+      sessionOffset: boundedInt(value.sessionOffset),
+      lifecycle: safeIdentifier(value.lifecycle),
+      privacyMode: safeIdentifier(value.privacyMode),
+      capture: safeIdentifier(value.capture),
+      floor: safeIdentifier(value.floor),
+      turnPhase: safeIdentifier(value.turnPhase),
+      generationId: boundedInt(value.generationId),
+      generationStatus: safeIdentifier(
+        value.generationStatus,
+      ),
+      playbackStatus: safeIdentifier(value.playbackStatus),
+      highestAcknowledgedSample: boundedInt(
+        value.highestAcknowledgedSample,
+      ),
+    };
+  }
+
+  recordV3Action(value: NonNullable<
+    VoiceDiagnosticsSnapshot["v3"]["action"]
+  >): void {
+    this.v3.actionTransitions += 1;
+    this.v3.action = {
+      actionId: safeIdentifier(value.actionId),
+      actionVersion: safeIdentifier(value.actionVersion),
+      state: safeIdentifier(value.state),
+      riskClass: safeIdentifier(value.riskClass),
+      sideEffect: safeIdentifier(value.sideEffect),
+      attemptCount: boundedInt(value.attemptCount),
+      outcomeCategory: value.outcomeCategory
+        ? safeIdentifier(value.outcomeCategory)
+        : undefined,
+      errorCategory: value.errorCategory
+        ? safeIdentifier(value.errorCategory)
+        : undefined,
+    };
+  }
+
+  recordV3Recovery(value: NonNullable<
+    VoiceDiagnosticsSnapshot["v3"]["recovery"]
+  >): void {
+    this.v3.recoveries += 1;
+    this.v3.recovery = {
+      sessionsScanned: boundedInt(value.sessionsScanned),
+      sessionsSafelyClosed: boundedInt(
+        value.sessionsSafelyClosed,
+      ),
+      effectsSettled: boundedInt(value.effectsSettled),
+      actionsScanned: boundedInt(value.actionsScanned),
+      preExecutionExpired: boundedInt(
+        value.preExecutionExpired,
+      ),
+      inflightMarkedUnknown: boundedInt(
+        value.inflightMarkedUnknown,
+      ),
+      receiptsVerified: boundedInt(value.receiptsVerified),
+      manualReview: boundedInt(value.manualReview),
+      issueCount: boundedInt(value.issueCount),
+      elapsedMs: boundedNumber(value.elapsedMs),
+    };
+  }
+
   enableDiagnosticMode(userInitiated: boolean, ttlMs = 10 * 60_000): boolean {
     if (!userInitiated) return false;
     this.diagnosticModeExpiresAtMs =
@@ -347,6 +463,18 @@ export class VoiceDiagnostics {
       rollout: this.rollout
         ? { ...this.rollout, disabledFlags: [...this.rollout.disabledFlags] }
         : undefined,
+      v3: {
+        ...this.v3,
+        session: this.v3.session
+          ? { ...this.v3.session }
+          : undefined,
+        action: this.v3.action
+          ? { ...this.v3.action }
+          : undefined,
+        recovery: this.v3.recovery
+          ? { ...this.v3.recovery }
+          : undefined,
+      },
     };
   }
 
@@ -366,6 +494,11 @@ export class VoiceDiagnostics {
       postCancelDrops: 0,
     };
     this.rollout = undefined;
+    this.v3 = {
+      sessionEvents: 0,
+      actionTransitions: 0,
+      recoveries: 0,
+    };
   }
 
   private provider(
