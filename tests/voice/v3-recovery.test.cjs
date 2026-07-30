@@ -603,9 +603,9 @@ function context(item, policySnapshot) {
       "utf8",
     );
     ok(
-      main.includes("new VoiceV3RecoveryCoordinator") &&
-        main.includes("await recovery.recover()"),
-      "production startup runs recovery before composing live V3 runtimes",
+      main.includes("new VoiceV3RuntimeComposition") &&
+        main.includes("await voiceV3Runtime.recover("),
+      "production startup delegates recovery to the V3-only composition before live runtimes",
     );
     ok(
       main.includes('voiceRollout.killSwitch(') &&

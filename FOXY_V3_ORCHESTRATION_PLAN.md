@@ -2511,3 +2511,43 @@ foundation rather than partially wiring live continuous capture:
 Only after Stages A–C pass and are reviewed should W04 shadow production wiring
 begin. This preserves the current user's working voice path while establishing
 the load-bearing V3 contracts correctly.
+
+## 28. Implementation ledger and release boundary
+
+The dedicated branch implements the roadmap through W13 as incremental,
+verified commits:
+
+| Work package | Commit | Result |
+| --- | --- | --- |
+| W00 | `fccf552`–`a39e84c` | Approved architecture/implementation plan isolated on the feature branch. |
+| W01 | `cca3498` | Pure V3 event, command, decision, and projection core. |
+| W02 | `dfd5991` | Additive SQLite session event store and replay/snapshot integrity. |
+| W03 | `dab9e92` | Serialized actor, append-before-effect supervision, cancellation quarantine. |
+| W04 | `b2de433` | Default-off production shadow projection. |
+| W05 | `985b545` | Main-authoritative continuous media/privacy ownership. |
+| W06 | `5358a20` | Semantic turn and explicit command-intent adjudication. |
+| W07 | `889d9e7` | Actor-owned provider route/effect contracts and streaming generation gate. |
+| W08 | `62c9b97` | Actual-heard playback ledger and context repair. |
+| W09 | `85b4a19` | Backchannel/interruption/timing policy. |
+| W10 | `c30bbfd` | Durable action authority, journal, approval, outbox, and locks. |
+| W11 | `c78f517` | Exact fixed Git-status read descriptor. |
+| W12 | `ff303f0` | Startup recovery, V3 trace projection, rollback dependencies, explicit re-engagement. |
+| W13 | `01e9f8f` | Exact reversible file write, isolated executor, verification, and compensation. |
+
+W14 adds a dedicated V3 startup composition, a content-free release evidence
+contract, an explicit legacy compatibility inventory, and fail-closed GA/write
+action/retirement guards. It does **not** assert that external qualification
+has happened.
+
+Legacy removal remains blocked until the evidence matrix in
+`docs/foxy-v3-release-readiness.md` passes, including physical device,
+clean-machine, accessibility, acoustic, privacy, soak, chaos, independent
+continuous/action canaries, two stable release cycles, and explicit product
+approval. The current manual push-to-talk path therefore remains intentional.
+
+The V3 provider ports and session authority are implemented, but the live
+production `VoiceV3ContinuousRuntime` still keeps provider effects disabled;
+the real ASR/model/TTS composition and production action manifest are later
+gated promotion work requiring credentials, devices, release infrastructure,
+and their corresponding evidence. No flag or test fixture may be interpreted
+as that evidence.

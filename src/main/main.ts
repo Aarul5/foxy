@@ -686,65 +686,36 @@ app.whenReady().then(async () => {
       diagnostics: voiceDiagnostics,
     });
     const {
-      VoiceV3TraceProjector,
-    } = require("./agent/voice/observability/v3-trace-projector") as typeof import("./agent/voice/observability/v3-trace-projector");
-    const voiceV3TraceProjector = new VoiceV3TraceProjector(
-      voiceDiagnostics,
-    );
+      VoiceV3RuntimeComposition,
+    } = require("./agent/voice/voice-v3-runtime") as typeof import("./agent/voice/voice-v3-runtime");
+    const {
+      AGENT_DB_FILENAME,
+    } = require("./agent/db") as typeof import("./agent/db");
+    const voiceV3Runtime =
+      new VoiceV3RuntimeComposition({
+        diagnostics: voiceDiagnostics,
+        rollout: voiceRollout,
+        audit: (event, metadata) =>
+          audit.voice(event, metadata),
+      });
+    const voiceV3TraceProjector =
+      voiceV3Runtime.traceProjector;
+    const voiceV3Readiness =
+      voiceV3Runtime.releaseReadiness();
+    audit.voice("v3.release_gate", {
+      stage: voiceV3Readiness.stage,
+      missing: voiceV3Readiness.missing.length,
+      failed: voiceV3Readiness.failed.length,
+      stale: voiceV3Readiness.stale.length,
+      stableReleaseCycles:
+        voiceV3Readiness.stableReleaseCycles,
+      legacyRetirementAllowed:
+        voiceV3Readiness.legacyRetirementAllowed,
+    });
     try {
-      const {
-        openAgentDb,
-        AGENT_DB_FILENAME,
-      } = require("./agent/db") as typeof import("./agent/db");
-      const {
-        VoiceV3RecoveryCoordinator,
-      } = require("./agent/session-v3/recovery-coordinator") as typeof import("./agent/session-v3/recovery-coordinator");
-      const opened = openAgentDb(
+      await voiceV3Runtime.recover(
         path.join(app.getPath("userData"), AGENT_DB_FILENAME),
       );
-      try {
-        const recovery = new VoiceV3RecoveryCoordinator({
-          db: opened.db,
-          onSessionEvent:
-            voiceV3TraceProjector.observeSessionEvent,
-          onActionState:
-            voiceV3TraceProjector.observeActionState,
-          onIssue: (issue) =>
-            audit.voice("v3.recovery_issue", issue),
-        });
-        const report = await recovery.recover();
-        voiceV3TraceProjector.observeRecovery(report);
-        audit.voice("v3.recovery_complete", {
-          sessionsScanned: report.sessions.scanned,
-          sessionsSafelyClosed:
-            report.sessions.safelyClosed,
-          effectsSettled: report.sessions.effectsSettled,
-          actionsScanned: report.actions.scanned,
-          preExecutionExpired:
-            report.actions.preExecutionExpired,
-          inflightMarkedUnknown:
-            report.actions.inflightMarkedUnknown,
-          receiptsVerified:
-            report.actions.receiptsVerified,
-          manualReview: report.actions.manualReview,
-          issues: report.issues.length,
-        });
-        if (report.issues.length > 0) {
-          voiceDiagnostics.recordAnomaly("state");
-          voiceRollout.record(
-            "v3-recovery",
-            "startup recovery reported an integrity issue",
-          );
-        }
-        if (report.actions.manualReview > 0) {
-          voiceRollout.record(
-            "v3-action-safety",
-            "action reconciliation requires manual review",
-          );
-        }
-      } finally {
-        opened.db.close();
-      }
     } catch (error) {
       audit.appError("V3 startup recovery failed", {
         category:

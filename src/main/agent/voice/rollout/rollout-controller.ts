@@ -136,7 +136,7 @@ export class VoiceRolloutController {
 
   record(
     signal: VoiceRolloutSignal,
-    detail = signal,
+    detail: string = signal,
     affectedOverride?: Array<keyof VoiceFeatureFlags>,
   ): VoiceRollbackRecord | undefined {
     const now = this.now();
