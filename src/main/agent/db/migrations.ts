@@ -244,8 +244,84 @@ const MEETING_PREPS_STATUS_SQL = `
 ALTER TABLE meeting_preps ADD COLUMN status TEXT NOT NULL DEFAULT 'prepped';
 `;
 
+// Voice orchestration V3 canonical session log. This migration is deliberately
+// additive: the current voice runtime does not read these tables, so older
+// behavior remains available while the new actor is built and evaluated.
+const V3_SESSION_EVENTS_SQL = `
+CREATE TABLE agent_sessions (
+  id                  TEXT PRIMARY KEY,
+  schema_version      INTEGER NOT NULL,
+  lifecycle           TEXT NOT NULL,
+  policy_snapshot_id  TEXT,
+  last_offset         INTEGER NOT NULL DEFAULT 0,
+  projector_version   TEXT NOT NULL,
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL,
+  ended_at            INTEGER
+);
+
+CREATE TABLE session_events (
+  event_id              TEXT PRIMARY KEY,
+  session_id            TEXT NOT NULL REFERENCES agent_sessions(id),
+  session_offset        INTEGER NOT NULL,
+  schema_version        INTEGER NOT NULL,
+  kind                  TEXT NOT NULL,
+  idempotency_key       TEXT NOT NULL,
+  trace_id              TEXT NOT NULL,
+  causation_id          TEXT,
+  correlation_id        TEXT,
+  turn_id               TEXT,
+  generation_id         INTEGER,
+  utterance_id          TEXT,
+  action_transaction_id TEXT,
+  actor                 TEXT NOT NULL,
+  policy_version        TEXT NOT NULL,
+  privacy_class         TEXT NOT NULL,
+  monotonic_ms          REAL NOT NULL,
+  occurred_at           INTEGER NOT NULL,
+  payload_json          TEXT NOT NULL,
+  payload_hash          TEXT NOT NULL,
+  UNIQUE(session_id, session_offset),
+  UNIQUE(session_id, idempotency_key)
+);
+CREATE INDEX idx_session_events_trace
+  ON session_events(trace_id, occurred_at);
+CREATE INDEX idx_session_events_turn
+  ON session_events(session_id, turn_id, session_offset);
+
+CREATE TABLE session_snapshots (
+  session_id          TEXT NOT NULL REFERENCES agent_sessions(id),
+  through_offset      INTEGER NOT NULL,
+  projector_version   TEXT NOT NULL,
+  state_json          TEXT NOT NULL,
+  state_hash          TEXT NOT NULL,
+  created_at          INTEGER NOT NULL,
+  PRIMARY KEY(session_id, through_offset, projector_version)
+);
+
+CREATE TABLE effect_journal (
+  effect_id            TEXT PRIMARY KEY,
+  session_id           TEXT NOT NULL REFERENCES agent_sessions(id),
+  turn_id              TEXT,
+  generation_id        INTEGER,
+  kind                 TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  input_hash           TEXT NOT NULL,
+  deadline_at          INTEGER NOT NULL,
+  started_at           INTEGER,
+  cancel_requested_at  INTEGER,
+  finished_at          INTEGER,
+  outcome_category     TEXT,
+  result_ref           TEXT,
+  updated_at           INTEGER NOT NULL
+);
+CREATE INDEX idx_effect_journal_recovery
+  ON effect_journal(state, updated_at);
+`;
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: "init", up: INIT_SQL },
   { version: 2, name: "meeting_preps", up: MEETING_PREPS_SQL },
   { version: 3, name: "meeting_preps_status", up: MEETING_PREPS_STATUS_SQL },
+  { version: 4, name: "v3_session_events", up: V3_SESSION_EVENTS_SQL },
 ];

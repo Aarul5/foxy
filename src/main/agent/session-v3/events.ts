@@ -113,13 +113,17 @@ export interface StoredSessionEvent<
 export interface MaterializeSessionEventInput {
   eventId: string;
   sessionId: string;
-  sessionOffset: number;
   idempotencyKey: string;
   traceId: string;
   policyVersion: string;
   monotonicMs: number;
   occurredAt: number;
   proposal: SessionEventProposal;
+}
+
+export interface MaterializeStoredSessionEventInput
+  extends MaterializeSessionEventInput {
+  sessionOffset: number;
 }
 
 const EVENT_KIND_SET = new Set<string>(SESSION_EVENT_KINDS);
@@ -129,21 +133,31 @@ const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const FORBIDDEN_PAYLOAD_KEYS =
   /^(?:pcm|pcm16|pcm32|audio|audioBytes|rawAudio|rawPcm|recording|waveform)$/i;
 
-export function materializeSessionEvent(
+export function materializeNewSessionEvent(
   input: MaterializeSessionEventInput,
-): StoredSessionEvent {
-  const event: StoredSessionEvent = {
+): NewSessionEvent {
+  const event: NewSessionEvent = {
     ...input.proposal,
     schemaVersion: SESSION_EVENT_SCHEMA_VERSION,
     eventId: input.eventId,
     sessionId: input.sessionId,
-    sessionOffset: input.sessionOffset,
     idempotencyKey: input.idempotencyKey,
     traceId: input.traceId,
     policyVersion: input.policyVersion,
     monotonicMs: input.monotonicMs,
     occurredAt: input.occurredAt,
     payloadHash: hashSessionEventPayload(input.proposal.payload),
+  };
+  validateNewSessionEvent(event);
+  return event;
+}
+
+export function materializeSessionEvent(
+  input: MaterializeStoredSessionEventInput,
+): StoredSessionEvent {
+  const event: StoredSessionEvent = {
+    ...materializeNewSessionEvent(input),
+    sessionOffset: input.sessionOffset,
   };
   validateStoredSessionEvent(event);
   return event;
