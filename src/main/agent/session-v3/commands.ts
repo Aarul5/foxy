@@ -15,7 +15,9 @@ export type FloorOwner =
 export type OverlapClassification =
   | "backchannel"
   | "interruption"
-  | "noise";
+  | "noise"
+  | "uncertain";
+export type InterruptionMode = "stop" | "correction" | "take_floor";
 export type TurnIntentClassification =
   | "conversation"
   | "control"
@@ -120,7 +122,10 @@ export type SessionCommand =
       {
         candidateId: string;
         classification: OverlapClassification;
+        confidence?: number;
         reason: string;
+        mode?: InterruptionMode;
+        evidenceVersion?: string;
       }
     >
   | CommandBase<
@@ -443,9 +448,42 @@ function validateCommandPayload(command: SessionCommand): void {
       if (
         command.payload.classification !== "backchannel" &&
         command.payload.classification !== "interruption" &&
-        command.payload.classification !== "noise"
+        command.payload.classification !== "noise" &&
+        command.payload.classification !== "uncertain"
       ) {
         throw new Error("Invalid V3 session command overlap classification");
+      }
+      if (
+        command.payload.confidence !== undefined &&
+        (!Number.isFinite(command.payload.confidence) ||
+          command.payload.confidence < 0 ||
+          command.payload.confidence > 1)
+      ) {
+        throw new Error("Invalid V3 overlap confidence");
+      }
+      if (
+        command.payload.mode !== undefined &&
+        !["stop", "correction", "take_floor"].includes(
+          command.payload.mode,
+        )
+      ) {
+        throw new Error("Invalid V3 interruption mode");
+      }
+      if (
+        command.payload.mode !== undefined &&
+        command.payload.classification !== "interruption"
+      ) {
+        throw new Error(
+          "V3 interruption mode requires interruption classification",
+        );
+      }
+      if (
+        command.payload.evidenceVersion !== undefined &&
+        (typeof command.payload.evidenceVersion !== "string" ||
+          command.payload.evidenceVersion.length < 1 ||
+          command.payload.evidenceVersion.length > 128)
+      ) {
+        throw new Error("Invalid V3 overlap evidence version");
       }
       assertReason(command.payload.reason);
       break;

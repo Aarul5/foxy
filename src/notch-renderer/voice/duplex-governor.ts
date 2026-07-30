@@ -24,9 +24,14 @@ export interface DuplexMetrics {
 
 export interface DuplexGovernorOptions {
   naturalBargeInEnabled: () => boolean;
+  semanticAuthorityEnabled?: () => boolean;
   now?: () => number;
   onModeChange?: (mode: DuplexMode, reason: string) => void;
   onDuck?: (ducked: boolean) => void;
+  onCandidate?: (evidence: {
+    nearEndFrames: number;
+    metrics: DuplexMetrics;
+  }) => void;
   onAccept?: () => void;
   minQualificationSamples?: number;
   duckFrames?: number;
@@ -48,6 +53,7 @@ export class DuplexGovernor {
   private ducked = false;
   private nearEndFrames = 0;
   private acceptedPending = false;
+  private candidateNotified = false;
   private acceptedAtMs = 0;
   private noiseFloor = 0.004;
   private promotionBlockedUntilMs = 0;
@@ -112,6 +118,7 @@ export class DuplexGovernor {
       return false;
     }
     this.acceptedPending = false;
+    this.candidateNotified = false;
     return true;
   }
 
@@ -169,6 +176,7 @@ export class DuplexGovernor {
       metrics.clippingRate < 0.1;
     if (!independent) {
       this.nearEndFrames = 0;
+      this.candidateNotified = false;
       if (this.ducked && !this.acceptedPending) this.setDucked(false);
       return;
     }
@@ -178,8 +186,17 @@ export class DuplexGovernor {
     if (
       this.mode === "full" &&
       !this.acceptedPending &&
+      !this.candidateNotified &&
       this.nearEndFrames >= Math.max(5, this.options.acceptFrames ?? 18)
     ) {
+      if (this.options.semanticAuthorityEnabled?.()) {
+        this.candidateNotified = true;
+        this.options.onCandidate?.({
+          nearEndFrames: this.nearEndFrames,
+          metrics: this.metrics(),
+        });
+        return;
+      }
       this.acceptedPending = true;
       this.acceptedAtMs = this.now();
       this.options.onAccept?.();

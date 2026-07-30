@@ -50,6 +50,26 @@ eq(qualified.consumeAcceptedBarge(), true, "accepted interruption is bound to on
 eq(qualified.consumeAcceptedBarge(), false, "accepted interruption cannot be replayed");
 ok(qualified.metrics().erleProxyDb > -20, "ERLE proxy remains observable");
 
+let semanticCandidates = 0;
+let legacyAccepts = 0;
+const semantic = new DuplexGovernor({
+  naturalBargeInEnabled: () => true,
+  semanticAuthorityEnabled: () => true,
+  now: () => now,
+  minQualificationSamples: 10,
+  duckFrames: 2,
+  acceptFrames: 8,
+  onCandidate: () => semanticCandidates++,
+  onAccept: () => legacyAccepts++,
+});
+semantic.observeDevice({ echoCancellation: true, headset: true });
+for (let i = 0; i < 10; i++) feed(semantic, 0.1);
+for (let i = 0; i < 12; i++)
+  feed(semantic, 0.1, { rms: 0.05, clippedSamples: 0 });
+eq(semanticCandidates, 1, "V3 path emits one reversible semantic candidate");
+eq(legacyAccepts, 0, "renderer cannot accept a V3 semantic interruption");
+eq(semantic.consumeAcceptedBarge(), false, "semantic candidate never masquerades as legacy preemption");
+
 const echoModes = [];
 const echo = new DuplexGovernor({
   naturalBargeInEnabled: () => true,

@@ -176,6 +176,7 @@ const baseIntent = {
   speechDurationMs: 1_400,
   continuationObserved: false,
   nonLexical: false,
+  backchannelAcousticConfidence: 0,
   echoRisk: "low",
   engagedSession: true,
   foregroundInteraction: true,
@@ -217,6 +218,7 @@ decision = adjudicator.adjudicate({
   transcript: "mm-hm",
   overlap: true,
   speechDurationMs: 420,
+  backchannelAcousticConfidence: 0.9,
   explicitCommandConfidence: 0.05,
 });
 eq(decision.classification, "backchannel", "short overlap acknowledgement is a backchannel");
@@ -229,6 +231,7 @@ decision = adjudicator.adjudicate({
   speechDurationMs: 260,
   continuationObserved: false,
   nonLexical: true,
+  backchannelAcousticConfidence: 0.9,
   explicitCommandConfidence: 0,
 });
 eq(decision.classification, "backchannel", "short non-lexical hum is a backchannel");

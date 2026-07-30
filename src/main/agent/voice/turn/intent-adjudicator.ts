@@ -12,6 +12,7 @@ export interface CommittedTurnIntentEvidence {
   speechDurationMs: number;
   continuationObserved: boolean;
   nonLexical: boolean;
+  backchannelAcousticConfidence: number;
   echoRisk: "low" | "uncertain" | "high";
   engagedSession: boolean;
   foregroundInteraction: boolean;
@@ -83,6 +84,7 @@ export class IntentAdjudicator {
       evidence.overlap &&
       evidence.speechDurationMs <= this.config.backchannelMaxMs &&
       !evidence.continuationObserved &&
+      evidence.backchannelAcousticConfidence >= 0.65 &&
       (evidence.nonLexical || isLexicalBackchannel(evidence.transcript))
     ) {
       return {
@@ -208,6 +210,7 @@ function validateEvidence(evidence: CommittedTurnIntentEvidence): void {
     evidence.speechDurationMs < 0 ||
     typeof evidence.continuationObserved !== "boolean" ||
     typeof evidence.nonLexical !== "boolean" ||
+    !isProbability(evidence.backchannelAcousticConfidence) ||
     !["low", "uncertain", "high"].includes(evidence.echoRisk) ||
     typeof evidence.engagedSession !== "boolean" ||
     typeof evidence.foregroundInteraction !== "boolean" ||

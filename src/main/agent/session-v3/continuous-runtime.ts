@@ -18,6 +18,10 @@ import {
   IntentAdjudicator,
   type CommittedTurnIntentEvidence,
 } from "../voice/turn/intent-adjudicator";
+import {
+  OverlapClassifier,
+  type OverlapDecision,
+} from "../voice/turn/overlap-classifier";
 import type {
   SemanticTranscriptRevision,
   SemanticTurnSignal,
@@ -27,6 +31,10 @@ import {
   deterministicHeardContentReferences,
   type HeardContentReferenceStore,
 } from "./heard-state";
+import {
+  FINAL_PLAYBACK_ACK_TIMEOUT_MS,
+  FinalPlaybackAckBarrier,
+} from "./interruption-recovery";
 
 export interface VoiceV3ContinuousTranscriptObservation {
   revision: SemanticTranscriptRevision;
@@ -34,6 +42,10 @@ export interface VoiceV3ContinuousTranscriptObservation {
   foregroundInteraction: boolean;
   continuationObserved: boolean;
   nonLexical: boolean;
+  backchannelAcousticConfidence?: number;
+  prosodyContinuationConfidence?: number;
+  renderCorrelation?: number;
+  clippingRate?: number;
   recentAssistantPromptMs?: number;
 }
 
@@ -74,6 +86,11 @@ export class VoiceV3ContinuousRuntime {
   private lastSourceSampleEnd = 0;
   private readonly detector: BaselineSemanticTurnDetector;
   private readonly adjudicator = new IntentAdjudicator();
+  private readonly overlapClassifier = new OverlapClassifier();
+  private readonly finalPlaybackAck = new FinalPlaybackAckBarrier();
+  private finalPlaybackAckTimer:
+    | ReturnType<typeof setTimeout>
+    | undefined;
   private readonly transcripts = new Map<
     string,
     VoiceV3ContinuousTranscriptObservation
@@ -201,6 +218,21 @@ export class VoiceV3ContinuousRuntime {
       ) {
         throw new Error("continuous playback utterance mismatch");
       }
+      if (
+        acknowledgement.type === "stopped" &&
+        state.playback.status === "stopped" &&
+        state.playback.utteranceId === acknowledgement.utteranceId &&
+        state.playback.generationId === acknowledgement.generationId
+      ) {
+        this.finalPlaybackAck.acknowledge(acknowledgement);
+        this.clearFinalPlaybackAckTimer();
+        this.diagnostic("intent_decision", {
+          category: "late_final_playback_ack_after_repair",
+          classification: "ignored_conservatively",
+          actionPermission: "forbidden",
+        });
+        return;
+      }
       const common = {
         utteranceId: acknowledgement.utteranceId,
         generationId: acknowledgement.generationId,
@@ -246,6 +278,11 @@ export class VoiceV3ContinuousRuntime {
         "speaker",
         acknowledgement.acknowledgementId,
       );
+      if (
+        this.finalPlaybackAck.acknowledge(acknowledgement)
+      ) {
+        this.clearFinalPlaybackAckTimer();
+      }
       const repaired = await buildPlaybackReconciliation(
         this.actor.getSnapshot(),
         acknowledgement.utteranceId,
@@ -272,6 +309,8 @@ export class VoiceV3ContinuousRuntime {
       return;
     }
     this.closing = true;
+    this.clearFinalPlaybackAckTimer();
+    this.finalPlaybackAck.clear();
     await this.chain;
     await this.applySignals(this.detector.reset(), "continuous-dispose");
     const state = this.actor.getSnapshot();
@@ -404,6 +443,10 @@ export class VoiceV3ContinuousRuntime {
     traceId: string,
   ): Promise<void> {
     let state = this.actor.getSnapshot();
+    const transcript = this.transcripts.get(signal.candidateId);
+    if (!transcript) {
+      throw new Error("committed semantic turn lacks transcript evidence");
+    }
     if (!state.endpointCandidate) {
       await this.dispatch(
         "endpoint.candidate",
@@ -415,6 +458,90 @@ export class VoiceV3ContinuousRuntime {
         "turn_detector",
         traceId,
       );
+      state = this.actor.getSnapshot();
+    }
+    if (signal.overlap) {
+      const overlap = this.overlapClassifier.classify({
+        candidateId: signal.candidateId,
+        transcript: transcript.transcript,
+        transcriptStable:
+          transcript.revision.final ||
+          transcript.revision.stability >= 0.85,
+        speechDurationMs: signal.speechDurationMs,
+        continuationObserved: transcript.continuationObserved,
+        nonLexical: transcript.nonLexical,
+        echoRisk:
+          (transcript.renderCorrelation ?? 0) >= 0.82
+            ? "high"
+            : "low",
+        renderCorrelation: transcript.renderCorrelation ?? 0,
+        clippingRate: transcript.clippingRate ?? 0,
+        backchannelAcousticConfidence:
+          transcript.backchannelAcousticConfidence ??
+          (transcript.nonLexical ? 0.75 : 0),
+        prosodyContinuationConfidence:
+          transcript.prosodyContinuationConfidence ?? 0,
+        directedSpeechConfidence:
+          transcript.revision.directedSpeechConfidence,
+        language: transcript.revision.language,
+      });
+      if (overlap.classification === "interruption") {
+        this.finalPlaybackAck.arm(
+          state,
+          (this.options.now ?? Date.now)(),
+          overlap.mode === "stop"
+            ? "deterministic_stop"
+            : "confirmed_interruption",
+        );
+      }
+      await this.dispatchOverlap(
+        signal.candidateId,
+        overlap,
+        traceId,
+      );
+      this.diagnostic("intent_decision", {
+        candidateId: signal.candidateId,
+        classification: overlap.classification,
+        actionPermission: "forbidden",
+        category: overlap.reason,
+      });
+      if (overlap.classification === "interruption") {
+        this.scheduleFinalPlaybackAckTimeout();
+        state = this.actor.getSnapshot();
+      } else {
+        if (overlap.classification === "uncertain") {
+          state = this.actor.getSnapshot();
+          if (
+            state.endpointCandidate?.candidateId === signal.candidateId
+          ) {
+            await this.dispatch(
+              "endpoint.revoke",
+              {
+                candidateId: signal.candidateId,
+                reason: "uncertain_overlap",
+              },
+              "turn_detector",
+              traceId,
+            );
+          }
+          if (
+            this.actor.getSnapshot().speechCandidate?.candidateId ===
+            signal.candidateId
+          ) {
+            await this.dispatch(
+              "speech.candidate.end",
+              {
+                candidateId: signal.candidateId,
+                reason: "uncertain_overlap_timeout",
+              },
+              "turn_detector",
+              traceId,
+            );
+          }
+        }
+        this.transcripts.delete(signal.candidateId);
+        return;
+      }
     }
     const turnId = `turn-${signal.candidateId}`;
     await this.dispatch(
@@ -428,10 +555,6 @@ export class VoiceV3ContinuousRuntime {
       "turn_detector",
       traceId,
     );
-    const transcript = this.transcripts.get(signal.candidateId);
-    if (!transcript) {
-      throw new Error("committed semantic turn lacks transcript evidence");
-    }
     const decision = this.adjudicator.adjudicate({
       decisionId: `decision-${signal.candidateId}`,
       committed: true,
@@ -443,6 +566,9 @@ export class VoiceV3ContinuousRuntime {
       speechDurationMs: signal.speechDurationMs,
       continuationObserved: transcript.continuationObserved,
       nonLexical: transcript.nonLexical,
+      backchannelAcousticConfidence:
+        transcript.backchannelAcousticConfidence ??
+        (transcript.nonLexical ? 0.75 : 0),
       echoRisk: state.speechCandidate?.overlap
         ? "uncertain"
         : "low",
@@ -470,6 +596,92 @@ export class VoiceV3ContinuousRuntime {
       classification: decision.classification,
       actionPermission: decision.actionPermission,
       category: decision.reason,
+    });
+  }
+
+  private async dispatchOverlap(
+    candidateId: string,
+    decision: OverlapDecision,
+    traceId: string,
+  ): Promise<void> {
+    await this.dispatch(
+      "overlap.classify",
+      {
+        candidateId,
+        classification: decision.classification,
+        confidence: decision.confidence,
+        reason: decision.reason,
+        ...(decision.mode ? { mode: decision.mode } : {}),
+        evidenceVersion: decision.evidenceVersion,
+      },
+      "turn_detector",
+      traceId,
+    );
+  }
+
+  private scheduleFinalPlaybackAckTimeout(): void {
+    this.clearFinalPlaybackAckTimer();
+    const deadline = this.finalPlaybackAck.deadlineAtMs();
+    if (deadline === undefined) return;
+    const delay = Math.max(
+      0,
+      Math.min(
+        FINAL_PLAYBACK_ACK_TIMEOUT_MS,
+        deadline - (this.options.now ?? Date.now)(),
+      ),
+    );
+    this.finalPlaybackAckTimer = setTimeout(() => {
+      this.finalPlaybackAckTimer = undefined;
+      void this.enqueue(() => this.expireFinalPlaybackAck()).catch(
+        () => undefined,
+      );
+    }, delay);
+  }
+
+  private clearFinalPlaybackAckTimer(): void {
+    if (this.finalPlaybackAckTimer !== undefined) {
+      clearTimeout(this.finalPlaybackAckTimer);
+      this.finalPlaybackAckTimer = undefined;
+    }
+  }
+
+  private async expireFinalPlaybackAck(): Promise<void> {
+    const payload = this.finalPlaybackAck.expire(
+      (this.options.now ?? Date.now)(),
+    );
+    if (!payload) return;
+    const state = this.actor.getSnapshot();
+    if (
+      state.playback.status !== "playing" ||
+      state.playback.utteranceId !== payload.utteranceId ||
+      state.playback.generationId !== payload.generationId
+    ) {
+      return;
+    }
+    const traceId = `playback-timeout-${payload.utteranceId}`;
+    await this.dispatch(
+      "playback.stopped",
+      payload,
+      "recovery",
+      traceId,
+    );
+    const repaired = await buildPlaybackReconciliation(
+      this.actor.getSnapshot(),
+      payload.utteranceId,
+      payload.reason,
+      this.options.heardContentReferences ??
+        deterministicHeardContentReferences,
+    );
+    await this.dispatch(
+      "playback.reconcile",
+      repaired,
+      "recovery",
+      `${traceId}:repair`,
+    );
+    this.diagnostic("intent_decision", {
+      category: "final_playback_ack_timeout",
+      classification: "recovered_conservatively",
+      actionPermission: "forbidden",
     });
   }
 
@@ -561,10 +773,24 @@ function validateTranscriptObservation(
     observation.transcript.length > 16_000 ||
     typeof observation.foregroundInteraction !== "boolean" ||
     typeof observation.continuationObserved !== "boolean" ||
-    typeof observation.nonLexical !== "boolean"
+    typeof observation.nonLexical !== "boolean" ||
+    !optionalProbability(observation.backchannelAcousticConfidence) ||
+    !optionalProbability(observation.prosodyContinuationConfidence) ||
+    !optionalProbability(observation.renderCorrelation) ||
+    !optionalProbability(observation.clippingRate)
   ) {
     throw new Error("Invalid continuous transcript observation");
   }
+}
+
+function optionalProbability(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= 0 &&
+      value <= 1)
+  );
 }
 
 function safeId(value: string, fallback: number): string {

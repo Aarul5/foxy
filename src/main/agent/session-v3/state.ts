@@ -8,7 +8,7 @@ import type {
   TtsAlignmentSegment,
 } from "./commands";
 
-export const SESSION_PROJECTOR_VERSION = "v3.3.0";
+export const SESSION_PROJECTOR_VERSION = "v3.4.0";
 
 export type SessionLifecycle =
   | "new"
@@ -192,8 +192,15 @@ export interface SessionProjection {
     | null
     | {
         candidateId: string;
-        classification: "backchannel" | "interruption" | "noise";
+        classification:
+          | "backchannel"
+          | "interruption"
+          | "noise"
+          | "uncertain";
         generationId: number;
+        confidence: number | null;
+        mode: "stop" | "correction" | "take_floor" | null;
+        evidenceVersion: string | null;
       };
   invariantViolationCount: number;
 }

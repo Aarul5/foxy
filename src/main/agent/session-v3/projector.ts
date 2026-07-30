@@ -525,20 +525,29 @@ export function projectSessionEvent(
     }
     case "interruption.candidate":
       break;
+    case "interruption.uncertain":
     case "interruption.backchannel":
     case "interruption.confirmed":
     case "interruption.false_positive": {
       const classification =
-        event.kind === "interruption.backchannel"
+        event.kind === "interruption.uncertain"
+          ? "uncertain"
+          : event.kind === "interruption.backchannel"
           ? "backchannel"
           : event.kind === "interruption.confirmed"
             ? "interruption"
             : "noise";
-      if (classification === "backchannel") {
+      if (
+        classification === "backchannel" ||
+        classification === "uncertain"
+      ) {
         assertState(
           !!state.speechCandidate &&
-            state.speechCandidate.candidateId === event.payload.candidateId,
-          "backchannel must classify the active speech candidate",
+            state.speechCandidate.candidateId ===
+              event.payload.candidateId &&
+            (classification !== "uncertain" ||
+              state.playback.status === "playing"),
+          `${classification} must classify the active overlap candidate`,
           event,
         );
       }
@@ -559,11 +568,32 @@ export function projectSessionEvent(
           classification,
           generationId:
             event.generationId ?? state.generation.currentId,
+          confidence:
+            event.payload.confidence === undefined
+              ? null
+              : readProbability(event.payload.confidence, "confidence"),
+          mode:
+            event.payload.mode === undefined
+              ? null
+              : readInterruptionMode(event.payload.mode),
+          evidenceVersion:
+            event.payload.evidenceVersion === undefined
+              ? null
+              : readId(event.payload.evidenceVersion, "evidenceVersion"),
         },
-        speechCandidate: null,
+        speechCandidate:
+          classification === "uncertain"
+            ? state.speechCandidate
+            : null,
+        endpointCandidate:
+          classification === "uncertain"
+            ? state.endpointCandidate
+            : null,
         floor:
           classification === "interruption"
             ? "user"
+            : classification === "uncertain"
+              ? "shared"
             : state.playback.status === "playing"
               ? "assistant"
               : state.floor,
@@ -1297,6 +1327,19 @@ function readActionPermission(
 function readControl(value: unknown): "mute" | "stop" {
   if (value !== "mute" && value !== "stop") {
     throw new SessionProjectionError("Invalid turn control");
+  }
+  return value;
+}
+
+function readInterruptionMode(
+  value: unknown,
+): "stop" | "correction" | "take_floor" {
+  if (
+    value !== "stop" &&
+    value !== "correction" &&
+    value !== "take_floor"
+  ) {
+    throw new SessionProjectionError("Invalid interruption mode");
   }
   return value;
 }

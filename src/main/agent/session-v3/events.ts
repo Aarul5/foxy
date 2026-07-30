@@ -35,6 +35,7 @@ export const SESSION_EVENT_KINDS = [
   "generation.completed",
   "generation.failed",
   "interruption.candidate",
+  "interruption.uncertain",
   "interruption.backchannel",
   "interruption.confirmed",
   "interruption.false_positive",

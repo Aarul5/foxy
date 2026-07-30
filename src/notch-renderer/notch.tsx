@@ -168,6 +168,7 @@ function MascotApp() {
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
   const neuralVadRef = useRef(false);
+  const v3SemanticTurnRef = useRef(false);
   const unifiedSpeakerRef = useRef(false);
   const naturalBargeInRef = useRef(false);
 
@@ -211,6 +212,8 @@ function MascotApp() {
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
+      v3SemanticTurnRef.current =
+        s?.voiceFeatureFlags?.v3SemanticTurn === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -224,6 +227,8 @@ function MascotApp() {
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
+      v3SemanticTurnRef.current =
+        s?.voiceFeatureFlags?.v3SemanticTurn === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -313,6 +318,9 @@ function MascotApp() {
             duplexGovernor = new DuplexGovernor({
               naturalBargeInEnabled: () =>
                 naturalBargeInRef.current && audioWorkletCaptureRef.current,
+              semanticAuthorityEnabled: () =>
+                v3SemanticTurnRef.current &&
+                orchestrationEnabledRef.current,
               onModeChange: (mode, reason) => {
                 console.log(`[VOICE:duplex] mode=${mode} reason=${reason}`);
                 window.foxy.voiceDiagnosticsAudio({
@@ -321,6 +329,11 @@ function MascotApp() {
                 });
               },
               onDuck: (ducked) => voiceTts?.setDucked(ducked),
+              onCandidate: () => {
+                window.foxy.voiceDiagnosticsAudio({
+                  duplexReason: "semantic-interruption-candidate",
+                });
+              },
               onAccept: () => {
                 // Acoustic acceptance mutes locally first; main invalidates the
                 // generation and aborts providers in parallel. Wake capture is

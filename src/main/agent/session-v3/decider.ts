@@ -352,6 +352,36 @@ export function decideSessionCommand(
       ) {
         return reject("speech_candidate_mismatch");
       }
+      const overlapPayload = {
+        candidateId: command.payload.candidateId,
+        reason: command.payload.reason,
+        ...(command.payload.confidence !== undefined
+          ? { confidence: command.payload.confidence }
+          : {}),
+        ...(command.payload.mode
+          ? { mode: command.payload.mode }
+          : {}),
+        ...(command.payload.evidenceVersion
+          ? { evidenceVersion: command.payload.evidenceVersion }
+          : {}),
+      };
+      if (command.payload.classification === "uncertain") {
+        if (state.playback.status !== "playing") {
+          return reject("no_interruptible_playback");
+        }
+        return accept(
+          [
+            event({
+              kind: "interruption.uncertain",
+              actor: command.actor,
+              privacyClass: "metadata",
+              generationId: state.generation.currentId,
+              payload: overlapPayload,
+            }),
+          ],
+          [],
+        );
+      }
       if (command.payload.classification === "backchannel") {
         return accept(
           [
@@ -360,10 +390,7 @@ export function decideSessionCommand(
               actor: command.actor,
               privacyClass: "metadata",
               generationId: state.generation.currentId,
-              payload: {
-                candidateId: command.payload.candidateId,
-                reason: command.payload.reason,
-              },
+              payload: overlapPayload,
             }),
           ],
           state.playback.status === "playing"
@@ -384,10 +411,7 @@ export function decideSessionCommand(
               actor: command.actor,
               privacyClass: "metadata",
               generationId: state.generation.currentId,
-              payload: {
-                candidateId: command.payload.candidateId,
-                reason: command.payload.reason,
-              },
+              payload: overlapPayload,
             }),
           ],
           state.playback.status === "playing"
@@ -414,10 +438,7 @@ export function decideSessionCommand(
             actor: command.actor,
             privacyClass: "metadata",
             generationId: canceledGenerationId,
-            payload: {
-              candidateId: command.payload.candidateId,
-              reason: command.payload.reason,
-            },
+            payload: overlapPayload,
           }),
           event({
             kind: "generation.cancel_requested",
