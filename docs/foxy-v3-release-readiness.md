@@ -80,6 +80,14 @@ hardware latency: the V3 actor was effectively shadow/scaffolding while the
 legacy trigger-window pipeline remained the live authority. Calling that state
 a completed V3 experience was incorrect.
 
+A runtime recheck immediately before this cutover found the persisted
+installation still had no `voiceOrchestrationVersion`,
+`v3SemanticTurn=false`, and `v3ProviderEffects=false`. The latest log also
+ended with an uncaught `VoiceGenerationSupersededError` when a canceled
+generation emitted a late stream delta. The migration corrects the former;
+`GenerationQuarantine.accept` now drops and audits a stale event-emitter delta
+without throwing outside the provider promise.
+
 ## Repository verification — current branch
 
 The V3-default cutover currently passes:
@@ -89,6 +97,8 @@ The V3-default cutover currently passes:
 - production notch-renderer Vite build;
 - continuous-turn capture tests (pre-roll, sub-two-second endpoint,
   assistant-playback exclusion, and clean next-turn reset);
+- generation-quarantine tests proving a late stream callback is dropped
+  without an uncaught exception;
 - V3 live-default tests (wake-free turn, actor-owned effect, backchannel,
   interruption cancellation, and playback-completion boundary); and
 - the complete voice regression suite: **109/109 harnesses passed**.

@@ -32,6 +32,10 @@ check("delivers a current result", () => {
 });
 
 generation = 5;
+check("drops a late stream callback without throwing", () => {
+  assert.strictEqual(quarantine.accept(4, "brain-stream-delta"), false);
+});
+
 check("rejects an old non-cancellable result", () => {
   assert.throws(
     () => quarantine.assertCurrent(4, "tool-result"),
@@ -53,9 +57,9 @@ check("records metadata without content", () => {
   assert.deepStrictEqual(events[0], {
     capturedGeneration: 4,
     currentGeneration: 5,
-    source: "tool-result",
+    source: "brain-stream-delta",
   });
-  assert.strictEqual(quarantine.quarantinedCount(), 2);
+  assert.strictEqual(quarantine.quarantinedCount(), 3);
 });
 
 check("identifies superseded errors across module boundaries", () => {

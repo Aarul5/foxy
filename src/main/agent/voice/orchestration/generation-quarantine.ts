@@ -47,15 +47,26 @@ export class GenerationQuarantine {
     return this.options.currentGeneration();
   }
 
-  assertCurrent(capturedGeneration: number, source: string): void {
+  /**
+   * Non-throwing guard for event-emitter callbacks. A thrown exception inside
+   * a stdout/data listener escapes the promise that owns the provider turn,
+   * so stale streaming deltas must be dropped at this boundary.
+   */
+  accept(capturedGeneration: number, source: string): boolean {
     const currentGeneration = this.options.currentGeneration();
-    if (capturedGeneration === currentGeneration) return;
+    if (capturedGeneration === currentGeneration) return true;
     this.quarantined += 1;
     this.options.onQuarantine?.({
       capturedGeneration,
       currentGeneration,
       source,
     });
+    return false;
+  }
+
+  assertCurrent(capturedGeneration: number, source: string): void {
+    if (this.accept(capturedGeneration, source)) return;
+    const currentGeneration = this.options.currentGeneration();
     throw new VoiceGenerationSupersededError(
       capturedGeneration,
       currentGeneration,

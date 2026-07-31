@@ -3080,10 +3080,14 @@ app.whenReady().then(async () => {
               model,
               authorization,
               (t: string, m: number) => {
-                generationQuarantine.assertCurrent(
-                  generation,
-                  "brain-stream-delta",
-                );
+                if (
+                  !generationQuarantine.accept(
+                    generation,
+                    "brain-stream-delta",
+                  )
+                ) {
+                  return;
+                }
                 if (!first) {
                   first = Date.now();
                   if (context)
