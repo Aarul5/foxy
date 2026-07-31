@@ -8,7 +8,7 @@ const wake = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/wake-list
 const edge = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/audio-edge.ts"), "utf8");
 const recorder = fs.readFileSync(path.join(ROOT, "src/notch-renderer/voice/recorder.ts"), "utf8");
 
-ok(flags.includes("audioWorkletCapture: false"), "AudioWorklet capture remains default-off");
+ok(flags.includes("audioWorkletCapture: true"), "V3 AudioWorklet capture is default-on");
 ok(notch.includes("s?.voiceFeatureFlags?.audioWorkletCapture === true"), "renderer reads the independent capture flag");
 ok(notch.includes("? new AudioWorkletCapture({"), "feature-on foreground capture uses the bounded worklet facade");
 ok(notch.includes("neuralVadRef.current =") && notch.includes("new LocalVoiceActivityClassifier()"), "neural VAD flag wires a production local classifier");

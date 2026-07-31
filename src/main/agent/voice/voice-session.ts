@@ -80,6 +80,9 @@ export class VoiceSession implements InteractionChannel {
   // Current utterance came from outside the mic flow (wake ride-along) — all
   // speech this turn must bypass the renderer's idle guard.
   private oobTurn = false;
+  // V3 engaged sessions keep listening on the continuous media edge. They
+  // must not reopen the legacy record/submit controller after each reply.
+  private followUpTurn = true;
   private activeStream: StreamingSpeech | null = null;
   // The current sessionId came from disk, not this run — if its first turn
   // fails, drop it and retry fresh (a dead CLI session must not brick a turn).
@@ -119,9 +122,10 @@ export class VoiceSession implements InteractionChannel {
 
   async handleUtterance(
     text: string,
-    opts?: { outOfBand?: boolean },
+    opts?: { outOfBand?: boolean; followUp?: boolean },
   ): Promise<void> {
     this.oobTurn = !!opts?.outOfBand;
+    this.followUpTurn = opts?.followUp !== false;
     // A write is awaiting confirmation — this utterance is the yes/no for it.
     if (this.pendingConfirm) {
       await this.resolveConfirm(text);
@@ -235,7 +239,7 @@ export class VoiceSession implements InteractionChannel {
       await this.converseBatch(text, model, authorization);
       return;
     }
-    const stream = this.deps.speakStream!(this.oobTurn, true);
+    const stream = this.deps.speakStream!(this.oobTurn, this.followUpTurn);
     this.activeStream = stream;
     try {
       const reply = await this.deps.brain.askStream!(

@@ -18,7 +18,7 @@ ok(notch.includes("abort: (payload) => window.foxy.voiceAbort(payload)"), "typed
 ok(main.includes("voiceDiagnostics.recordAudio({") && main.includes('audit.voice("audio.diagnostics"'), "duplex mode and device behavior reach memory diagnostics and durable audit");
 ok(main.includes('settingsManager.get("voiceFeatureFlags").naturalBargeIn === true'), "main independently validates natural barge-in rollout flag");
 ok(main.includes("preemptedRaw === true"), "preempted wake transcript cannot double-abort generation");
-ok(flags.includes("naturalBargeIn: false"), "natural barge-in remains default-off");
+ok(flags.includes("naturalBargeIn: true"), "natural barge-in is enabled by default for V3");
 ok(main.includes("transcribeProviderPcm(pcm"), "replacement wake transcript remains local regardless of cloud shutdown latency");
 
 report("natural-barge-wiring");

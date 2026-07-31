@@ -938,6 +938,18 @@ app.whenReady().then(async () => {
     ipcMain.on(IPC.VOICE_V3_DEVICE_ACK, voiceV3DeviceAckHandler);
     type VoiceV3ContinuousRuntimeHandle = {
       observeAcoustic(evidence: VoiceV3AcousticEvidence): Promise<void>;
+      observeTranscriptWindow(window: {
+        transcript: string;
+        durationMs: number;
+        duringAssistantSpeech: boolean;
+        foregroundInteraction?: boolean;
+        renderCorrelation?: number;
+        occurredAtMs?: number;
+      }): Promise<void>;
+      observePlaybackLifecycle(event: {
+        type: "started" | "completed" | "flushed";
+        occurredAtMs: number;
+      }): Promise<void>;
       observePlaybackAcknowledgement(
         acknowledgement: VoiceV3PlaybackAcknowledgement,
       ): Promise<void>;
@@ -1014,6 +1026,85 @@ app.whenReady().then(async () => {
               sessionId: command.sessionId,
               policyVersion: "foxy-v3-semantic-v1",
               createId: randomUUID,
+              effectRunners: [
+                {
+                  kind: "device.start_capture",
+                  generationPolicy: "session",
+                  run: async () => ({ outcomeCategory: "media_edge_live" }),
+                },
+                {
+                  kind: "device.stop_capture",
+                  generationPolicy: "session",
+                  run: async (effect) => {
+                    if (effect.kind !== "device.stop_capture") return;
+                    publishVoiceV3DeviceCommand(
+                      voiceV3MediaPolicy.setPrivacy(
+                        "muted",
+                        effect.reason,
+                      ),
+                    );
+                    return { outcomeCategory: "microphone_muted" };
+                  },
+                },
+                {
+                  kind: "speaker.flush",
+                  generationPolicy: "target",
+                  run: async (effect) => {
+                    if (effect.kind !== "speaker.flush") return;
+                    stopVoiceOutput(effect.reason, true);
+                    return { outcomeCategory: "playback_flushed" };
+                  },
+                },
+                {
+                  kind: "speaker.resume",
+                  generationPolicy: "target",
+                  run: async () => ({ outcomeCategory: "playback_resumed" }),
+                },
+                {
+                  kind: "generation.abort",
+                  generationPolicy: "target",
+                  run: async (effect) => {
+                    if (effect.kind !== "generation.abort") return;
+                    voiceToolRouter.invalidateActive(effect.reason);
+                    voiceBrain.abort();
+                    return { outcomeCategory: "providers_aborted" };
+                  },
+                },
+              ],
+              executeConversationTurn:
+                settingsManager.get("voiceFeatureFlags").v3ProviderEffects ===
+                true
+                  ? async (turn, context) => {
+                      const abort = () => {
+                        voiceBrain.abort();
+                        stopVoiceOutput("v3-generation-aborted", true);
+                      };
+                      context.signal.addEventListener("abort", abort, {
+                        once: true,
+                      });
+                      try {
+                        beginInputTrace(turn.traceId);
+                        await legacyVoiceSession.handleUtterance(
+                          turn.transcript,
+                          { outOfBand: true, followUp: false },
+                        );
+                        return {
+                          resultRef: `live-model-result-${turn.generationId}`,
+                        };
+                      } finally {
+                        context.signal.removeEventListener("abort", abort);
+                      }
+                    }
+                  : undefined,
+              onTurnDecision: (decision) => {
+                audit.voice("v3.live_turn_decision", {
+                  candidateId: decision.candidateId,
+                  classification: decision.classification,
+                  actionPermission: decision.actionPermission,
+                  overlap: decision.overlap,
+                  reason: decision.reason,
+                });
+              },
               onSessionEvent:
                 voiceV3TraceProjector.observeSessionEvent,
               onDiagnostic: (diagnostic) => {
@@ -2399,6 +2490,20 @@ app.whenReady().then(async () => {
         ) {
           return;
         }
+        const v3Runtime = voiceV3ContinuousRuntime;
+        if (v3Runtime && settingsManager.get("voiceFeatureFlags").v3ProviderEffects) {
+          void v3Runtime
+            .observePlaybackLifecycle({
+              type: event.type,
+              occurredAtMs: event.occurredAtMs,
+            })
+            .catch((error: unknown) => {
+              audit.appError("V3 playback lifecycle failed", {
+                category:
+                  error instanceof Error ? error.name : "unknown_error",
+              });
+            });
+        }
         if (event.type === "started") {
           void conversationManager.markPlaybackStarted(event.segmentId);
         } else if (event.type === "completed") {
@@ -3124,7 +3229,10 @@ app.whenReady().then(async () => {
     // only covers live settings toggles.
     const wakeShouldListen = () =>
       (settingsManager.get("voiceEnabled") ?? false) &&
-      (settingsManager.get("voiceWakeEnabled") ?? false);
+      (settingsManager.get("voiceFeatureFlags").v3ContinuousMedia === true &&
+      settingsManager.get("voiceFeatureFlags").v3SemanticTurn === true
+        ? true
+        : (settingsManager.get("voiceWakeEnabled") ?? false));
     ipcMain.handle(IPC.VOICE_WAKE_GET, () => wakeShouldListen());
     settingsManager.onChange(() =>
       notchWindow.safeSend(IPC.VOICE_WAKE_STATE, wakeShouldListen()),
@@ -3284,6 +3392,50 @@ app.whenReady().then(async () => {
     const isCaptureTraceId = (value: unknown): value is string =>
       typeof value === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9-]{7,127}$/.test(value);
+    const v3LiveTranscriptEligible = (): boolean => {
+      const flags = settingsManager.get("voiceFeatureFlags");
+      const media = voiceV3MediaPolicy.current();
+      return (
+        flags.v3SemanticTurn === true &&
+        flags.v3ProviderEffects === true &&
+        media.desired === "open" &&
+        media.privacyMode === "engaged" &&
+        !!media.sessionId
+      );
+    };
+    const submitV3LiveTranscript = async (
+      text: string,
+      durationMs: number,
+      duringAssistantSpeech: boolean,
+      renderCorrelation = 0,
+    ): Promise<boolean> => {
+      if (!v3LiveTranscriptEligible()) return false;
+      const runtime = voiceV3ContinuousRuntime;
+      if (!runtime) {
+        audit.voice("v3.live_transcript_rejected", {
+          category: "runtime-unavailable",
+        });
+        voiceRollout.record(
+          "v3-semantic-safety",
+          "live transcript arrived before runtime",
+        );
+        return true;
+      }
+      await runtime.observeTranscriptWindow({
+        transcript: text,
+        durationMs: Math.max(200, Math.min(120_000, durationMs)),
+        duringAssistantSpeech,
+        foregroundInteraction: true,
+        renderCorrelation,
+        occurredAtMs: Date.now(),
+      });
+      audit.voice("v3.live_transcript_submitted", {
+        duringAssistantSpeech,
+        durationMs: Math.round(durationMs),
+        characters: text.length,
+      });
+      return true;
+    };
 
     const handleCapturedAudio = async (
       pcm: Float32Array,
@@ -3301,7 +3453,13 @@ app.whenReady().then(async () => {
       const sttStartedAtMs = Date.now();
       try {
         const text = (await transcribeProviderPcm(pcm, traceId)).trim();
-        await handleFinalTranscript(text, traceId, sttStartedAtMs, "batch");
+        await handleFinalTranscript(
+          text,
+          traceId,
+          sttStartedAtMs,
+          "batch",
+          endpointAtMs - captureStartedAtMs,
+        );
       } catch (e) {
         console.log("[VOICE] transcribe/handle failed:", String(e));
         stopVoiceOutput("transcribe-failed");
@@ -3315,6 +3473,7 @@ app.whenReady().then(async () => {
       traceId: string,
       sttStartedAtMs: number,
       source: "streaming" | "batch" | "batch-fallback",
+      speechDurationMs = 1_000,
     ): Promise<void> {
       const text = rawText.trim();
       beginInputTrace(traceId);
@@ -3328,6 +3487,15 @@ app.whenReady().then(async () => {
         stopVoiceOutput("empty-transcript");
         if (orchestrationEnabled())
           void conversationManager.cancel("empty-transcript");
+        return;
+      }
+      if (
+        await submitV3LiveTranscript(
+          text,
+          Math.max(200, speechDurationMs),
+          false,
+        )
+      ) {
         return;
       }
       await voiceSession.handleUtterance(text);
@@ -3594,6 +3762,7 @@ app.whenReady().then(async () => {
             end.traceId,
             stream.sttStartedAtMs,
             resolution.source,
+            end.endpointAtMs - end.captureStartedAtMs,
           );
         } catch (error) {
           if (!stream.cancelled) {
@@ -3666,6 +3835,21 @@ app.whenReady().then(async () => {
                 ? "half"
                 : "command";
           const preempted = preemptedRaw === true && duplexMode === "full";
+          // In an engaged V3 session this is a continuous transcript window,
+          // not a wake-word command. The actor decides whether it is ordinary
+          // conversation, a backchannel, control, or a true interruption.
+          // Legacy wake matching exists only behind the explicit V3 rollback.
+          if (
+            text &&
+            (await submitV3LiveTranscript(
+              text,
+              (pcm.length / 16_000) * 1_000,
+              during === "speaking",
+              during === "speaking" && duplexMode !== "full" ? 0.9 : 0,
+            ))
+          ) {
+            return;
+          }
           const action = routeWakeTranscript(text, during, duplexMode) as {
             kind: string;
             text?: string;

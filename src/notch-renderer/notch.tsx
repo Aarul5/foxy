@@ -168,7 +168,9 @@ function MascotApp() {
   const orchestrationEnabledRef = useRef(false);
   const audioWorkletCaptureRef = useRef(false);
   const neuralVadRef = useRef(false);
+  const v3ContinuousMediaRef = useRef(false);
   const v3SemanticTurnRef = useRef(false);
+  const v3ProviderEffectsRef = useRef(false);
   const unifiedSpeakerRef = useRef(false);
   const naturalBargeInRef = useRef(false);
 
@@ -212,8 +214,12 @@ function MascotApp() {
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
+      v3ContinuousMediaRef.current =
+        s?.voiceFeatureFlags?.v3ContinuousMedia === true;
       v3SemanticTurnRef.current =
         s?.voiceFeatureFlags?.v3SemanticTurn === true;
+      v3ProviderEffectsRef.current =
+        s?.voiceFeatureFlags?.v3ProviderEffects === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -227,8 +233,12 @@ function MascotApp() {
       audioWorkletCaptureRef.current =
         s?.voiceFeatureFlags?.audioWorkletCapture === true;
       neuralVadRef.current = s?.voiceFeatureFlags?.neuralVad === true;
+      v3ContinuousMediaRef.current =
+        s?.voiceFeatureFlags?.v3ContinuousMedia === true;
       v3SemanticTurnRef.current =
         s?.voiceFeatureFlags?.v3SemanticTurn === true;
+      v3ProviderEffectsRef.current =
+        s?.voiceFeatureFlags?.v3ProviderEffects === true;
       unifiedSpeakerRef.current =
         s?.voiceFeatureFlags?.unifiedSpeaker === true;
       naturalBargeInRef.current =
@@ -439,8 +449,12 @@ function MascotApp() {
               reportPlayback: (event) => window.foxy.voicePlaybackEvent(event),
               reportBehavior: (event) => window.foxy.voiceBehaviorEvent(event),
               setState: (s: VoiceState) => {
-                if (orchestrationEnabledRef.current) return;
+                // The media edge always needs the renderer's actual acoustic
+                // playback state, even when V3 owns the user-facing state
+                // projection. Otherwise Foxy's own speech is captured as a
+                // fresh continuous user turn.
                 voiceStateRef.current = s;
+                if (orchestrationEnabledRef.current) return;
                 setVoiceState(s);
               },
             });
@@ -457,6 +471,9 @@ function MascotApp() {
     let voiceDeviceController: VoiceDeviceController | null = null;
     let voiceDeviceVad:
       | import("./voice/local-vad").LocalVoiceActivityClassifier
+      | null = null;
+    let v3ContinuousTurnCapture:
+      | import("./voice/continuous-turn-capture").ContinuousTurnCapture
       | null = null;
     let voiceDeviceLoading: Promise<VoiceDeviceController> | null = null;
     let activeVoiceDeviceCommand: VoiceV3DeviceCommand | null = null;
@@ -493,11 +510,15 @@ function MascotApp() {
       if (!voiceDeviceLoading) {
         voiceDeviceLoading = import("./voice").then(
           ({
+            ContinuousTurnCapture,
             LocalVoiceActivityClassifier,
             VoiceDeviceController,
             sharedMicrophoneAudioEdge,
           }) => {
             voiceDeviceVad = new LocalVoiceActivityClassifier();
+            v3ContinuousTurnCapture = new ContinuousTurnCapture({
+              send: (payload) => window.foxy.voiceAudio(payload),
+            });
             const controller = new VoiceDeviceController({
               edge: sharedMicrophoneAudioEdge,
               onLocalFrame: () => {},
@@ -537,6 +558,7 @@ function MascotApp() {
                   occurredAtMs: Date.now(),
                 };
                 window.foxy.voiceV3AcousticEvidence(evidence);
+                v3ContinuousTurnCapture?.observe(owned, evidence);
               },
               onState: acknowledgeVoiceDeviceState,
               onEvent: (event) => {
@@ -547,6 +569,7 @@ function MascotApp() {
                   event.type === "processor-error"
                 ) {
                   voiceDeviceVad?.reset();
+                  v3ContinuousTurnCapture?.reset();
                 }
                 window.foxy.voiceBehaviorEvent({
                   name: "v3.device_edge_event",
@@ -628,9 +651,16 @@ function MascotApp() {
       // A hotkey/tap is a fresh user gesture. It may explicitly engage an
       // eligible V3 continuous session; once engaged, later turns need no
       // wake word. Feature-off installs reject this call and keep legacy PTT.
-      void window.foxy
-        .voiceV3SetPrivacy("engaged")
-        .catch(() => {});
+      const v3Default =
+        v3ContinuousMediaRef.current &&
+        v3SemanticTurnRef.current &&
+        v3ProviderEffectsRef.current;
+      if (v3Default) {
+        void window.foxy.voiceV3SetPrivacy("engaged").catch((error: unknown) =>
+          console.log("[VOICE:v3-device] engage failed:", String(error)),
+        );
+        return;
+      }
       void ensureVoice().then((c) => c.toggle(payload.trigger ?? "manual"));
     });
     const unsubVSpeak = window.foxy.onVoiceSpeak(
@@ -788,6 +818,9 @@ function MascotApp() {
             duplexMode: () => duplexGovernor?.modeForPlayback() ?? "command",
             consumeAcceptedBarge: () =>
               duplexGovernor?.consumeAcceptedBarge() ?? false,
+            continuousIdleCapture: () =>
+              v3ContinuousMediaRef.current &&
+              v3SemanticTurnRef.current,
           });
         }
         if (listening) {
@@ -827,6 +860,7 @@ function MascotApp() {
       unsubV3Device();
       voiceDeviceDisposed = true;
       voiceDeviceController?.kill("renderer-unmounted");
+      v3ContinuousTurnCapture?.reset();
       unsubWake();
       wakeListener?.stop();
       voiceTts?.cancel();

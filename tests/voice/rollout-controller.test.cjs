@@ -125,6 +125,9 @@ ok(
 
 let invalidFlags = {
   ...DEFAULT_VOICE_FEATURE_FLAGS,
+  v3ContinuousMedia: false,
+  v3SemanticTurn: false,
+  v3ProviderEffects: false,
   v3HeardState: true,
   v3WriteActions: true,
 };

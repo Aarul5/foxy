@@ -68,7 +68,16 @@ for (let i = 0; i < 12; i++)
   feed(semantic, 0.1, { rms: 0.05, clippedSamples: 0 });
 eq(semanticCandidates, 1, "V3 path emits one reversible semantic candidate");
 eq(legacyAccepts, 0, "renderer cannot accept a V3 semantic interruption");
-eq(semantic.consumeAcceptedBarge(), false, "semantic candidate never masquerades as legacy preemption");
+eq(
+  semantic.consumeAcceptedBarge(),
+  true,
+  "qualified V3 candidate authorizes one transcript snapshot without cancelling playback",
+);
+eq(
+  semantic.consumeAcceptedBarge(),
+  false,
+  "qualified V3 snapshot authorization cannot be replayed",
+);
 
 const echoModes = [];
 const echo = new DuplexGovernor({

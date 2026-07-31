@@ -117,7 +117,8 @@ export function decideSessionCommand(
           }),
         ],
         [
-          ...(state.playback.status === "playing"
+          ...(state.playback.status === "playing" ||
+          state.generation.status === "active"
             ? ([
                 {
                   kind: "speaker.flush",
@@ -451,10 +452,11 @@ export function decideSessionCommand(
             : [],
         );
       }
-      if (
-        state.playback.status !== "playing" ||
-        state.generation.status !== "active"
-      ) {
+      // An authoritative generation can be interrupted before the renderer's
+      // first playback acknowledgement arrives. Requiring playback=playing
+      // here created a dead zone where the user was audibly hearing queued
+      // compatibility audio but V3 refused to cancel its active generation.
+      if (state.generation.status !== "active") {
         return reject("no_interruptible_generation");
       }
       const canceledGenerationId = state.generation.currentId;

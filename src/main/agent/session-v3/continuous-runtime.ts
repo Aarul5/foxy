@@ -1,14 +1,24 @@
+import { createHash } from "crypto";
 import type Database from "better-sqlite3";
 import type {
   VoiceV3AcousticEvidence,
   VoiceV3PlaybackAcknowledgement,
 } from "../../../shared/voice-orchestration";
-import { EffectSupervisor } from "./effect-supervisor";
+import {
+  EffectSupervisor,
+  type EffectRunContext,
+  type SessionEffectRunner,
+} from "./effect-supervisor";
 import { SqliteSessionEventStore } from "./event-store";
 import type { SessionCommand } from "./commands";
 import { SessionActor } from "./session-actor";
 import type { SessionProjection } from "./state";
 import type { StoredSessionEvent } from "./events";
+import {
+  createProviderEffectRunner,
+  type ProviderEffectInput,
+  type ProviderEffectPort,
+} from "./provider-effects";
 import {
   toSemanticAcousticFrame,
 } from "../voice/turn/acoustic-evidence";
@@ -50,6 +60,46 @@ export interface VoiceV3ContinuousTranscriptObservation {
   recentAssistantPromptMs?: number;
 }
 
+export interface VoiceV3LiveTranscriptWindow {
+  transcript: string;
+  durationMs: number;
+  duringAssistantSpeech: boolean;
+  foregroundInteraction?: boolean;
+  continuationObserved?: boolean;
+  nonLexical?: boolean;
+  backchannelAcousticConfidence?: number;
+  prosodyContinuationConfidence?: number;
+  renderCorrelation?: number;
+  clippingRate?: number;
+  directedSpeechConfidence?: number;
+  explicitCommandConfidence?: number;
+  language?: string;
+  occurredAtMs?: number;
+}
+
+export interface VoiceV3LiveTurn {
+  sessionId: string;
+  turnId: string;
+  generationId: number;
+  candidateId: string;
+  transcript: string;
+  traceId: string;
+}
+
+export interface VoiceV3LiveTurnDecision {
+  candidateId: string;
+  transcript: string;
+  classification: "conversation" | "control" | "backchannel" | "ignore";
+  actionPermission: "forbidden" | "candidate_only";
+  overlap: boolean;
+  reason: string;
+}
+
+export type VoiceV3PlaybackLifecycleEvent =
+  | { type: "started"; occurredAtMs: number }
+  | { type: "completed"; occurredAtMs: number }
+  | { type: "flushed"; occurredAtMs: number };
+
 export interface VoiceV3ContinuousDiagnostic {
   kind: "semantic_signal" | "intent_decision" | "error";
   sessionId: string;
@@ -69,6 +119,14 @@ export interface VoiceV3ContinuousRuntimeOptions {
   monotonicNow?: () => number;
   createId?: () => string;
   heardContentReferences?: HeardContentReferenceStore;
+  effectRunners?: Iterable<SessionEffectRunner>;
+  executeConversationTurn?: (
+    turn: VoiceV3LiveTurn,
+    context: EffectRunContext,
+  ) => Promise<{ resultRef?: string } | void>;
+  onTurnDecision?: (
+    decision: VoiceV3LiveTurnDecision,
+  ) => void | Promise<void>;
   onDiagnostic?: (diagnostic: VoiceV3ContinuousDiagnostic) => void;
   onSessionEvent?: (
     event: StoredSessionEvent,
@@ -89,6 +147,8 @@ export class VoiceV3ContinuousRuntime {
   private lastMediaEpoch: number | null = null;
   private lastDeviceEpoch: number | null = null;
   private lastSourceSampleEnd = 0;
+  private transcriptWindowSequence = 0;
+  private readonly contentByRef = new Map<string, string>();
   private readonly detector: BaselineSemanticTurnDetector;
   private readonly adjudicator = new IntentAdjudicator();
   private readonly overlapClassifier = new OverlapClassifier();
@@ -134,7 +194,7 @@ export class VoiceV3ContinuousRuntime {
     const store = new SqliteSessionEventStore(db);
     const supervisor = new EffectSupervisor({
       store,
-      runners: [],
+      runners: options.effectRunners,
       now: options.now,
     });
     const actor = await SessionActor.create({
@@ -143,7 +203,7 @@ export class VoiceV3ContinuousRuntime {
       policySnapshotId: options.policyVersion,
       store,
       effects: supervisor,
-      effectMode: "disabled",
+      effectMode: options.executeConversationTurn ? "enabled" : "disabled",
       now: options.now,
       publish: options.onSessionEvent,
     });
@@ -153,6 +213,9 @@ export class VoiceV3ContinuousRuntime {
       supervisor,
       actor,
     );
+    if (options.executeConversationTurn) {
+      supervisor.register(runtime.createModelEffectRunner());
+    }
     await runtime.dispatch(
       "session.open",
       {
@@ -203,6 +266,152 @@ export class VoiceV3ContinuousRuntime {
       await this.applySignals(
         this.detector.observeTranscript(observation.revision),
         `transcript-${observation.revision.revisionId}`,
+      );
+    });
+  }
+
+  /**
+   * Commits a bounded transcript window from the engaged continuous listener.
+   * Wake words are intentionally not consulted. The semantic actor decides
+   * whether this is conversation, control, a backchannel, or ambient speech.
+   */
+  observeTranscriptWindow(
+    window: VoiceV3LiveTranscriptWindow,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      validateLiveTranscriptWindow(window);
+      const transcript = window.transcript.trim();
+      if (!transcript) return;
+      const sequence = ++this.transcriptWindowSequence;
+      let candidateId = this.detector.snapshot().candidateId;
+      const syntheticCandidate = !candidateId;
+      if (!candidateId) {
+        candidateId = `live-candidate-${sequence}`;
+        await this.dispatch(
+          "speech.candidate.start",
+          {
+            candidateId,
+            deviceEpoch: this.lastDeviceEpoch ?? 0,
+            sourceSample: this.lastSourceSampleEnd,
+            echoRisk: window.duringAssistantSpeech ? "uncertain" : "low",
+          },
+          "vad",
+          `live-window-${sequence}`,
+        );
+        await this.dispatch(
+          "endpoint.candidate",
+          { candidateId, confidence: 1 },
+          "turn_detector",
+          `live-window-${sequence}`,
+        );
+      }
+      const revisionId = `live-revision-${sequence}`;
+      const contentRef = `live-content-${sequence}`;
+      const nonLexical =
+        window.nonLexical ?? isNonLexicalBackchannel(transcript);
+      const observation: VoiceV3ContinuousTranscriptObservation = {
+        revision: {
+          candidateId,
+          revisionId,
+          contentRef,
+          stability: 1,
+          incompletePhrase: false,
+          final: true,
+          directedSpeechConfidence:
+            window.directedSpeechConfidence ?? 0.9,
+          explicitCommandConfidence:
+            window.explicitCommandConfidence ??
+            explicitCommandConfidence(transcript),
+          ...(window.language ? { language: window.language } : {}),
+        },
+        transcript,
+        foregroundInteraction: window.foregroundInteraction ?? true,
+        continuationObserved:
+          window.continuationObserved ??
+          (window.duringAssistantSpeech && window.durationMs >= 1_000),
+        nonLexical,
+        backchannelAcousticConfidence:
+          window.backchannelAcousticConfidence ??
+          (isBackchannel(transcript) ? 0.9 : nonLexical ? 0.8 : 0),
+        prosodyContinuationConfidence:
+          window.prosodyContinuationConfidence ??
+          (window.durationMs >= 1_000 ? 0.8 : 0.2),
+        renderCorrelation: window.renderCorrelation ?? 0,
+        clippingRate: window.clippingRate ?? 0,
+        ...(window.duringAssistantSpeech
+          ? { recentAssistantPromptMs: 0 }
+          : {}),
+      };
+      this.transcripts.set(candidateId, observation);
+      this.contentByRef.set(contentRef, transcript);
+      if (syntheticCandidate) {
+        await this.commitTurn(
+          {
+            kind: "endpoint_committed",
+            candidateId,
+            transcriptRevisionId: revisionId,
+            contentRef,
+            reason: "manual",
+            speechDurationMs: window.durationMs,
+            overlap: window.duringAssistantSpeech,
+          },
+          `live-window-${sequence}`,
+        );
+        return;
+      }
+      await this.applySignals(
+        this.detector.observeTranscript(observation.revision),
+        `live-window-${sequence}`,
+      );
+      if (
+        this.transcripts.has(candidateId) &&
+        this.detector.snapshot().candidateId === candidateId
+      ) {
+        await this.applySignals(
+          this.detector.manualCommit(candidateId),
+          `live-window-${sequence}:commit`,
+        );
+      }
+      if (this.transcripts.has(candidateId)) {
+        this.transcripts.delete(candidateId);
+        this.contentByRef.delete(contentRef);
+        this.diagnostic("error", {
+          candidateId,
+          category: "live_transcript_not_committed",
+        });
+      }
+    });
+  }
+
+  observePlaybackLifecycle(
+    event: VoiceV3PlaybackLifecycleEvent,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      if (event.type !== "completed") return;
+      const state = this.actor.getSnapshot();
+      if (
+        state.generation.status !== "active" ||
+        !state.turn.activeTurnId
+      ) {
+        return;
+      }
+      await this.dispatch(
+        "generation.complete",
+        {
+          turnId: state.turn.activeTurnId,
+          generationId: state.generation.currentId,
+        },
+        "session",
+        `playback-complete-${event.occurredAtMs}`,
+      );
+      await this.dispatch(
+        "turn.complete",
+        {
+          turnId: state.turn.activeTurnId,
+          reason: "playback_completed",
+        },
+        "session",
+        `turn-complete-${event.occurredAtMs}`,
       );
     });
   }
@@ -338,6 +547,7 @@ export class VoiceV3ContinuousRuntime {
     await this.actor.dispose();
     await this.supervisor.dispose();
     this.transcripts.clear();
+    this.contentByRef.clear();
     this.db.close();
   }
 
@@ -491,7 +701,10 @@ export class VoiceV3ContinuousRuntime {
           transcript.revision.directedSpeechConfidence,
         language: transcript.revision.language,
       });
-      if (overlap.classification === "interruption") {
+      if (
+        overlap.classification === "interruption" &&
+        state.playback.status === "playing"
+      ) {
         this.finalPlaybackAck.arm(
           state,
           (this.options.now ?? Date.now)(),
@@ -545,7 +758,36 @@ export class VoiceV3ContinuousRuntime {
             );
           }
         }
+        state = this.actor.getSnapshot();
+        if (
+          state.endpointCandidate?.candidateId === signal.candidateId
+        ) {
+          await this.dispatch(
+            "endpoint.revoke",
+            {
+              candidateId: signal.candidateId,
+              reason: `${overlap.classification}_overlap`,
+            },
+            "turn_detector",
+            traceId,
+          );
+        }
+        if (
+          this.actor.getSnapshot().speechCandidate?.candidateId ===
+          signal.candidateId
+        ) {
+          await this.dispatch(
+            "speech.candidate.end",
+            {
+              candidateId: signal.candidateId,
+              reason: `${overlap.classification}_overlap`,
+            },
+            "turn_detector",
+            traceId,
+          );
+        }
         this.transcripts.delete(signal.candidateId);
+        this.contentByRef.delete(signal.contentRef);
         return;
       }
     }
@@ -597,12 +839,47 @@ export class VoiceV3ContinuousRuntime {
       traceId,
     );
     this.transcripts.delete(signal.candidateId);
+    await this.options.onTurnDecision?.({
+      candidateId: signal.candidateId,
+      transcript: transcript.transcript,
+      classification: decision.classification,
+      actionPermission: decision.actionPermission,
+      overlap: signal.overlap,
+      reason: decision.reason,
+    });
     this.diagnostic("intent_decision", {
       candidateId: signal.candidateId,
       classification: decision.classification,
       actionPermission: decision.actionPermission,
       category: decision.reason,
     });
+    if (
+      decision.classification === "conversation" &&
+      this.options.executeConversationTurn
+    ) {
+      await this.dispatch(
+        "generation.start",
+        {
+          turnId,
+          requestId: `model-request-${signal.candidateId}`,
+          contextRef: signal.contentRef,
+          route: {
+            routeId: `model-route-${signal.candidateId}`,
+            pinKey: `model-pin-${signal.candidateId}`,
+            kind: "model",
+            providerId: "foxy-live-model",
+            locality: "local",
+            policyHash: createHash("sha256")
+              .update(this.options.policyVersion)
+              .digest("hex"),
+          },
+        },
+        "session",
+        traceId,
+      );
+    } else {
+      this.contentByRef.delete(signal.contentRef);
+    }
   }
 
   private async dispatchOverlap(
@@ -623,6 +900,64 @@ export class VoiceV3ContinuousRuntime {
       "turn_detector",
       traceId,
     );
+  }
+
+  private createModelEffectRunner(): SessionEffectRunner {
+    type ModelInput = Extract<
+      ProviderEffectInput,
+      { kind: "provider.model.start" }
+    >;
+    const port: ProviderEffectPort<ModelInput> = {
+      kind: "provider.model.start",
+      execute: async (input, context, emit) => {
+        const transcript = this.contentByRef.get(input.contextRef);
+        if (!transcript) {
+          throw new Error("V3 live model context unavailable");
+        }
+        const result = await this.options.executeConversationTurn?.(
+          {
+            sessionId: this.options.sessionId,
+            turnId: input.turnId,
+            generationId: input.generationId,
+            candidateId: input.turnId.replace(/^turn-/, ""),
+            transcript,
+            traceId: input.requestId,
+          },
+          context,
+        );
+        if (context.signal.aborted) {
+          return { outcomeCategory: "aborted" };
+        }
+        const resultRef =
+          result?.resultRef ?? `model-result-${input.generationId}`;
+        await emit({
+          schemaVersion: 3,
+          requestId: input.requestId,
+          routeId: input.routeId,
+          outputKind: "model_final",
+          sequence: 0,
+          resultRef,
+          final: true,
+        });
+        this.contentByRef.delete(input.contextRef);
+        return { outcomeCategory: "completed", resultRef };
+      },
+    };
+    return createProviderEffectRunner(port, {
+      currentGenerationId: () =>
+        this.actor.getSnapshot().generation.currentId,
+      deliver: (output) =>
+        this.dispatch(
+          "provider.output",
+          output,
+          "model",
+          `provider-output-${output.requestId}-${output.sequence}`,
+        ),
+      onQuarantined: (_output, reason) =>
+        this.diagnostic("error", {
+          category: `provider_output_${reason}`,
+        }),
+    });
   }
 
   private scheduleFinalPlaybackAckTimeout(): void {
@@ -787,6 +1122,66 @@ function validateTranscriptObservation(
   ) {
     throw new Error("Invalid continuous transcript observation");
   }
+}
+
+function validateLiveTranscriptWindow(
+  window: VoiceV3LiveTranscriptWindow,
+): void {
+  if (
+    !window ||
+    typeof window.transcript !== "string" ||
+    window.transcript.length > 16_000 ||
+    !Number.isFinite(window.durationMs) ||
+    window.durationMs < 200 ||
+    window.durationMs > 120_000 ||
+    typeof window.duringAssistantSpeech !== "boolean" ||
+    (window.foregroundInteraction !== undefined &&
+      typeof window.foregroundInteraction !== "boolean") ||
+    !optionalProbability(window.backchannelAcousticConfidence) ||
+    !optionalProbability(window.prosodyContinuationConfidence) ||
+    !optionalProbability(window.renderCorrelation) ||
+    !optionalProbability(window.clippingRate) ||
+    !optionalProbability(window.directedSpeechConfidence) ||
+    !optionalProbability(window.explicitCommandConfidence)
+  ) {
+    throw new Error("Invalid V3 live transcript window");
+  }
+}
+
+function normalizeTranscript(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isBackchannel(value: string): boolean {
+  return new Set([
+    "mm hm",
+    "mhm",
+    "uh huh",
+    "yeah",
+    "yep",
+    "right",
+    "okay",
+    "ok",
+  ]).has(normalizeTranscript(value));
+}
+
+function isNonLexicalBackchannel(value: string): boolean {
+  return new Set(["mm", "mmm", "mhm", "uh huh", "hm", "hmm"]).has(
+    normalizeTranscript(value),
+  );
+}
+
+function explicitCommandConfidence(value: string): number {
+  const normalized = normalizeTranscript(value);
+  return /^(stop|cancel|mute|send|open|close|create|delete|run|search|find|show|tell|give|check)\b/u.test(
+    normalized,
+  )
+    ? 0.9
+    : 0.55;
 }
 
 function optionalProbability(value: unknown): boolean {

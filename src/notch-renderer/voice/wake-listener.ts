@@ -42,6 +42,9 @@ export class WakeListener {
       observeDuplexFrame?: (frame: Pick<LogicalCaptureFrame, "rms" | "clippedSamples">) => void;
       duplexMode?: () => DuplexMode;
       consumeAcceptedBarge?: () => boolean;
+      /** V3 owns ordinary engaged-session turns; keep this listener only for
+       * measured overlap/barge-in while the assistant is speaking. */
+      continuousIdleCapture?: () => boolean;
     },
   ) {}
 
@@ -157,6 +160,7 @@ export class WakeListener {
     if (this.gate.feed(rms, frameMs) !== "snapshot") return;
     const state = this.deps.state();
     if (state === "recording" || state === "thinking") return;
+    if (state === "idle" && this.deps.continuousIdleCapture?.()) return;
     const preempted = this.deps.consumeAcceptedBarge?.() === true;
     const mode = preempted ? "full" : (this.deps.duplexMode?.() ?? "command");
     const duringSpeaking = state === "speaking" || preempted;

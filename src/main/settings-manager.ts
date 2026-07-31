@@ -92,11 +92,27 @@ class SettingsManager {
       migrated = true;
     }
 
-    // Phase-gate migration: reject non-boolean values and backfill newly added
-    // flags without ever opting an existing installation into a new path.
-    const normalizedVoiceFlags = normalizeVoiceFeatureFlags(
+    // Reject malformed values and promote existing installations exactly once
+    // to the V3-authoritative local path. Cloud audio, actions, and structured
+    // tools remain untouched and require their own explicit consent.
+    let normalizedVoiceFlags = normalizeVoiceFeatureFlags(
       raw.voiceFeatureFlags,
     );
+    if (raw.voiceOrchestrationVersion !== 1) {
+      normalizedVoiceFlags = {
+        ...normalizedVoiceFlags,
+        v3ContinuousMedia: true,
+        v3SemanticTurn: true,
+        v3ProviderEffects: true,
+        eventOrchestration: true,
+        audioWorkletCapture: true,
+        neuralVad: true,
+        streamingStt: true,
+        naturalBargeIn: true,
+      };
+      settings.voiceOrchestrationVersion = 1;
+      migrated = true;
+    }
     if (
       JSON.stringify(raw.voiceFeatureFlags) !==
       JSON.stringify(normalizedVoiceFlags)

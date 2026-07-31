@@ -705,6 +705,7 @@ interface ProviderIpcResult<T> {
 
 function VoiceTab() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [v3ContinuousDefault, setV3ContinuousDefault] = useState(false);
   const [voiceHotkey, setVoiceHotkey] = useState(DEFAULT_VOICE_HOTKEY);
   const [ttsVoice, setTtsVoice] = useState("af_bella");
   const [ttsSpeed, setTtsSpeed] = useState(1.1);
@@ -747,6 +748,11 @@ function VoiceTab() {
   useEffect(() => {
     window.foxy?.getSettings().then((s: any) => {
       setVoiceEnabled(s?.voiceEnabled ?? false);
+      setV3ContinuousDefault(
+        s?.voiceFeatureFlags?.v3ContinuousMedia === true &&
+          s?.voiceFeatureFlags?.v3SemanticTurn === true &&
+          s?.voiceFeatureFlags?.v3ProviderEffects === true,
+      );
       setVoiceHotkey(s?.voiceHotkey ?? DEFAULT_VOICE_HOTKEY);
       setTtsVoice(s?.voiceTtsVoice ?? "af_bella");
       setTtsSpeed(s?.voiceTtsSpeed ?? 1.1);
@@ -906,33 +912,44 @@ function VoiceTab() {
             checked={voiceEnabled}
             onChange={(e) => toggleVoice(e.target.checked)}
           />
-          Enable voice (push-to-talk)
+          Enable voice (continuous conversation)
         </label>
         <div className="card-hint">
-          When on, press <strong>{displayVoiceHotkey(voiceHotkey)}</strong> to talk to Foxy. Replies
-          are spoken. First use loads the speech model once.
+          When on, Foxy listens locally for conversational turns—no wake word
+          is required. <strong>{displayVoiceHotkey(voiceHotkey)}</strong>{" "}
+          re-engages the microphone after a pause or recovery. First use loads
+          the speech model once.
         </div>
       </div>
 
       <div className="card">
         <div className="card-title">Hands-free & presence</div>
-        <label className="setting-row">
-          <input
-            type="checkbox"
-            checked={wakeEnabled}
-            onChange={(e) => {
-              const v = e.target.checked;
-              setWakeEnabled(v);
-              window.foxy.setSetting("voiceWakeEnabled", v);
-            }}
-          />
-          Wake word — “Hey Foxy” (always listening)
-        </label>
-        <div className="card-hint">
-          Keeps the mic open and starts a turn when you say “Hey Foxy”. A mic
-          badge shows on the mascot while armed. Recording auto-stops when you
-          finish speaking — no second press.
-        </div>
+        {v3ContinuousDefault ? (
+          <div className="card-hint">
+            V3 continuous listening is active. “Hey Foxy” is optional address
+            language, not a turn gate. Disable Voice to close and mute the
+            microphone.
+          </div>
+        ) : (
+          <>
+            <label className="setting-row">
+              <input
+                type="checkbox"
+                checked={wakeEnabled}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setWakeEnabled(v);
+                  window.foxy.setSetting("voiceWakeEnabled", v);
+                }}
+              />
+              Legacy wake word — “Hey Foxy”
+            </label>
+            <div className="card-hint">
+              Rollback mode only: starts a bounded turn when you say “Hey
+              Foxy”.
+            </div>
+          </>
+        )}
         <label className="setting-row">
           <input
             type="checkbox"

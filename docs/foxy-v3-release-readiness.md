@@ -1,169 +1,168 @@
 # Foxy V3 release readiness
 
-Status: release-blocked by design. This document is a truthful handoff, not a
-GA declaration.
+Status: **V3 local conversation is now the development default; GA remains
+blocked pending physical runtime qualification.**
 
-## What is locally implemented
+This document distinguishes repository verification from what has actually
+been proven with a microphone, speaker, packaged build, and release canary.
 
-The `codex/foxy-v3-orchestration` branch contains reviewable, default-off
-increments for:
+## Default-runtime decision
 
-- the event-sourced session decision core, SQLite event store, snapshots,
-  mailbox actor, effect journal, generation cancellation, and late-output
-  quarantine;
-- shadow projection and continuous engaged-session media ownership with a
-  fresh explicit start gesture, then no wake-word/trigger-window requirement;
-- VAD plus semantic endpoint/intent adjudication, ambient/backchannel/noise
-  rejection, two-stage interruption, deterministic stop, and natural timing
-  policy;
-- provider route/effect contracts with generation-safe streaming output;
-- exact playback sample acknowledgements, actual-heard projection, interruption
-  barrier, and context repair;
-- durable action candidate/policy/approval/journal/outbox/lock/recovery
-  mechanics;
-- exact default-off `developer.git_status@1` and
-  `developer.write_text_file@1` descriptors;
-- an isolated one-request executor process and divergence-safe compensation for
-  the exact file write;
-- fail-closed startup recovery, content-free canonical diagnostics,
-  dependency-aware rollout rollback, and operator kill behavior; and
-- a dedicated V3 startup composition plus machine-readable release and
-  compatibility-retirement gates.
+The V3 interaction model is the default for both new and existing
+installations after the application restarts:
 
-The automated regression suite exercises these contracts with fake providers,
-deterministic audio/state simulations, real SQLite crash states, real fixed Git
-process requests, and a real forked file executor in a temporary workspace.
+- `src/shared/voice-orchestration.ts` defaults continuous media, semantic turn
+  adjudication, actor-owned provider effects, event orchestration,
+  AudioWorklet capture, neural VAD, streaming STT, and natural barge-in to
+  enabled.
+- `src/main/settings-manager.ts` performs a one-time
+  `voiceOrchestrationVersion: 1` migration. It promotes those local V3 flags
+  even when an existing `foxy-settings.json` contains the old default-off
+  values.
+- Cloud STT/TTS, structured tools, read actions, write actions, and automatic
+  provider selection remain separately consented and default-off.
+- Exact heard-state remains default-off until production speech payloads carry
+  actor-planned V3 utterance/audio identities. Its ledger, reconciliation, and
+  sample-boundary tests exist, but enabling the flag before that final adapter
+  is connected would overstate what the user actually heard.
 
-## Observed development smoke run — 2026-07-31
+The old wake route remains in the tree only as an explicit rollback/emergency
+compatibility path. It is not the normal V3 turn authority.
 
-A local development run from commit `1ea6724` was inspected against
-`%APPDATA%\foxy\logs\audit-2026-07-31.log`. It provides the following bounded
-evidence:
+## Current V3 live path
 
-- the Electron/Vite development application launched from this checkout with
-  Voice enabled and completed its startup sequence;
-- the V3 release guard remained fail-closed
-  (`stage=blocked`, 14 evidence classes missing, zero stable release cycles,
-  and legacy retirement denied);
-- startup recovery completed with zero sessions or actions requiring repair,
-  zero manual-review items, and zero integrity issues;
-- `v3ShadowSession` was enabled while the continuous-media, semantic-turn,
-  provider-effect, heard-state, and read/write-action V3 flags remained off;
-- one compatibility voice turn traversed listening, thinking, speaking, and
-  idle, producing four shadow comparisons; all four were aligned, informational
-  results with no critical or misaligned comparison;
-- local speech output completed successfully on the compatibility provider
-  path; and
-- the V3 device acknowledgement was closed, stopped, and muted, exactly
-  matching the disabled continuous-media policy. The inspected run contained
-  no V3 open-device command, no V3 semantic event, and no audit error.
+1. Enabling Voice is the explicit gesture that opens an engaged continuous
+   microphone session. `Ctrl+Alt+F` can re-engage it after a pause or recovery.
+2. `src/notch-renderer/voice/continuous-turn-capture.ts` receives the shared
+   AudioWorklet frames, preserves bounded pre-roll, starts on VAD speech, and
+   closes the utterance after 650 ms of endpoint silence (30-second hard
+   bound). It does not match a wake phrase.
+3. `src/notch-renderer/notch.tsx` sends the bounded utterance through the
+   existing local STT transport while forwarding content-free acoustic
+   evidence to the V3 runtime.
+4. `src/main/main.ts` submits the final transcript directly to
+   `VoiceV3ContinuousRuntime.observeTranscriptWindow`. `routeWakeTranscript`
+   is reached only when the V3 live path is ineligible.
+5. `src/main/agent/session-v3/continuous-runtime.ts` commits the semantic turn
+   through the event-sourced session actor. The actor owns generation start,
+   provider-effect execution, cancellation, and stale-output quarantine.
+6. The current model/TTS implementation is reused through
+   `VoiceSession.handleUtterance(..., { outOfBand: true, followUp: false })` as
+   an adapter inside the actor-owned effect. `VoiceSession` no longer decides
+   when a V3 turn begins, and it cannot reopen a legacy follow-up window.
+7. While Foxy speaks, the duplex governor uses render/microphone evidence to
+   duck on qualified near-end speech. The captured overlap is then classified
+   semantically: acknowledgements/backchannels do not replace the turn;
+   sustained corrections or stop intent flush playback and cancel the active
+   generation.
+8. Actual playback completion, rather than model completion, closes the V3
+   generation and turn.
 
-This is a **development startup and shadow-parity smoke pass**, not
-clean-machine packaging, continuous-listening, device-matrix, acoustic,
-accessibility, soak, chaos, privacy-adversarial, canary, or GA evidence. Local
-compatibility STT/TTS success also does not qualify the actor-owned V3 provider
-effect path. No release-evidence record should be admitted from this run.
+## Why the 2026-07-31 run felt like the old product
 
-The next local promotion check is an explicitly supervised run with
-`v3ContinuousMedia` and `v3SemanticTurn` enabled, while keeping
-`v3ProviderEffects`, `v3HeardState`, `v3ReadActions`, and `v3WriteActions`
-disabled. That run must demonstrate an engaged open/live device state,
-content-free semantic events, explicit mute/close behavior, and fail-closed
-device-loss handling before it can be recorded as a continuous-media smoke
-result.
+The inspected log
+`%APPDATA%\foxy\logs\audit-2026-07-31.log` showed that the new components were
+present but not authoritative:
 
-## Why GA and legacy retirement are blocked
+- `v3ProviderEffects=false` and `v3HeardState=false`;
+- the compatibility `ManagedVoiceSession`, `VoiceController`, and wake route
+  still owned live input/output;
+- 207 semantic endpoint candidates were observed, but 162 were revoked and 45
+  were discarded without a transcript; none became an accepted semantic
+  interruption;
+- apparent “interrupted” records occurred after playback completion, so they
+  were not successful barge-ins; and
+- measured first-audible waits included approximately 74.7 s, 38.2 s, and
+  31.1 s.
 
-Passing repository tests cannot supply the following evidence:
+The root cause was therefore architectural composition, not merely model or
+hardware latency: the V3 actor was effectively shadow/scaffolding while the
+legacy trigger-window pipeline remained the live authority. Calling that state
+a completed V3 experience was incorrect.
 
-| Required evidence | Current state | Required producer |
-| --- | --- | --- |
-| Clean-machine packaged application | Missing | signed packaging/release run |
-| Physical microphone/speaker/device matrix | Missing | supported Windows hardware lab |
-| Echo, noise, music, multi-speaker, pause, hum, backchannel, and interruption corpus | Missing | consented/licensed evaluation program |
-| Accessibility and supported-language cohorts | Missing | accessibility/language evaluation |
-| Continuous eight-hour soak and memory/queue bounds | Missing | packaged runtime soak |
-| Forced-process/device/provider chaos recovery | Missing | packaged fault-injection run |
-| Privacy/mute and adversarial ambient-action program | Missing outside deterministic tests | privacy/security qualification |
-| Continuous-listening canary | Missing | release telemetry/canary |
-| Read/write action canary | Missing | separately authorized action canary |
-| Two distinct stable release cycles | Missing | release operations |
-| Explicit product retirement approval | Missing | product owner |
+## Repository verification — current branch
 
-The gate in
-`src/main/agent/voice/release-readiness/v3-release-readiness.ts` requires content-free,
-hash-addressed evidence for every applicable item. Two records for one release
-do not count as two stable cycles; the latest failure or expired record revokes
-eligibility.
+The V3-default cutover currently passes:
 
-## Deliberately retained compatibility
+- main-process TypeScript compilation;
+- preload TypeScript compilation;
+- production notch-renderer Vite build;
+- continuous-turn capture tests (pre-roll, sub-two-second endpoint,
+  assistant-playback exclusion, and clean next-turn reset);
+- V3 live-default tests (wake-free turn, actor-owned effect, backchannel,
+  interruption cancellation, and playback-completion boundary); and
+- the complete voice regression suite: **109/109 harnesses passed**.
 
-`src/main/agent/voice/release-readiness/legacy-compatibility-manifest.ts`
-inventories the
-manual `VoiceSession`, `ManagedVoiceSession`, `ConversationManager`,
-`VoiceTurnTracker`, renderer controller, wake route, and textual `[CONFIRM]`
-presentation adapter. The retirement guard rejects removal until full action
-GA, two stable cycles, and explicit product approval all pass.
+These are code and deterministic simulation results. They do not replace a
+fresh manual run of the rebuilt application.
 
-The manual push-to-talk route is an emergency fallback and may remain after
-other compatibility components retire.
+## Required manual acceptance run
 
-## Production integration boundary
+Restart the application so the settings migration is applied, enable Voice,
+and verify the following in one engaged session:
 
-The branch is a viable V3 foundation, but it is not yet the fully enabled
-hands-free product:
+1. Say an ordinary question without “Foxy” and without pressing the hotkey.
+   It must be transcribed and answered.
+2. Ask a follow-up after the answer. It must work with no wake phrase and no
+   five-second trigger window.
+3. During a long answer, say a short “yeah” or “mm-hm.” Playback may duck
+   briefly but must continue without starting a replacement answer.
+4. During another long answer, say “stop” or a sustained correction such as
+   “No, I meant tomorrow.” Playback must stop promptly and only the replacement
+   turn may continue.
+5. Disable Voice. The V3 device state must close/mute and ordinary speech must
+   produce no transcript or action.
+6. Inspect the new audit log for `v3.live_turn_decision`, generation
+   cancellation, and playback lifecycle records. Compare endpoint-to-STT,
+   model-first-token, TTS-first-chunk, and first-audible latency.
 
-- V3 feature flags remain default-off.
-- `VoiceV3ContinuousRuntime` currently runs semantic/session authority with
-  provider effects disabled in production composition. The provider effect
-  adapters are proven behind typed ports, but live ASR/model/TTS delivery must
-  be composed and qualified with real credentials/devices before the
-  `v3ProviderEffects` flag can be promoted.
-- V3 read/write descriptors are not registered into a production model-facing
-  action manifest. This prevents accidental autonomy before action routing,
-  approval presentation, backup retention, and canary evidence are complete.
-- Continuous production capture sends bounded acoustic evidence to the actor;
-  the complete live transcript/provider path still requires its gated
-  production adapter.
+The application must be restarted after pulling this cutover; a Vite renderer
+hot reload alone does not recreate the Electron main process or run the
+settings migration.
 
-These are explicit rollout boundaries, not hidden fallbacks. The release gate
-must remain blocked while they are unresolved.
+## Remaining release blockers
 
-## Evidence admission contract
+| Required evidence | Current state |
+| --- | --- |
+| Fresh local microphone/speaker acceptance run on this cutover | Required |
+| Exact actor-planned utterance identity on production audio and heard-state enabled | Not yet composed |
+| Headset, speakers, echo, noise, hum, music, and multi-speaker corpus | Missing |
+| Packaged clean-machine run | Missing |
+| Eight-hour continuous soak and memory/queue bounds | Missing |
+| Forced process/device/provider recovery | Deterministic tests only |
+| Privacy/mute adversarial qualification | Deterministic tests only |
+| Accessibility and supported-language cohorts | Missing |
+| Continuous-conversation canary and two stable release cycles | Missing |
+| Explicit compatibility-retirement approval | Missing |
 
-Release evidence contains only:
+The V3 release evidence guard remains intentionally fail-closed while these
+items are absent. “V3 is the development default” does not mean “V3 is
+qualified for general availability.”
 
-- a schema version, evidence ID/kind, and release ID;
-- pass/fail outcome;
-- SHA-256 artifact and scope hashes;
-- start/completion/optional expiry times; and
-- bounded numeric measurements.
+## Compatibility and rollback
 
-Arbitrary notes, transcripts, audio, paths, credentials, and free-form payloads
-are rejected. Evidence admission must come from the release pipeline or an
-equivalently trusted signed process; ordinary model output and application
-settings are not release authority.
+Compatibility modules are retained so an operator can roll back a broken
+session without deleting V3 event/action history. A rollback may explicitly
+disable the V3 continuous/semantic/provider flags, after which the old
+push-to-talk/wake path becomes eligible again. It must never become
+authoritative merely because it is still compiled.
 
-## Qualification order
+Any privacy anomaly, repeated self-interruption, provider output after
+cancellation, playback-accounting regression, or unreconciled action disables
+the affected V3 capability and its dependents. The microphone closes/mutes,
+stale effects remain quarantined, and actions stay disabled unless separately
+authorized.
 
-1. Compose one real local ASR/model/TTS route behind `v3ProviderEffects`;
-   demonstrate actor-owned start/cancel/output events and exact heard repair.
-2. Compose the fixed Git read with committed-turn action candidates; keep
-   writes off.
-3. Run clean-machine, device, acoustic, accessibility, privacy, soak, and chaos
-   programs; admit their artifact hashes.
-4. Run continuous conversation canary and two stable release cycles.
-5. Enable the exact file write only for a separate authorized action canary;
-   establish private-backup retention and reconciliation operations.
-6. Obtain explicit product retirement approval, then retire non-emergency
-   compatibility components in isolated commits. Do not combine retirement
-   with schema, provider, or action changes.
+## Next implementation boundary
 
-## Rollback
+The next code phase is exact production heard-state composition:
 
-Any evidence failure, post-cancel output, playback regression, privacy anomaly,
-unreconciled action, approval anomaly, or dependency violation disables the
-affected V3 flag and its dependents. Sessions close muted; stale effects never
-restart blindly; action evidence remains readable; a fresh explicit gesture is
-required to start another continuous session. The manual fallback remains
-available.
+1. assign stable text ranges before TTS;
+2. have the actor plan each utterance and scheduled audio range;
+3. attach `VoiceV3ScheduledAudioIdentity` to every playback chunk;
+4. consume renderer sample acknowledgements;
+5. repair context to the acknowledged heard prefix on interruption; and
+6. only then promote `v3HeardState` to the default.
+
+After that code phase, physical live-audio and latency evidence—not more
+architecture scaffolding—is the release-critical work.

@@ -191,6 +191,11 @@ export class DuplexGovernor {
     ) {
       if (this.options.semanticAuthorityEnabled?.()) {
         this.candidateNotified = true;
+        // This marks acoustic qualification only. The V3 semantic actor still
+        // decides backchannel vs interruption after transcription; playback
+        // is merely ducked while that decision is pending.
+        this.acceptedPending = true;
+        this.acceptedAtMs = this.now();
         this.options.onCandidate?.({
           nearEndFrames: this.nearEndFrames,
           metrics: this.metrics(),

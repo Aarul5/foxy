@@ -157,7 +157,9 @@ export function projectSessionEvent(
         "sourceSample",
       );
       const overlap =
-        state.floor === "assistant" || state.playback.status === "playing";
+        state.floor === "assistant" ||
+        state.playback.status === "playing" ||
+        state.generation.status === "active";
       next = {
         ...next,
         floor: overlap ? "shared" : "user",
@@ -574,7 +576,8 @@ export function projectSessionEvent(
             state.speechCandidate.candidateId ===
               event.payload.candidateId &&
             (classification !== "uncertain" ||
-              state.playback.status === "playing"),
+              state.playback.status === "playing" ||
+              state.generation.status === "active"),
           `${classification} must classify the active overlap candidate`,
           event,
         );
@@ -583,7 +586,6 @@ export function projectSessionEvent(
         assertState(
           !!state.speechCandidate &&
             state.speechCandidate.candidateId === event.payload.candidateId &&
-            state.playback.status === "playing" &&
             state.generation.status === "active",
           "interruption must classify active overlap",
           event,

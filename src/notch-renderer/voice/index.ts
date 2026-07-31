@@ -19,6 +19,10 @@ export { LocalVoiceActivityClassifier } from "./local-vad";
 export { VoiceController } from "./controller";
 export type { VoiceState, VoiceControllerDeps } from "./controller";
 export { VoiceDeviceController } from "./voice-device-controller";
+export {
+  ContinuousTurnCapture,
+  DEFAULT_CONTINUOUS_TURN_CAPTURE,
+} from "./continuous-turn-capture";
 export type {
   VoiceDeviceControllerOptions,
   VoiceDeviceControllerState,

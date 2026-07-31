@@ -81,15 +81,15 @@ Beyond the coding companion, Foxy is a hands-free voice assistant grounded in yo
 
 ### Voice assistant
 
-- **Wake word** — say **"Hey Foxy"** or just **"Foxy"** to start a turn; or ask in one breath (_"Foxy, what meetings do I have today?"_). Also available as a push-to-talk hotkey (`Ctrl+Shift+V`).
+- **Continuous conversation** — enabling Voice starts an engaged, local listening session. Speak naturally; **"Hey Foxy"** and **"Foxy"** are optional address language, not required gates. `Ctrl+Alt+F` re-engages the session after a pause or recovery.
 - **Streaming replies** — Foxy starts speaking at the first sentence (~2–4s) instead of waiting for the whole answer; a short spoken ack ("One sec.") fills any longer thinking gap.
 - **On-device speech** — [faster-whisper](https://github.com/SYSTRAN/faster-whisper) for speech-to-text and [Kokoro](https://github.com/hexgrad/kokoro) (ONNX) for a natural neural voice, both running locally. Your audio never leaves the machine. Voice and speed are selectable in Settings; browser speech-synthesis is an emergency fallback only.
 - **Adaptive model tier** — quick lookups route to Haiku, synthesis/cross-checking to Sonnet, chosen per utterance.
 
 ### Conversation mode
 
-- **Barge-in** — interrupt mid-reply with "stop" (whisper mishears tolerated) or a correction ("Hey Foxy, no — tomorrow's meetings").
-- **Follow-up window** — when Foxy finishes (especially a question), the mic reopens for ~5s so you just say "yes" or ask a follow-up — no re-waking. Recording auto-stops when you stop talking (silence endpoint).
+- **Barge-in** — speak over a reply with "stop" or a correction. V3 ducks playback, transcribes the overlap, ignores short acknowledgements/backchannels, and cancels only after semantic interruption adjudication.
+- **Continuous follow-up** — the microphone remains engaged across turns; VAD plus semantic endpointing submits bounded utterances after you stop speaking. No trigger window or repeated wake phrase is required.
 - **Same-day memory** — the conversation id persists across app restarts (scoped to the local day), so "what about the second one?" still resolves after a relaunch.
 - **Auto-endpoint** — a recording with no speech cancels itself instead of shipping silence.
 
@@ -108,7 +108,7 @@ Beyond the coding companion, Foxy is a hands-free voice assistant grounded in yo
 
 - **Unlock greeting** — the first interaction of the day speaks a brief from local calendar data (_"Morning Arul — 3 meetings today, first at 10."_); later unlocks get a short "Welcome back." (via `powerMonitor`).
 - **Start at login** — optional, toggled in Settings.
-- A **mic badge** on the mascot shows whenever the wake word is armed (off by default).
+- A **mic badge** on the mascot shows whenever the engaged continuous microphone is live.
 
 ### Yours to steer
 

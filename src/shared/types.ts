@@ -283,8 +283,10 @@ export interface AppSettings {
   globalHotkey: string;
   voiceEnabled: boolean;
   voiceHotkey: string;
-  /** Independent, default-off gates for the phased voice architecture rollout. */
+  /** Independent gates for V3 authority and separately consented capabilities. */
   voiceFeatureFlags: VoiceFeatureFlags;
+  /** Persisted migration marker for the default V3 orchestration cutover. */
+  voiceOrchestrationVersion?: number;
   /** Local-first STT/TTS selection and cloud data-flow consent policy. */
   voiceProviders: VoiceProviderSettings;
   /** Claude CLI or explicitly consented cloud LLM selection and routing policy. */
@@ -345,6 +347,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceEnabled: false,
   voiceHotkey: DEFAULT_VOICE_HOTKEY,
   voiceFeatureFlags: { ...DEFAULT_VOICE_FEATURE_FLAGS },
+  voiceOrchestrationVersion: 1,
   voiceProviders: defaultVoiceProviderSettings("af_bella"),
   llmProviders: { ...DEFAULT_LLM_PROVIDER_SETTINGS, modelByTask: {} },
   voiceTtsVoice: "af_bella",

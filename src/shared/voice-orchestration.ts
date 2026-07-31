@@ -19,25 +19,27 @@ export interface VoiceFeatureFlags {
 }
 
 /**
- * Phase gates are independent and default off. This preserves the pre-
- * orchestration voice path until a later phase explicitly enables a slice.
+ * V3 is the default local voice architecture. Cloud data flow, structured
+ * tools, and autonomous actions remain separately consented/default-off.
+ * The legacy path is available only when these rollout flags are explicitly
+ * disabled as a rollback.
  */
 export const DEFAULT_VOICE_FEATURE_FLAGS: VoiceFeatureFlags = {
   v3ShadowSession: false,
-  v3ContinuousMedia: false,
-  v3SemanticTurn: false,
-  v3ProviderEffects: false,
+  v3ContinuousMedia: true,
+  v3SemanticTurn: true,
+  v3ProviderEffects: true,
   v3HeardState: false,
   v3ReadActions: false,
   v3WriteActions: false,
-  eventOrchestration: false,
-  audioWorkletCapture: false,
-  neuralVad: false,
-  streamingStt: false,
+  eventOrchestration: true,
+  audioWorkletCapture: true,
+  neuralVad: true,
+  streamingStt: true,
   cloudStt: false,
   unifiedSpeaker: false,
   cloudTts: false,
-  naturalBargeIn: false,
+  naturalBargeIn: true,
   structuredTools: false,
   autoProviderSelection: false,
 };
