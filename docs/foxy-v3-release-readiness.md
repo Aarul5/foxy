@@ -34,6 +34,44 @@ The automated regression suite exercises these contracts with fake providers,
 deterministic audio/state simulations, real SQLite crash states, real fixed Git
 process requests, and a real forked file executor in a temporary workspace.
 
+## Observed development smoke run — 2026-07-31
+
+A local development run from commit `1ea6724` was inspected against
+`%APPDATA%\foxy\logs\audit-2026-07-31.log`. It provides the following bounded
+evidence:
+
+- the Electron/Vite development application launched from this checkout with
+  Voice enabled and completed its startup sequence;
+- the V3 release guard remained fail-closed
+  (`stage=blocked`, 14 evidence classes missing, zero stable release cycles,
+  and legacy retirement denied);
+- startup recovery completed with zero sessions or actions requiring repair,
+  zero manual-review items, and zero integrity issues;
+- `v3ShadowSession` was enabled while the continuous-media, semantic-turn,
+  provider-effect, heard-state, and read/write-action V3 flags remained off;
+- one compatibility voice turn traversed listening, thinking, speaking, and
+  idle, producing four shadow comparisons; all four were aligned, informational
+  results with no critical or misaligned comparison;
+- local speech output completed successfully on the compatibility provider
+  path; and
+- the V3 device acknowledgement was closed, stopped, and muted, exactly
+  matching the disabled continuous-media policy. The inspected run contained
+  no V3 open-device command, no V3 semantic event, and no audit error.
+
+This is a **development startup and shadow-parity smoke pass**, not
+clean-machine packaging, continuous-listening, device-matrix, acoustic,
+accessibility, soak, chaos, privacy-adversarial, canary, or GA evidence. Local
+compatibility STT/TTS success also does not qualify the actor-owned V3 provider
+effect path. No release-evidence record should be admitted from this run.
+
+The next local promotion check is an explicitly supervised run with
+`v3ContinuousMedia` and `v3SemanticTurn` enabled, while keeping
+`v3ProviderEffects`, `v3HeardState`, `v3ReadActions`, and `v3WriteActions`
+disabled. That run must demonstrate an engaged open/live device state,
+content-free semantic events, explicit mute/close behavior, and fail-closed
+device-loss handling before it can be recorded as a continuous-media smoke
+result.
+
 ## Why GA and legacy retirement are blocked
 
 Passing repository tests cannot supply the following evidence:
